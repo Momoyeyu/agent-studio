@@ -2,7 +2,7 @@ import {
   type LlmConfigPatch,
   type LlmProviderConfig,
   type LlmTestInput,
-  resolveLlmEndpoint,
+  sameLlmEndpoint,
 } from '../../shared/llm.ts'
 import { master, type RpcBody, type RpcHandler } from '../rpc-helpers.ts'
 import { testLlmConnection } from './chat-client.ts'
@@ -24,11 +24,6 @@ export const pickLlmTestInput = (body: RpcBody): LlmTestInput => ({
   ...(typeof body.api_key === 'string' ? { api_key: body.api_key } : {}),
 })
 
-const endpointUrlOf = (raw: string): string | null => {
-  const resolved = resolveLlmEndpoint(raw)
-  return resolved.kind === 'loopback' || resolved.kind === 'cloud' ? resolved.url : null
-}
-
 /**
  * Merges an optional unsaved draft over stored config. When the draft omits `api_key`, the stored
  * key is reused ONLY if the normalized endpoint is unchanged — a newly typed host never receives
@@ -43,9 +38,7 @@ export const resolveLlmTestConfig = (
   if (input.api_key !== undefined) {
     return { base_url: baseUrl, model, api_key: input.api_key }
   }
-  const draftUrl = endpointUrlOf(baseUrl)
-  const storedUrl = endpointUrlOf(stored.base_url)
-  const sameEndpoint = draftUrl !== null && draftUrl === storedUrl
+  const sameEndpoint = sameLlmEndpoint(baseUrl, stored.base_url)
   return { base_url: baseUrl, model, api_key: sameEndpoint ? stored.api_key : '' }
 }
 

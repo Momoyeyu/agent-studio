@@ -127,6 +127,7 @@ const ModelRow = ({
 
 const ApiKeyRow = ({
   config,
+  endpointChanged,
   draft,
   isShown,
   isSaving,
@@ -137,6 +138,7 @@ const ApiKeyRow = ({
   onClear,
 }: {
   config: LlmConfigView
+  endpointChanged: boolean
   draft: string
   isShown: boolean
   isSaving: boolean
@@ -149,8 +151,14 @@ const ApiKeyRow = ({
   <SettingRow
     controlId="setting-llm-api-key"
     title="API 密钥"
-    description="留空则保持当前已保存的密钥不变"
-    badge={config.has_api_key ? <Badge tone="neutral">已保存</Badge> : undefined}
+    description={
+      endpointChanged
+        ? '原密钥仅用于原服务。请输入新密钥并保存，或先清除原密钥。'
+        : '留空则保持当前已保存的密钥不变'
+    }
+    badge={
+      config.has_api_key && !endpointChanged ? <Badge tone="neutral">已保存</Badge> : undefined
+    }
   >
     <div className="mt-2.5 flex items-center gap-2">
       <Input
@@ -158,7 +166,7 @@ const ApiKeyRow = ({
         data-testid="setting-llm-api-key"
         type={isShown ? 'text' : 'password'}
         value={draft}
-        placeholder={resolveApiKeyPlaceholder(config)}
+        placeholder={endpointChanged ? '输入新服务的 API 密钥' : resolveApiKeyPlaceholder(config)}
         autoComplete="off"
         spellCheck={false}
         disabled={!loaded}
@@ -295,6 +303,7 @@ export const LlmSection: (props: LlmSectionProps) => JSX.Element = ({
       />
       <ApiKeyRow
         config={config}
+        endpointChanged={view.endpointChanged}
         draft={view.apiKeyDraft}
         isShown={view.isKeyShown}
         isSaving={view.isSaving}
@@ -306,7 +315,9 @@ export const LlmSection: (props: LlmSectionProps) => JSX.Element = ({
       />
       <ActionRow
         loaded={loaded}
-        isSaveDisabled={view.endpointKind === 'invalid'}
+        isSaveDisabled={
+          view.endpointKind === 'invalid' || (view.endpointChanged && !view.apiKeyDraft.trim())
+        }
         isSaving={view.isSaving}
         isTesting={view.isTesting}
         saveError={view.saveError}

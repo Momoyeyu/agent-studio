@@ -29,7 +29,7 @@ export interface LlmConfigPatch {
   /** `''` clears the endpoint; invalid non-empty values are rejected by the kernel. */
   base_url?: string
   model?: string
-  /** Write-only: a string sets, `null` clears, `undefined` keeps the stored key. */
+  /** Write-only: a string sets, `null` clears, `undefined` keeps the stored key only at the same endpoint. */
   api_key?: string | null
 }
 
@@ -115,6 +115,13 @@ export const resolveLlmEndpoint = (raw: string): LlmEndpointResolution => {
   parsed.search = ''
   parsed.hash = ''
   return { kind: loopback ? 'loopback' : 'cloud', url: parsed.toString() }
+}
+
+/** Credentials belong to one normalized destination, including its port and API path. */
+export const sameLlmEndpoint = (a: string, b: string): boolean => {
+  const left = resolveLlmEndpoint(a)
+  const right = resolveLlmEndpoint(b)
+  return 'url' in left && 'url' in right && left.url === right.url
 }
 
 export const classifyLlmEndpoint = (raw: string): LlmEndpointKind => resolveLlmEndpoint(raw).kind

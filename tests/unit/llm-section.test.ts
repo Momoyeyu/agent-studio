@@ -220,6 +220,51 @@ describe('LlmSection drafts, API key and save semantics', () => {
     expect(onTest).not.toHaveBeenCalled()
   })
 
+  it('keeps a different provider as a draft until an explicit key decision', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://one.example/v1', 'old', 'test-old-value'),
+      onSave,
+    })
+    renderLlm(props)
+    change('setting-llm-base-url', 'https://two.example/v1')
+    renderLlm(props)
+    blur('setting-llm-base-url')
+    change('setting-llm-model', 'new')
+    renderLlm(props)
+    blur('setting-llm-model')
+    await settle()
+    expect(onSave).not.toHaveBeenCalled()
+    expect(propsOf('setting-llm-save').disabled).toBe(true)
+    expect(propsOf('setting-llm-api-key').placeholder).not.toContain('alue')
+    change('setting-llm-api-key', 'replacement')
+    renderLlm(props)
+    blur('setting-llm-api-key')
+    expect(onSave).not.toHaveBeenCalled()
+    click('setting-llm-save')
+    await settle()
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      base_url: 'https://two.example/v1',
+      model: 'new',
+      api_key: 'replacement',
+    })
+  })
+
+  it('discards stale test feedback after the draft changes', async () => {
+    const pending = deferred<LlmTestResult>()
+    const props = makeProps({
+      config: cfg('http://localhost:8123/v1', 'old'),
+      onTest: () => pending.promise,
+    })
+    renderLlm(props)
+    click('setting-llm-test')
+    change('setting-llm-model', 'new')
+    renderLlm(props)
+    pending.resolve({ ok: true, latency_ms: 2 })
+    await settle()
+    expect(renderLlm(props)).not.toContain('连接成功')
+  })
+
   it('keeps blank key box unchanged (api_key omitted, never empty string) and shows hint placeholder', async () => {
     const onSave = saveMock()
     const props = makeProps({

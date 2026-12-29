@@ -6,11 +6,54 @@ import {
   getLlmProviderConfig,
   updateLlmProviderConfig,
 } from '../../src/kernel/llm/provider-store.ts'
+import { getVoiceSettings } from '../../src/kernel/voice-polish/voice-settings-store.ts'
 import { DEFAULT_LLM_CONFIG_VIEW, DEFAULT_LLM_PROVIDER_CONFIG } from '../../src/shared/llm.ts'
 
 const SECRET = 'test-secret-key-9f8e7d6c'
 
 describe('llm provider store', () => {
+  it('treats serialized null as absent settings for both independent stores', () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const put = db.prepare(
+        "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, 'null', 0)"
+      )
+      put.run('llm_provider')
+      put.run('voice')
+      expect(getLlmProviderConfig(db)).toEqual(DEFAULT_LLM_PROVIDER_CONFIG)
+      expect(getVoiceSettings(db)).toEqual({ polish_enabled: false })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps a key bound to its normalized endpoint across saves and connectivity checks', () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const original = { base_url: 'https://one.example/v1', model: 'test', api_key: SECRET }
+      updateLlmProviderConfig(db, original)
+      for (const base_url of [
+        'https://two.example/v1',
+        'https://one.example/other/v1',
+        'http://localhost:14500/v1',
+        'https://one.example:9900/v1',
+      ]) {
+        expect(() => updateLlmProviderConfig(db, { base_url, model: 'new' })).toThrow(/密钥/)
+        expect(getLlmProviderConfig(db)).toEqual(original)
+        expect(resolveLlmTestConfig(getLlmProviderConfig(db), { base_url }).api_key).toBe('')
+      }
+      updateLlmProviderConfig(db, { base_url: 'https://ONE.example:443/v1/chat/completions/' })
+      expect(getLlmProviderConfig(db).api_key).toBe(SECRET)
+      const base_url = 'https://two.example/v1'
+      updateLlmProviderConfig(db, { base_url, api_key: 'replacement' })
+      expect(getLlmProviderConfig(db)).toMatchObject({ base_url, api_key: 'replacement' })
+      updateLlmProviderConfig(db, { base_url: 'http://localhost:14500/v1', api_key: null })
+      expect(getLlmProviderConfig(db).api_key).toBe('')
+    } finally {
+      db.close()
+    }
+  })
+
   it('returns defaults when unset or corrupted', () => {
     const db = new StudioDb(':memory:')
     try {

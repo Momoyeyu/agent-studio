@@ -8,6 +8,7 @@ import {
   type LlmEndpointKind,
   type LlmTestInput,
   type LlmTestResult,
+  sameLlmEndpoint,
 } from '../../../../shared/llm.ts'
 import { buildLlmSavePatch, buildLlmTestInput } from './llm-section-utils.ts'
 
@@ -33,6 +34,7 @@ export interface LlmSectionViewModel {
   modelDraft: string
   apiKeyDraft: string
   endpointKind: LlmEndpointKind
+  endpointChanged: boolean
   isKeyShown: boolean
   isSaving: boolean
   isTesting: boolean
@@ -156,10 +158,11 @@ const useLlmSaveRunner = (loaded: boolean, onSave: LlmStateCallbacks['onSave']) 
   return { isSaving, saveError, setSaveError, runSave, mountedRef }
 }
 
-const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave) => {
+const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave, defer: boolean) => {
   const ime = useImeCompositionGuard()
 
   const commitBaseUrl = async (): Promise<void> => {
+    if (defer) return
     const next = drafts.baseUrlDraft.trim()
     if (classifyLlmEndpoint(next) === 'invalid') return
     const prev = drafts.baseBaselineRef.current
@@ -170,6 +173,7 @@ const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave) => {
   }
 
   const commitModel = async (): Promise<void> => {
+    if (defer) return
     const next = drafts.modelDraft.trim()
     const prev = drafts.modelBaselineRef.current
     if (next === prev) return
@@ -179,6 +183,7 @@ const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave) => {
   }
 
   const commitApiKey = async (): Promise<void> => {
+    if (defer) return
     const next = drafts.apiKeyDraft.trim()
     if (!next) return
     const ok = await runSave({ api_key: next })
@@ -196,6 +201,11 @@ const useLlmTestRunner = (loaded: boolean, onTest: LlmStateCallbacks['onTest']) 
   const [isTesting, setTesting] = useState(false)
   const [testFeedback, setTestFeedback] = useState<LlmTestFeedback | null>(null)
   const testingRef = useRef(false)
+  const revision = useRef(0)
+  const invalidateTest = () => {
+    revision.current += 1
+    setTestFeedback(null)
+  }
   const onTestRef = useRef(onTest)
   onTestRef.current = onTest
 
@@ -204,13 +214,14 @@ const useLlmTestRunner = (loaded: boolean, onTest: LlmStateCallbacks['onTest']) 
     testingRef.current = true
     setTesting(true)
     setTestFeedback(null)
+    const startedAt = revision.current
     const next = await runTestDraft(input, onTestRef.current)
     testingRef.current = false
-    setTestFeedback(next)
+    if (revision.current === startedAt) setTestFeedback(next)
     setTesting(false)
   }
 
-  return { isTesting, testFeedback, setTestFeedback, handleTestClick }
+  return { isTesting, testFeedback, invalidateTest, handleTestClick }
 }
 
 export const useLlmSectionState = (
@@ -221,11 +232,20 @@ export const useLlmSectionState = (
   const drafts = useLlmDraftSync(config)
   const { baseUrlDraft, modelDraft, apiKeyDraft } = drafts
   const saver = useLlmSaveRunner(loaded, onSave)
-  const commits = useLlmFieldCommits(drafts, saver.runSave)
+  const endpointChanged =
+    config.has_api_key &&
+    baseUrlDraft.trim() !== config.base_url &&
+    !sameLlmEndpoint(baseUrlDraft, config.base_url)
+  const commits = useLlmFieldCommits(
+    drafts,
+    saver.runSave,
+    endpointChanged || classifyLlmEndpoint(baseUrlDraft) === 'invalid'
+  )
   const tester = useLlmTestRunner(loaded, onTest)
   const [isKeyShown, setKeyShown] = useState(false)
 
   const handleSaveClick = async (): Promise<void> => {
+    if (endpointChanged && !apiKeyDraft.trim()) return
     if (saver.isSaving || classifyLlmEndpoint(baseUrlDraft) === 'invalid') return
     const patch = buildLlmSavePatch({
       baseUrl: baseUrlDraft,
@@ -242,6 +262,7 @@ export const useLlmSectionState = (
   }
 
   const handleClearKey = async (): Promise<void> => {
+    tester.invalidateTest()
     const ok = await saver.runSave({ api_key: null })
     if (ok && saver.mountedRef.current) drafts.setApiKeyDraft('')
   }
@@ -255,6 +276,7 @@ export const useLlmSectionState = (
     baseUrlDraft,
     modelDraft,
     apiKeyDraft,
+    endpointChanged,
     endpointKind: classifyLlmEndpoint(baseUrlDraft),
     isKeyShown,
     isSaving: saver.isSaving,
@@ -263,18 +285,19 @@ export const useLlmSectionState = (
     testFeedback: tester.testFeedback,
     ...commits,
     handleBaseUrlChange: (value) => {
+      if (apiKeyDraft && !sameLlmEndpoint(value, baseUrlDraft)) drafts.setApiKeyDraft('')
       drafts.setBaseUrlDraft(value)
-      tester.setTestFeedback(null)
+      tester.invalidateTest()
       saver.setSaveError(null)
     },
     handleModelChange: (value) => {
       drafts.setModelDraft(value)
-      tester.setTestFeedback(null)
+      tester.invalidateTest()
       saver.setSaveError(null)
     },
     handleApiKeyChange: (value) => {
       drafts.setApiKeyDraft(value)
-      tester.setTestFeedback(null)
+      tester.invalidateTest()
       saver.setSaveError(null)
     },
     handleToggleKeyShown: () => setKeyShown((prev) => !prev),

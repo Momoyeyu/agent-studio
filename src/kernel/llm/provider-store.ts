@@ -4,6 +4,7 @@ import {
   type LlmConfigView,
   type LlmProviderConfig,
   resolveLlmEndpoint,
+  sameLlmEndpoint,
   toLlmConfigView,
 } from '../../shared/llm.ts'
 import type { StudioDb } from '../db.ts'
@@ -23,7 +24,7 @@ export const getLlmProviderConfig = (db: StudioDb): LlmProviderConfig => {
     | undefined
   let parsed: Partial<LlmProviderConfig> = {}
   try {
-    parsed = row?.value ? (JSON.parse(row.value) as Partial<LlmProviderConfig>) : {}
+    parsed = row?.value ? ((JSON.parse(row.value) as Partial<LlmProviderConfig> | null) ?? {}) : {}
   } catch {
     parsed = {}
   }
@@ -49,9 +50,21 @@ const resolveBaseUrlPatch = (raw: string): string => {
 /** Applies a validated patch to `app_settings['llm_provider']` and returns the secret-free view. */
 export const updateLlmProviderConfig = (db: StudioDb, patch: LlmConfigPatch): LlmConfigView => {
   const current = getLlmProviderConfig(db)
+  const baseUrl =
+    typeof patch.base_url === 'string' ? resolveBaseUrlPatch(patch.base_url) : current.base_url
+  // A blur save must not transfer the old secret to a newly entered provider.
+  if (
+    current.api_key &&
+    patch.api_key === undefined &&
+    baseUrl !== current.base_url &&
+    !sameLlmEndpoint(current.base_url, baseUrl)
+  ) {
+    throw new StudioRpcError('更换服务地址前，请输入新密钥或清除原密钥。', {
+      code: 'endpoint_key_required',
+    })
+  }
   const next: LlmProviderConfig = {
-    base_url:
-      typeof patch.base_url === 'string' ? resolveBaseUrlPatch(patch.base_url) : current.base_url,
+    base_url: baseUrl,
     model: typeof patch.model === 'string' ? patch.model.trim() : current.model,
     api_key: resolveApiKeyPatch(current.api_key, patch.api_key),
   }

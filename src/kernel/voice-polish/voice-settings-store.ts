@@ -20,7 +20,7 @@ export const getVoiceSettings = (db: StudioDb): VoiceSettings => {
     | undefined
   let parsed: Partial<VoiceSettings> = {}
   try {
-    parsed = row?.value ? (JSON.parse(row.value) as Partial<VoiceSettings>) : {}
+    parsed = row?.value ? ((JSON.parse(row.value) as Partial<VoiceSettings> | null) ?? {}) : {}
   } catch {
     parsed = {}
   }
