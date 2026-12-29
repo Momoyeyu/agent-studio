@@ -13,6 +13,8 @@ const KERNEL_ROUTE_FILES = [
   'kernel/chat-diff-rpc.ts',
   'kernel/session-history-rpc.ts',
   'kernel/native-controls-rpc.ts',
+  'kernel/llm/llm-routes.ts',
+  'kernel/voice-polish/voice-polish-routes.ts',
 ]
 
 // Routes intentionally not called by the renderer: host lifecycle (`shutdown`) and `studio` CLI only.
@@ -71,9 +73,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     })
     const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
 
-    expect(Object.keys(api)).toHaveLength(67)
-    expect(httpRoutes).toHaveLength(67)
-    expect(new Set(httpRoutes).size).toBe(67)
+    expect(Object.keys(api)).toHaveLength(74)
+    expect(httpRoutes).toHaveLength(74)
+    expect(new Set(httpRoutes).size).toBe(74)
     expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
     for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
       expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)
@@ -99,10 +101,14 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
   })
 
   it('maps bridge method names and payloads onto kernel route names', async () => {
-    const calls: Array<{ method: string; body: Record<string, unknown> | undefined }> = []
+    const calls: Array<{
+      method: string
+      body: Record<string, unknown> | undefined
+      options: { signal?: AbortSignal } | undefined
+    }> = []
     const api = createKernelHttpApi({
-      call: async (method, body) => {
-        calls.push({ method, body })
+      call: async (method, body, options) => {
+        calls.push({ method, body, options })
         return undefined as never
       },
       onUiSettingsChanged: () => {},
@@ -121,20 +127,62 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     expect(calls[0]).toEqual({
       method: 'node.releaseSessionConflict',
       body: { task_id: 't-1', target: 'worker-a' },
+      options: undefined,
     })
     expect(calls[1]).toEqual({
       method: 'node.handoff',
       body: { task_id: 't-1', target: 'n-1', handoff: true },
+      options: undefined,
     })
     expect(calls[2]).toEqual({
       method: 'settings.update',
       body: { auto_restore_on_startup: false },
+      options: undefined,
     })
-    expect(calls[3]).toEqual({ method: 'preset.list', body: {} })
-    expect(calls[4]).toEqual({ method: 'preset.list', body: { refresh: true } })
-    expect(calls[5]).toEqual({ method: 'preset.list', body: {} })
-    expect(calls[6]).toEqual({ method: 'preset.install', body: { id: 'kimi' } })
-    expect(calls[7]).toEqual({ method: 'preset.install', body: { id: 'kimi', action: 'update' } })
-    expect(calls[8]).toEqual({ method: 'preset.installStatus', body: {} })
+    expect(calls[3]).toEqual({ method: 'preset.list', body: {}, options: undefined })
+    expect(calls[4]).toEqual({
+      method: 'preset.list',
+      body: { refresh: true },
+      options: undefined,
+    })
+    expect(calls[5]).toEqual({ method: 'preset.list', body: {}, options: undefined })
+    expect(calls[6]).toEqual({ method: 'preset.install', body: { id: 'kimi' }, options: undefined })
+    expect(calls[7]).toEqual({
+      method: 'preset.install',
+      body: { id: 'kimi', action: 'update' },
+      options: undefined,
+    })
+    expect(calls[8]).toEqual({ method: 'preset.installStatus', body: {}, options: undefined })
+
+    const controller = new AbortController()
+    await api.getLlmConfig()
+    await api.updateLlmConfig({ base_url: 'http://127.0.0.1:11434/v1', api_key: null })
+    await api.testLlmConnection()
+    await api.testLlmConnection({ model: 'gpt-4o-mini' })
+    await api.getVoiceSettings()
+    await api.updateVoiceSettings({ polish_enabled: true })
+    await api.polishVoiceTranscript({ request_id: 'r-1', text: 'hello' }, controller.signal)
+    await api.polishVoiceTranscript({ request_id: 'r-2', text: 'hello' })
+    await api.cancelVoicePolish('r-1')
+
+    expect(calls.slice(9)).toEqual([
+      { method: 'llm.getConfig', body: {}, options: undefined },
+      {
+        method: 'llm.updateConfig',
+        body: { base_url: 'http://127.0.0.1:11434/v1', api_key: null },
+        options: undefined,
+      },
+      { method: 'llm.testConnection', body: {}, options: undefined },
+      { method: 'llm.testConnection', body: { model: 'gpt-4o-mini' }, options: undefined },
+      { method: 'voice.getSettings', body: {}, options: undefined },
+      { method: 'voice.updateSettings', body: { polish_enabled: true }, options: undefined },
+      {
+        method: 'voice.polish',
+        body: { request_id: 'r-1', text: 'hello' },
+        options: { signal: controller.signal },
+      },
+      { method: 'voice.polish', body: { request_id: 'r-2', text: 'hello' }, options: undefined },
+      { method: 'voice.cancelPolish', body: { request_id: 'r-1' }, options: undefined },
+    ])
   })
 })

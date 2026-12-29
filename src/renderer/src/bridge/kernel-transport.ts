@@ -81,11 +81,16 @@ export class KernelRpcError extends Error {
 }
 
 const createRpcCaller = (endpoint: KernelEndpoint, fetchFn: typeof fetch): KernelRpcCall => {
-  return async <T>(method: string, body: Record<string, unknown> = {}): Promise<T> => {
+  return async <T>(
+    method: string,
+    body: Record<string, unknown> = {},
+    options?: { signal?: AbortSignal }
+  ): Promise<T> => {
     const res = await fetchFn(`${endpoint.url}/rpc/${encodeURIComponent(method)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.token}` },
       body: JSON.stringify(body),
+      ...(options?.signal ? { signal: options.signal } : {}),
     })
     const payload = (await res.json()) as {
       ok: boolean

@@ -1,5 +1,6 @@
 import type { CommandPresetInput, PermissionMode } from '../shared/types.ts'
 import { inspectionRoutes } from './chat-diff-rpc.ts'
+import { llmRoutes } from './llm/llm-routes.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { nativeControlRoutes } from './native-controls-rpc.ts'
 import { updateNodeSettings } from './node-settings.ts'
@@ -25,6 +26,7 @@ import {
 } from './rpc-helpers.ts'
 import { sessionHistoryRoutes } from './session-history-rpc.ts'
 import { systemRoutes } from './system-routes.ts'
+import { voicePolishRoutes } from './voice-polish/voice-polish-routes.ts'
 
 export type {
   CallerContext,
@@ -341,6 +343,8 @@ const RPC_ROUTES = new Map<string, RpcHandler>(
     ...collaborationRoutes,
     ...terminalPresetRoutes,
     ...inspectionRoutes,
+    ...llmRoutes,
+    ...voicePolishRoutes,
   })
 )
 
