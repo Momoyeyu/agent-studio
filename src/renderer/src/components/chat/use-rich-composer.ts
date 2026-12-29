@@ -45,6 +45,7 @@ import {
   runExecCommand,
 } from './rich-composer-handlers.ts'
 import { useMentionPicker } from './use-mention-picker.ts'
+import { useVoicePartialHandle } from './use-voice-partial-handle.ts'
 
 export interface UseRichComposerOptions {
   node: Pick<AgentNode, 'id' | 'task_id' | 'cwd'>
@@ -199,7 +200,8 @@ const useComposerHandle = (
   hostRef: HostRef,
   editable: boolean,
   insertSegments: InsertSegments,
-  closePicker: () => void
+  closePicker: () => void,
+  voice: ReturnType<typeof useVoicePartialHandle>
 ): ComposerEditorHandle => {
   const insertReference = useCallback(
     (target: ReferenceTarget) => {
@@ -226,6 +228,7 @@ const useComposerHandle = (
     [closePicker, editable, hostRef, insertSegments]
   )
 
+  const { setVoicePartial, commitVoicePartial, clearVoicePartial, isPartialVisible } = voice
   return useMemo(
     () => ({
       getElement: () => hostRef.current,
@@ -236,8 +239,20 @@ const useComposerHandle = (
       },
       insertReference,
       insertText,
+      setVoicePartial,
+      commitVoicePartial,
+      clearVoicePartial,
+      hasVoicePartial: isPartialVisible,
     }),
-    [hostRef, insertReference, insertText]
+    [
+      hostRef,
+      insertReference,
+      insertText,
+      setVoicePartial,
+      commitVoicePartial,
+      clearVoicePartial,
+      isPartialVisible,
+    ]
   )
 }
 
@@ -269,7 +284,8 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     triggerQuery,
     setTriggerQuery
   )
-  const handle = useComposerHandle(hostRef, editable, insertSegments, closePicker)
+  const voice = useVoicePartialHandle(hostRef, editable, insertSegments, closePicker, syncHeight)
+  const handle = useComposerHandle(hostRef, editable, insertSegments, closePicker, voice)
 
   // Native `beforeinput` keeps Shift+Enter / numpad Enter as a literal `\n` instead of letting the
   // browser wrap new lines in `<div>`s.
@@ -309,6 +325,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     disabled,
     canSend,
     canSendNow: options.canSendNow,
+    hasVoicePartial: voice.isPartialVisible,
     composingRef,
     lastCompositionEndAtRef,
     pickerOpen: picker.open,
@@ -333,5 +350,13 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     onSendNow: options.onSendNow,
   })
 
-  return { editable, height, isEmpty, hovered, handle, picker, hostHandlers }
+  return {
+    editable,
+    height,
+    isEmpty: isEmpty && !voice.hasVoicePartial,
+    hovered,
+    handle,
+    picker,
+    hostHandlers,
+  }
 }

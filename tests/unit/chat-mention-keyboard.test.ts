@@ -45,6 +45,7 @@ const makeDeps = (overrides: Partial<RichComposerHandlerDeps> = {}): RichCompose
   disabled: false,
   canSend: true,
   canSendNow: false,
+  hasVoicePartial: () => false,
   composingRef: { current: false },
   lastCompositionEndAtRef: { current: null },
   pickerOpen: false,

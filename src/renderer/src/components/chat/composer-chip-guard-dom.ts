@@ -9,6 +9,7 @@ import {
   safeCushionCaretOffset,
   snapSideForChipPoint,
 } from './composer-chip-guard.ts'
+import { VOICE_PARTIAL_ATTR } from './voice-provisional-span.ts'
 
 const SENTINEL_ATTR = 'data-as-sentinel'
 
@@ -17,9 +18,13 @@ interface GuardDomView {
   toDom: (guard: GuardNode) => Node | null
 }
 
+// Provisional voice spans are `contenteditable="false"` islands too: guarding them like chips
+// keeps WKWebView from stepping the caret inside or typing user text into uncommitted speech.
 const guardKindOf = (node: Node): GuardNode['kind'] => {
   if (node.nodeType === Node.TEXT_NODE) return 'text'
-  if (node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute(REF_DATA_ATTR)) {
+  if (node.nodeType !== Node.ELEMENT_NODE) return 'block'
+  const element = node as Element
+  if (element.hasAttribute(REF_DATA_ATTR) || element.hasAttribute(VOICE_PARTIAL_ATTR)) {
     return 'chip'
   }
   return 'block'
