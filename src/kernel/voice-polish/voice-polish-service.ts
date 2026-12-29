@@ -79,7 +79,9 @@ export class VoicePolishService {
       )
       if (!outcome.ok) return fallback(outcome.error_code, outcome.status)
       const accepted = evaluatePolishOutput(outcome.text, raw)
-      if (accepted === null) return fallback('guard_rejected')
+      if (accepted === null) {
+        return fallback(outcome.finish_reason === 'length' ? 'truncated' : 'guard_rejected')
+      }
       return {
         request_id: input.request_id,
         text: accepted,

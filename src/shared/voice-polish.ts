@@ -20,6 +20,7 @@ export type VoicePolishFallbackReason =
   | 'empty_input'
   | 'too_long'
   | 'aborted'
+  | 'truncated'
   | 'guard_rejected'
   | LlmErrorCode
 
@@ -50,17 +51,19 @@ export const VOICE_POLISH_LIMITS = {
   FIRST_CHUNK_TIMEOUT_MS: 3000,
   HARD_TIMEOUT_MS: 5000,
   SSE_IDLE_TIMEOUT_MS: 1500,
-  MIN_MAX_TOKENS: 128,
-  MAX_MAX_TOKENS: 1024,
+  MIN_MAX_TOKENS: 512,
+  MAX_MAX_TOKENS: 4096,
 } as const
 
+/**
+ * Reasoning-style models count hidden reasoning tokens inside `max_tokens`, so the budget is
+ * output tokens (~1.5/char covers CJK plus restored punctuation) on top of a fixed reasoning
+ * allowance. HARD_TIMEOUT_MS and the output length-drift guard are the real safety bounds.
+ */
 export const voicePolishMaxTokens = (charCount: number): number => {
   const chars = Number.isFinite(charCount) ? Math.max(0, Math.floor(charCount)) : 0
-  const scaled = Math.ceil((chars * 11) / 10) + VOICE_POLISH_LIMITS.MIN_MAX_TOKENS
-  return Math.min(
-    VOICE_POLISH_LIMITS.MAX_MAX_TOKENS,
-    Math.max(VOICE_POLISH_LIMITS.MIN_MAX_TOKENS, scaled)
-  )
+  const scaled = Math.ceil((chars * 3) / 2) + VOICE_POLISH_LIMITS.MIN_MAX_TOKENS
+  return Math.min(VOICE_POLISH_LIMITS.MAX_MAX_TOKENS, scaled)
 }
 
 export const toVoiceSettingsView = (
