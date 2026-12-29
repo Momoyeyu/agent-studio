@@ -365,10 +365,12 @@ describe('Enter handling while a voice partial is visible', () => {
   const makeHandlers = (hasVoicePartial: () => boolean) => {
     const onSend = vi.fn()
     const onSendNow = vi.fn()
+    const onVoiceBlocked = vi.fn()
     const deps = {
       canSend: true,
       canSendNow: true,
       hasVoicePartial,
+      onVoiceBlocked,
       composingRef: { current: false },
       composingEnterSeenRef: { current: false },
       confirmEnterPendingRef: { current: false },
@@ -379,13 +381,13 @@ describe('Enter handling while a voice partial is visible', () => {
       onSend,
       onSendNow,
     } as unknown as RichComposerHandlerDeps
-    return { handlers: buildRichComposerHandlers(deps), onSend, onSendNow }
+    return { handlers: buildRichComposerHandlers(deps), onSend, onSendNow, onVoiceBlocked }
   }
 
   it('blocks Send and Send-now while visible, keeps Shift+Enter, and sends again after clear', () => {
     const h = createHarness()
     h.setDraft([{ type: 'text', text: '已有草稿' }])
-    const { handlers, onSend, onSendNow } = makeHandlers(() =>
+    const { handlers, onSend, onSendNow, onVoiceBlocked } = makeHandlers(() =>
       h.controller.hasVisiblePartial(h.asHost)
     )
 
@@ -394,6 +396,7 @@ describe('Enter handling while a voice partial is visible', () => {
     handlers.onKeyDown(plain.event)
     expect(plain.preventDefault).toHaveBeenCalledTimes(1)
     expect(onSend).not.toHaveBeenCalled()
+    expect(onVoiceBlocked).toHaveBeenCalledTimes(1)
 
     for (const mods of [{ metaKey: true }, { ctrlKey: true }]) {
       const sendNow = keyEvent('Enter', mods)
@@ -401,10 +404,12 @@ describe('Enter handling while a voice partial is visible', () => {
       expect(sendNow.preventDefault).toHaveBeenCalledTimes(1)
     }
     expect(onSendNow).not.toHaveBeenCalled()
+    expect(onVoiceBlocked).toHaveBeenCalledTimes(3)
 
     const newline = keyEvent('Enter', { shiftKey: true })
     handlers.onKeyDown(newline.event)
     expect(newline.preventDefault).not.toHaveBeenCalled()
+    expect(onVoiceBlocked).toHaveBeenCalledTimes(3)
 
     h.controller.clear()
     handlers.onKeyDown(keyEvent('Enter', {}).event)

@@ -62,6 +62,7 @@ export interface UseRichComposerOptions {
   onPasteImage: () => void
   onSend: () => void
   onSendNow: () => void
+  onVoiceBlocked?: () => void
 }
 
 type HostRef = UseRichComposerOptions['hostRef']
@@ -354,6 +355,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     canSend,
     canSendNow: options.canSendNow,
     hasVoicePartial: voice.isPartialVisible,
+    onVoiceBlocked: options.onVoiceBlocked,
     composingRef,
     composingEnterSeenRef,
     confirmEnterPendingRef,

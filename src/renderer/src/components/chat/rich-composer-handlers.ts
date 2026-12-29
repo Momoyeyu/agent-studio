@@ -48,6 +48,7 @@ export interface RichComposerHandlerDeps {
   canSend: boolean
   canSendNow: boolean
   hasVoicePartial: () => boolean
+  onVoiceBlocked?: () => void
   composingRef: RefObject<boolean>
   composingEnterSeenRef: RefObject<boolean>
   confirmEnterPendingRef: RefObject<boolean>
@@ -123,7 +124,10 @@ const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerH
     event.preventDefault()
     // Draft state excludes uncommitted voice text, so sending now would silently drop it; block
     // both Send and Send-now until dictation is finalized or cancelled (Shift+Enter still breaks).
-    if (deps.hasVoicePartial()) return
+    if (deps.hasVoicePartial()) {
+      deps.onVoiceBlocked?.()
+      return
+    }
     if (deps.canSendNow && isSendNowShortcut(event)) {
       deps.onSendNow()
       return

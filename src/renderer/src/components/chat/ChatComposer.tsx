@@ -121,13 +121,21 @@ export const ChatComposer = memo(function ChatComposer({
     sessionIssue,
   })
   const canSend = action.primaryAction === 'send'
-  // Provisional speech is not in the draft yet; gate every send path so it is never dropped.
+  // Provisional speech is not in the draft yet; gate every send path so it is never dropped, and
+  // say why instead of letting Enter or the Send button look broken.
+  const notifyVoiceBlocked = () => toast.info('语音转写中，完成后再发送')
   const handleSend = () => {
-    if (composerRef?.current?.hasVoicePartial()) return
+    if (composerRef?.current?.hasVoicePartial()) {
+      notifyVoiceBlocked()
+      return
+    }
     void send()
   }
   const handleSendNow = () => {
-    if (composerRef?.current?.hasVoicePartial()) return
+    if (composerRef?.current?.hasVoicePartial()) {
+      notifyVoiceBlocked()
+      return
+    }
     void sendNow()
   }
 
@@ -175,6 +183,7 @@ export const ChatComposer = memo(function ChatComposer({
           onPasteImage={() => void captureClipboardImage()}
           onSend={handleSend}
           onSendNow={handleSendNow}
+          onVoiceBlocked={notifyVoiceBlocked}
         />
         <ComposerToolbar
           disabled={gate.disabled}
