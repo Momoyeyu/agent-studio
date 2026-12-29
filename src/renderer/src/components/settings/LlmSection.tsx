@@ -1,0 +1,319 @@
+import { Cloud, Eye, EyeOff, Laptop } from 'lucide-react'
+import type { JSX, ReactNode } from 'react'
+import { Badge, Button, cn, IconButton, Input } from '@/ui'
+import type {
+  LlmConfigPatch,
+  LlmConfigView,
+  LlmEndpointKind,
+  LlmTestInput,
+  LlmTestResult,
+} from '../../../../shared/llm.ts'
+import {
+  type CommitInputBindings,
+  type LlmTestFeedback,
+  useLlmSectionState,
+} from './llm-section-state.ts'
+import {
+  LLM_BASE_URL_PLACEHOLDER,
+  LLM_ENDPOINT_INVALID_MESSAGE,
+  LLM_MODEL_PLACEHOLDER,
+  resolveApiKeyPlaceholder,
+} from './llm-section-utils.ts'
+import { SettingGroup } from './SettingGroup.tsx'
+import { SettingRow } from './SettingRow.tsx'
+
+export interface LlmSectionProps {
+  config: LlmConfigView
+  loaded: boolean
+  /** Persists the patch; rejects with an Error whose message is safe to show inline. */
+  onSave: (patch: LlmConfigPatch) => Promise<void>
+  /** Explicit user click only. Never rejects for provider errors — returns ok:false. */
+  onTest: (draft: LlmTestInput) => Promise<LlmTestResult>
+}
+
+const EndpointBadge = ({ kind }: { kind: LlmEndpointKind }): ReactNode => {
+  if (kind === 'loopback') {
+    return (
+      <Badge tone="accent" data-testid="setting-llm-endpoint-badge" data-kind={kind}>
+        <Laptop size={12} strokeWidth={1.75} aria-hidden="true" />
+        本机 · 数据不出本机
+      </Badge>
+    )
+  }
+  if (kind === 'cloud') {
+    return (
+      <Badge tone="neutral" data-testid="setting-llm-endpoint-badge" data-kind={kind}>
+        <Cloud size={12} strokeWidth={1.75} aria-hidden="true" />
+        云端 · 请求将发送到该服务
+      </Badge>
+    )
+  }
+  return null
+}
+
+const BaseUrlRow = ({
+  draft,
+  endpointKind,
+  loaded,
+  bindings,
+  onChange,
+}: {
+  draft: string
+  endpointKind: LlmEndpointKind
+  loaded: boolean
+  bindings: CommitInputBindings
+  onChange: (value: string) => void
+}) => (
+  <SettingRow
+    controlId="setting-llm-base-url"
+    title="Base URL"
+    badge={<EndpointBadge kind={endpointKind} />}
+  >
+    <div className="mt-2.5 space-y-2">
+      <Input
+        id="setting-llm-base-url"
+        data-testid="setting-llm-base-url"
+        value={draft}
+        placeholder={LLM_BASE_URL_PLACEHOLDER}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={!loaded}
+        invalid={endpointKind === 'invalid'}
+        onChange={(event) => onChange(event.target.value)}
+        {...bindings}
+        className="font-mono text-[13px]"
+      />
+      {endpointKind === 'invalid' && (
+        <p
+          role="alert"
+          data-testid="setting-llm-endpoint-error"
+          className="text-[12.5px] text-danger"
+        >
+          {LLM_ENDPOINT_INVALID_MESSAGE}
+        </p>
+      )}
+    </div>
+  </SettingRow>
+)
+
+const ModelRow = ({
+  draft,
+  loaded,
+  bindings,
+  onChange,
+}: {
+  draft: string
+  loaded: boolean
+  bindings: CommitInputBindings
+  onChange: (value: string) => void
+}) => (
+  <SettingRow controlId="setting-llm-model" title="模型">
+    <div className="mt-2.5">
+      <Input
+        id="setting-llm-model"
+        data-testid="setting-llm-model"
+        value={draft}
+        placeholder={LLM_MODEL_PLACEHOLDER}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={!loaded}
+        onChange={(event) => onChange(event.target.value)}
+        {...bindings}
+        className="font-mono text-[13px]"
+      />
+    </div>
+  </SettingRow>
+)
+
+const ApiKeyRow = ({
+  config,
+  draft,
+  isShown,
+  isSaving,
+  loaded,
+  bindings,
+  onChange,
+  onToggleShown,
+  onClear,
+}: {
+  config: LlmConfigView
+  draft: string
+  isShown: boolean
+  isSaving: boolean
+  loaded: boolean
+  bindings: CommitInputBindings
+  onChange: (value: string) => void
+  onToggleShown: () => void
+  onClear: () => void
+}) => (
+  <SettingRow
+    controlId="setting-llm-api-key"
+    title="API 密钥"
+    description="留空则保持当前已保存的密钥不变"
+    badge={config.has_api_key ? <Badge tone="neutral">已保存</Badge> : undefined}
+  >
+    <div className="mt-2.5 flex items-center gap-2">
+      <Input
+        id="setting-llm-api-key"
+        data-testid="setting-llm-api-key"
+        type={isShown ? 'text' : 'password'}
+        value={draft}
+        placeholder={resolveApiKeyPlaceholder(config)}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={!loaded}
+        onChange={(event) => onChange(event.target.value)}
+        {...bindings}
+        className="min-w-0 flex-1 font-mono text-[13px]"
+      />
+      <IconButton
+        size="sm"
+        variant="ghost"
+        active={isShown}
+        aria-label={isShown ? '隐藏 API 密钥' : '显示 API 密钥'}
+        data-testid="setting-llm-toggle-key"
+        disabled={!loaded}
+        onClick={onToggleShown}
+      >
+        {isShown ? (
+          <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
+        ) : (
+          <Eye size={16} strokeWidth={1.75} aria-hidden="true" />
+        )}
+      </IconButton>
+      {config.has_api_key && (
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="setting-llm-clear-key"
+          disabled={!loaded || isSaving}
+          onClick={onClear}
+        >
+          清除
+        </Button>
+      )}
+    </div>
+  </SettingRow>
+)
+
+const ActionRow = ({
+  loaded,
+  isSaveDisabled,
+  isSaving,
+  isTesting,
+  saveError,
+  testFeedback,
+  onTest,
+  onSave,
+}: {
+  loaded: boolean
+  isSaveDisabled: boolean
+  isSaving: boolean
+  isTesting: boolean
+  saveError: string | null
+  testFeedback: LlmTestFeedback | null
+  onTest: () => void
+  onSave: () => void
+}) => {
+  const hasFeedback = Boolean(testFeedback || saveError)
+  return (
+    <SettingRow
+      title="连接与保存"
+      description="测试连接仅检查当前输入，不会保存配置"
+      control={
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="setting-llm-test"
+            loading={isTesting}
+            disabled={!loaded}
+            onClick={onTest}
+          >
+            测试连接
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            data-testid="setting-llm-save"
+            loading={isSaving}
+            disabled={!loaded || isSaveDisabled}
+            onClick={onSave}
+          >
+            保存
+          </Button>
+        </div>
+      }
+    >
+      {hasFeedback ? (
+        <div className="mt-3 space-y-1.5">
+          {testFeedback && (
+            <p
+              role="status"
+              data-testid="setting-llm-test-result"
+              className={cn('text-[12.5px]', testFeedback.ok ? 'text-success' : 'text-danger')}
+            >
+              {testFeedback.text}
+            </p>
+          )}
+          {saveError && (
+            <p
+              role="alert"
+              data-testid="setting-llm-save-error"
+              className="text-[12.5px] text-danger"
+            >
+              {saveError}
+            </p>
+          )}
+        </div>
+      ) : null}
+    </SettingRow>
+  )
+}
+
+export const LlmSection: (props: LlmSectionProps) => JSX.Element = ({
+  config,
+  loaded,
+  onSave,
+  onTest,
+}) => {
+  const view = useLlmSectionState(config, loaded, { onSave, onTest })
+  return (
+    <SettingGroup caption="服务配置">
+      <BaseUrlRow
+        draft={view.baseUrlDraft}
+        endpointKind={view.endpointKind}
+        loaded={loaded}
+        bindings={view.baseUrlBindings}
+        onChange={view.handleBaseUrlChange}
+      />
+      <ModelRow
+        draft={view.modelDraft}
+        loaded={loaded}
+        bindings={view.modelBindings}
+        onChange={view.handleModelChange}
+      />
+      <ApiKeyRow
+        config={config}
+        draft={view.apiKeyDraft}
+        isShown={view.isKeyShown}
+        isSaving={view.isSaving}
+        loaded={loaded}
+        bindings={view.apiKeyBindings}
+        onChange={view.handleApiKeyChange}
+        onToggleShown={view.handleToggleKeyShown}
+        onClear={() => void view.handleClearKey()}
+      />
+      <ActionRow
+        loaded={loaded}
+        isSaveDisabled={view.endpointKind === 'invalid'}
+        isSaving={view.isSaving}
+        isTesting={view.isTesting}
+        saveError={view.saveError}
+        testFeedback={view.testFeedback}
+        onTest={() => void view.handleTestClick()}
+        onSave={() => void view.handleSaveClick()}
+      />
+    </SettingGroup>
+  )
+}

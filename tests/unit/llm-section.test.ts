@@ -1,0 +1,398 @@
+import { readFileSync } from 'node:fs'
+import { type ComponentType, createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  buildLlmSavePatch,
+  buildLlmTestInput,
+} from '../../src/renderer/src/components/settings/llm-section-utils.ts'
+import {
+  DEFAULT_LLM_CONFIG_VIEW,
+  type LlmConfigPatch,
+  type LlmConfigView,
+  type LlmTestInput,
+  type LlmTestResult,
+  toLlmConfigView,
+} from '../../src/shared/llm.ts'
+import { deferred, hookHarness as harness, settle } from '../fixtures/settings-section-harness.ts'
+
+vi.mock('react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react')>()),
+  ...(await import('../fixtures/settings-section-harness.ts')).hookHarness.hooks,
+}))
+
+vi.mock('@/ui', async () => {
+  const h = (await import('../fixtures/settings-section-harness.ts')).hookHarness
+  const record = (props: Record<string, unknown>) => {
+    const id = props['data-testid']
+    if (typeof id === 'string') h.byTestId.set(id, props)
+    return props
+  }
+  const wrap = (Comp: unknown) => (props: Record<string, unknown>) =>
+    createElement(Comp as ComponentType<Record<string, unknown>>, record(props))
+  const { Input } = await vi.importActual<{ Input: unknown }>('../../src/ui/Input.tsx')
+  const { Button } = await vi.importActual<{ Button: unknown }>('../../src/ui/Button.tsx')
+  const { Switch } = await vi.importActual<{ Switch: unknown }>('../../src/ui/Switch.tsx')
+  const { Badge } = await vi.importActual<{ Badge: unknown }>('../../src/ui/Badge.tsx')
+  const { IconButton } = await vi.importActual<{ IconButton: unknown }>(
+    '../../src/ui/IconButton.tsx'
+  )
+  const { cn } = await import('../../src/ui/cn.ts')
+  const { formatErrorMessage } = await import('../../src/ui/format-error.ts')
+  const { createImeCompositionTracker } = await import('../../src/ui/ime-guard.ts')
+  return {
+    Input: wrap(Input),
+    Button: wrap(Button),
+    Switch: wrap(Switch),
+    Badge: wrap(Badge),
+    IconButton: wrap(IconButton),
+    cn,
+    formatErrorMessage,
+    useImeCompositionGuard: () => {
+      const ref = h.hooks.useRef<ReturnType<typeof createImeCompositionTracker> | null>(null)
+      ref.current ??= createImeCompositionTracker()
+      return ref.current
+    },
+  }
+})
+
+interface LlmProps {
+  config: LlmConfigView
+  loaded: boolean
+  onSave: (patch: LlmConfigPatch) => Promise<void>
+  onTest: (draft: LlmTestInput) => Promise<LlmTestResult>
+}
+
+const { LlmSection } = await vi.importActual<{ LlmSection: ComponentType<LlmProps> }>(
+  '../../src/renderer/src/components/settings/LlmSection.tsx'
+)
+
+const cfg = (base_url: string, model: string, api_key = '') =>
+  toLlmConfigView({ base_url, model, api_key })
+const saveMock = () =>
+  vi.fn<(patch: LlmConfigPatch) => Promise<void>>().mockResolvedValue(undefined)
+const makeProps = (overrides: Partial<LlmProps> = {}): LlmProps => ({
+  config: DEFAULT_LLM_CONFIG_VIEW,
+  loaded: true,
+  onSave: saveMock(),
+  onTest: vi
+    .fn<(draft: LlmTestInput) => Promise<LlmTestResult>>()
+    .mockResolvedValue({ ok: true, latency_ms: 320 }),
+  ...overrides,
+})
+const renderLlm = (props: LlmProps): string => {
+  let html = ''
+  for (let pass = 0; pass < 10; pass += 1) {
+    const before = harness.version()
+    harness.begin()
+    html = renderToStaticMarkup(createElement(LlmSection, props))
+    harness.flush()
+    if (harness.version() === before) break
+  }
+  return html
+}
+const propsOf = harness.propsOf
+const change = (testId: string, value: string) => {
+  const handler = propsOf(testId).onChange as (e: { target: { value: string } }) => void
+  handler({ target: { value } })
+}
+const blur = (testId: string) => {
+  const handler = propsOf(testId).onBlur as () => void
+  handler()
+}
+const click = (testId: string) => {
+  const handler = propsOf(testId).onClick as () => void
+  handler()
+}
+const enter = (testId: string, nativeEvent: Record<string, unknown> = { key: 'Enter' }) => {
+  let prevented = false
+  const preventDefault = () => {
+    prevented = true
+  }
+  const handler = propsOf(testId).onKeyDown as (e: Record<string, unknown>) => void
+  handler({ key: 'Enter', nativeEvent, preventDefault })
+  return prevented
+}
+
+afterEach(() => harness.reset())
+
+describe('LlmSection endpoint classification and gating', () => {
+  it('shows loopback badge updating live and cloud badge for https remote URLs', () => {
+    const props = makeProps({ config: cfg('http://127.0.0.1:11434/v1', 'local-m') })
+    let html = renderLlm(props)
+    expect(html).toContain('本机 · 数据不出本机')
+    expect(html).toContain('lucide-laptop')
+    expect(html).not.toContain('role="alert"')
+    change('setting-llm-base-url', 'http://localhost:8080/v1')
+    html = renderLlm(props)
+    expect(html).toContain('本机 · 数据不出本机')
+    expect(propsOf('setting-llm-endpoint-badge')['data-kind']).toBe('loopback')
+
+    const cloudCfg = cfg('https://api.openai.com/v1', 'gpt-4o-mini', 'sk-test-12345678')
+    html = renderLlm(makeProps({ config: cloudCfg }))
+    expect(html).toContain('云端 · 请求将发送到该服务')
+    expect(html).toContain('lucide-cloud')
+    expect(html).not.toContain('本机 · 数据不出本机')
+    expect(propsOf('setting-llm-endpoint-badge')['data-kind']).toBe('cloud')
+  })
+
+  it('renders neutral unset state for empty or whitespace-only draft with enabled save', () => {
+    const props = makeProps()
+    expect(renderLlm(props)).not.toContain('role="alert"')
+    expect(harness.byTestId.has('setting-llm-endpoint-badge')).toBe(false)
+    expect(propsOf('setting-llm-save').disabled).toBe(false)
+    change('setting-llm-base-url', '   ')
+    expect(renderLlm(props)).not.toContain('role="alert"')
+    expect(harness.byTestId.has('setting-llm-endpoint-badge')).toBe(false)
+    expect(propsOf('setting-llm-save').disabled).toBe(false)
+  })
+
+  it('blocks save and shows https/credentials validation for invalid URLs on blur, Enter and 保存', async () => {
+    const onSave = saveMock()
+    const props = makeProps({ onSave })
+    renderLlm(props)
+    for (const bad of ['http://api.openai.com/v1', 'https://user:pw@example.com/v1', 'not a url']) {
+      change('setting-llm-base-url', bad)
+      const html = renderLlm(props)
+      expect(html).toContain('data-testid="setting-llm-endpoint-error"')
+      expect(html).toContain('https://')
+      expect(html).toContain('账号密码')
+      expect(propsOf('setting-llm-base-url').invalid).toBe(true)
+      expect(propsOf('setting-llm-save').disabled).toBe(true)
+      blur('setting-llm-base-url')
+      enter('setting-llm-base-url')
+      click('setting-llm-save')
+      await settle()
+      expect(onSave).not.toHaveBeenCalled()
+    }
+  })
+
+  it('clears endpoint with empty base_url patch and disables all inputs while not loaded', async () => {
+    const onSave = saveMock()
+    const props = makeProps({ config: cfg('https://api.openai.com/v1', ''), onSave })
+    renderLlm(props)
+    change('setting-llm-base-url', '')
+    renderLlm(props)
+    blur('setting-llm-base-url')
+    await settle()
+    expect(onSave).toHaveBeenCalledWith({ base_url: '' })
+
+    renderLlm(makeProps({ loaded: false, onSave }))
+    const ids = ['base-url', 'model', 'api-key', 'test', 'save', 'toggle-key']
+    for (const id of ids) expect(propsOf(`setting-llm-${id}`).disabled).toBe(true)
+  })
+})
+
+describe('LlmSection drafts, API key and save semantics', () => {
+  it('commits base URL and model on blur and non-IME Enter once, never firing onTest implicitly', async () => {
+    const onSave = saveMock()
+    const onTest = vi.fn<(draft: LlmTestInput) => Promise<LlmTestResult>>()
+    const props = makeProps({ config: cfg('http://127.0.0.1:11434/v1', 'old-m'), onSave, onTest })
+    renderLlm(props)
+    await settle()
+    expect(onTest).not.toHaveBeenCalled()
+
+    change('setting-llm-base-url', 'http://127.0.0.1:8080/v1')
+    renderLlm(props)
+    blur('setting-llm-base-url')
+    blur('setting-llm-base-url')
+    await settle()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave).toHaveBeenLastCalledWith({ base_url: 'http://127.0.0.1:8080/v1' })
+
+    change('setting-llm-model', 'new-m')
+    renderLlm(props)
+    expect(enter('setting-llm-model')).toBe(true)
+    blur('setting-llm-model')
+    await settle()
+    expect(onSave).toHaveBeenCalledTimes(2)
+    expect(onSave).toHaveBeenLastCalledWith({ model: 'new-m' })
+
+    change('setting-llm-model', '候选词')
+    renderLlm(props)
+    expect(enter('setting-llm-model', { isComposing: true, keyCode: 229 })).toBe(false)
+    expect(enter('setting-llm-model', { isComposing: false, keyCode: 229 })).toBe(false)
+    const startComposition = propsOf('setting-llm-model').onCompositionStart as () => void
+    startComposition()
+    renderLlm(props)
+    expect(enter('setting-llm-model')).toBe(false)
+    expect(onSave).toHaveBeenCalledTimes(2)
+    expect(onTest).not.toHaveBeenCalled()
+  })
+
+  it('keeps blank key box unchanged (api_key omitted, never empty string) and shows hint placeholder', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://api.openai.com/v1', 'gpt-4o-mini', 'sk-test-abcd1234'),
+      onSave,
+    })
+    renderLlm(props)
+    expect(propsOf('setting-llm-api-key').placeholder).toBe('••••1234')
+    expect(propsOf('setting-llm-api-key').type).toBe('password')
+    expect(propsOf('setting-llm-api-key').value).toBe('')
+
+    blur('setting-llm-api-key')
+    change('setting-llm-api-key', '   ')
+    blur('setting-llm-api-key')
+    await settle()
+    expect(onSave).not.toHaveBeenCalled()
+
+    change('setting-llm-model', 'gpt-4o-mini-2024-07-18')
+    renderLlm(props)
+    click('setting-llm-save')
+    await settle()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    const patch = onSave.mock.calls[0]?.[0]
+    expect(patch?.api_key).toBeUndefined()
+    expect(patch && 'api_key' in patch).toBe(false)
+    expect(patch).toEqual({
+      base_url: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini-2024-07-18',
+    })
+  })
+
+  it('sends typed api_key on blur, toggles visibility, and 清除 sends null only on explicit click', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://api.openai.com/v1', 'gpt-4o-mini', 'sk-test-abcd1234'),
+      onSave,
+    })
+    const html = renderLlm(props)
+    expect(html).not.toContain('sk-test-abcd1234')
+    expect(harness.byTestId.has('setting-llm-clear-key')).toBe(true)
+    expect(onSave).not.toHaveBeenCalled()
+
+    click('setting-llm-toggle-key')
+    expect(renderLlm(props)).toContain('type="text"')
+    expect(propsOf('setting-llm-api-key').type).toBe('text')
+    click('setting-llm-toggle-key')
+    renderLlm(props)
+    expect(propsOf('setting-llm-api-key').type).toBe('password')
+    expect(onSave).not.toHaveBeenCalled()
+
+    change('setting-llm-api-key', 'sk-new-key-9999')
+    renderLlm(props)
+    blur('setting-llm-api-key')
+    await settle()
+    expect(onSave).toHaveBeenNthCalledWith(1, { api_key: 'sk-new-key-9999' })
+
+    click('setting-llm-clear-key')
+    await settle()
+    expect(onSave).toHaveBeenNthCalledWith(2, { api_key: null })
+    expect(onSave.mock.calls[1]?.[0]).toEqual({ api_key: null })
+
+    renderLlm(makeProps())
+    expect(harness.byTestId.has('setting-llm-clear-key')).toBe(false)
+  })
+
+  it('shows inline error from rejected onSave and rejected 清除 without crashing', async () => {
+    const onSave = vi
+      .fn<(patch: LlmConfigPatch) => Promise<void>>()
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'llm:set': Error: 非本机地址需使用 https://")
+      )
+      .mockRejectedValueOnce(new Error('清除失败：服务拒绝'))
+    const props = makeProps({
+      config: cfg('https://api.openai.com/v1', 'gpt-4o-mini', 'sk-test-abcd1234'),
+      onSave,
+    })
+    renderLlm(props)
+    change('setting-llm-model', 'bad-model')
+    renderLlm(props)
+    click('setting-llm-save')
+    await settle()
+    let html = renderLlm(props)
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('非本机地址需使用 https://')
+    expect(html).not.toContain('Error invoking remote method')
+
+    click('setting-llm-clear-key')
+    await settle()
+    html = renderLlm(props)
+    expect(html).toContain('清除失败：服务拒绝')
+    expect(propsOf('setting-llm-save').disabled).toBe(false)
+  })
+})
+
+describe('LlmSection 测试连接 and pure patch helpers', () => {
+  it('fires onTest only on explicit click with unsaved draft and renders pending/ok/fail states', async () => {
+    const pendingResult = deferred<LlmTestResult>()
+    const onTest = vi
+      .fn<(draft: LlmTestInput) => Promise<LlmTestResult>>()
+      .mockImplementationOnce(() => pendingResult.promise)
+      .mockResolvedValueOnce({ ok: false, latency_ms: 90, message: '认证失败（401）' })
+    const props = makeProps({ onTest })
+    renderLlm(props)
+    await settle()
+    expect(onTest).not.toHaveBeenCalled()
+
+    change('setting-llm-base-url', 'https://api.openai.com/v1')
+    change('setting-llm-model', 'gpt-4o-mini')
+    renderLlm(props)
+    blur('setting-llm-base-url')
+    enter('setting-llm-model')
+    blur('setting-llm-model')
+    await settle()
+    expect(onTest).not.toHaveBeenCalled()
+
+    click('setting-llm-test')
+    await settle()
+    expect(onTest).toHaveBeenCalledTimes(1)
+    expect(onTest).toHaveBeenLastCalledWith({
+      base_url: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+    })
+    expect(renderLlm(props)).toContain('aria-busy="true"')
+    expect(propsOf('setting-llm-test').loading).toBe(true)
+
+    click('setting-llm-test')
+    expect(onTest).toHaveBeenCalledTimes(1)
+
+    pendingResult.resolve({ ok: true, latency_ms: 320 })
+    await settle()
+    let html = renderLlm(props)
+    expect(html).toContain('连接成功 · 320 ms')
+    expect(propsOf('setting-llm-test').loading).toBe(false)
+
+    change('setting-llm-api-key', 'sk-draft-77889900')
+    renderLlm(props)
+    click('setting-llm-test')
+    await settle()
+    html = renderLlm(props)
+    expect(onTest).toHaveBeenCalledTimes(2)
+    expect(onTest).toHaveBeenLastCalledWith({
+      base_url: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+      api_key: 'sk-draft-77889900',
+    })
+    expect(html).toContain('认证失败（401）')
+  })
+
+  it('builds patches and test input omitting blank api_key', () => {
+    const blankSave = buildLlmSavePatch({
+      baseUrl: ' https://api.openai.com/v1 ',
+      model: ' m ',
+      apiKey: '  ',
+    })
+    expect('api_key' in blankSave).toBe(false)
+    expect(blankSave).toEqual({ base_url: 'https://api.openai.com/v1', model: 'm' })
+    expect('api_key' in buildLlmTestInput({ baseUrl: '', model: '', apiKey: '' })).toBe(false)
+    expect(buildLlmSavePatch({ baseUrl: '', model: 'm', apiKey: 'sk-1' })).toEqual({
+      base_url: '',
+      model: 'm',
+      api_key: 'sk-1',
+    })
+  })
+
+  it('uses neutral public placeholders and keeps source pure, toast-free and without speech wording', () => {
+    const html = renderLlm(makeProps())
+    expect(html).toContain('placeholder="https://api.openai.com/v1"')
+    expect(html).toContain('placeholder="gpt-4o-mini"')
+    const url = '../../src/renderer/src/components/settings/LlmSection.tsx'
+    const src = readFileSync(new URL(url, import.meta.url), 'utf8')
+    expect(src).not.toMatch(/useToast|toast\.|window\.|bridge\/|\bapi\./)
+    expect(src).not.toMatch(/语音|音频|听写|润色|识别|\bvoice\b|\basr\b|\bpolish\b|\bspeech\b/i)
+    expect(src).not.toMatch(/\/Users\//)
+    expect(src).toContain('export const LlmSection: (props: LlmSectionProps) => JSX.Element')
+  })
+})
