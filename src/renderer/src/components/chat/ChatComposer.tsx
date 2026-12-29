@@ -19,6 +19,7 @@ import {
   resolveComposerGate,
   resolveComposerPlaceholder,
 } from './composer-action.ts'
+import { hasSendableDraft } from './composer-doc.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { useChatComposerActions } from './use-chat-composer-actions.ts'
 
@@ -94,7 +95,7 @@ export const ChatComposer = memo(function ChatComposer({
     sessionIssue: node.session_issue,
     interactionPending,
   })
-  const hasContent = Boolean(draft.trim()) || attachments.length > 0
+  const hasContent = hasSendableDraft(draft, attachments.length)
   const action = resolveComposerAction({
     isLive: gate.canCompose,
     isRunning: gate.isRunning,
@@ -102,6 +103,7 @@ export const ChatComposer = memo(function ChatComposer({
     sending: false,
     hasContent,
     preset,
+    resolvedBrand: node.resolved_brand,
     platform: api.platform,
   })
   const { captureClipboardImage, mentionImage, send, sendNow } = useChatComposerActions({
@@ -120,15 +122,18 @@ export const ChatComposer = memo(function ChatComposer({
     sessionIssue,
   })
   const canSend = action.primaryAction === 'send'
-  // Provisional speech is not in the draft yet; gate every send path so it is never dropped.
-  const handleSend = () => {
-    if (composerRef?.current?.hasVoicePartial()) return
-    void send()
+  // Provisional speech is not in the draft yet; gate every send path so it is never dropped, and
+  // say why instead of letting Enter or the Send button look broken.
+  const notifyVoiceBlocked = () => toast.info('语音转写中，完成后再发送')
+  const guardedSend = (dispatch: () => Promise<void>) => {
+    if (composerRef?.current?.hasVoicePartial()) {
+      notifyVoiceBlocked()
+      return
+    }
+    void dispatch()
   }
-  const handleSendNow = () => {
-    if (composerRef?.current?.hasVoicePartial()) return
-    void sendNow()
-  }
+  const handleSend = () => guardedSend(send)
+  const handleSendNow = () => guardedSend(sendNow)
 
   return (
     <div className={CHAT_COLUMN_CLASS}>
@@ -174,6 +179,7 @@ export const ChatComposer = memo(function ChatComposer({
           onPasteImage={() => void captureClipboardImage()}
           onSend={handleSend}
           onSendNow={handleSendNow}
+          onVoiceBlocked={notifyVoiceBlocked}
         />
         <ComposerToolbar
           disabled={gate.disabled}

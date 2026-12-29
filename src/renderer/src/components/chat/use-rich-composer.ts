@@ -44,6 +44,7 @@ import {
   ensureSelectionInHost,
   runExecCommand,
 } from './rich-composer-handlers.ts'
+import { useComposerIme } from './use-composer-ime.ts'
 import { useMentionPicker } from './use-mention-picker.ts'
 import { useVoicePartialHandle } from './use-voice-partial-handle.ts'
 
@@ -62,6 +63,7 @@ export interface UseRichComposerOptions {
   onPasteImage: () => void
   onSend: () => void
   onSendNow: () => void
+  onVoiceBlocked?: () => void
 }
 
 type HostRef = UseRichComposerOptions['hostRef']
@@ -128,6 +130,7 @@ const useComposerChips = (
 const useComposerDocument = (
   { node: { id: nodeId }, hostRef, draft, onDraftChange }: UseRichComposerOptions,
   composingRef: RefObject<boolean>,
+  resetComposition: () => void,
   createChip: ReturnType<typeof useComposerChips>['createChip'],
   syncHeight: () => void,
   resetOverlays: () => void
@@ -165,7 +168,11 @@ const useComposerDocument = (
   // `renderedWireRef` in sync so this never rebuilds the DOM under the caret.
   useLayoutEffect(() => {
     const host = hostRef.current
-    if (!host || composingRef.current) return
+    if (!host) return
+    // Switching nodes mid-composition never delivers `compositionend`; drop the flag so the new
+    // node's draft renders instead of leaking the previous node's uncommitted text.
+    if (nodeId !== renderedNodeRef.current) resetComposition()
+    if (composingRef.current) return
     if (nodeId === renderedNodeRef.current && draft === renderedWireRef.current) return
     renderedNodeRef.current = nodeId
     renderedWireRef.current = draft
@@ -174,7 +181,16 @@ const useComposerDocument = (
     resetOverlays()
     applyComposerHighlights(host)
     syncHeight()
-  }, [composingRef, createChip, draft, hostRef, nodeId, resetOverlays, syncHeight])
+  }, [
+    composingRef,
+    createChip,
+    draft,
+    hostRef,
+    nodeId,
+    resetComposition,
+    resetOverlays,
+    syncHeight,
+  ])
 
   useEffect(() => clearComposerHighlights, [])
 
@@ -259,8 +275,8 @@ const useComposerHandle = (
 export const useRichComposer = (options: UseRichComposerOptions) => {
   const { hostRef, disabled, readOnly, nativeFieldSizing, canSend, onPasteImage, onSend } = options
   const editable = !disabled && !readOnly
-  const composingRef = useRef(false)
-  const lastCompositionEndAtRef = useRef<number | null>(null)
+  const ime = useComposerIme(editable)
+  const { composingRef, resetComposition } = ime
   const [triggerQuery, setTriggerQuery] = useState<string | null>(null)
   const [hovered, setHovered] = useState<HoveredChip | null>(null)
   const resetOverlays = useCallback(() => {
@@ -272,6 +288,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
   const { isEmpty, insertSegments, readWire, publishWire, syncFromDom } = useComposerDocument(
     options,
     composingRef,
+    resetComposition,
     createChip,
     syncHeight,
     resetOverlays
@@ -317,7 +334,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
         updateTrigger()
       },
     })
-  }, [hostRef, syncFromDom, syncHeight, updateTrigger])
+  }, [composingRef, hostRef, syncFromDom, syncHeight, updateTrigger])
 
   const hostHandlers = buildRichComposerHandlers({
     hostRef,
@@ -326,8 +343,12 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     canSend,
     canSendNow: options.canSendNow,
     hasVoicePartial: voice.isPartialVisible,
+    onVoiceBlocked: options.onVoiceBlocked,
     composingRef,
-    lastCompositionEndAtRef,
+    composingEnterSeenRef: ime.composingEnterSeenRef,
+    confirmEnterPendingRef: ime.confirmEnterPendingRef,
+    lastCompositionEndAtRef: ime.lastCompositionEndAtRef,
+    resetComposition,
     pickerOpen: picker.open,
     items: picker.items,
     activeIndex: picker.activeIndex,

@@ -1,6 +1,7 @@
 import { createElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { patchChatNode } from '../../src/renderer/src/chat-store-state.ts'
 import {
   type ComposerActionInput,
   isSendNowShortcut,
@@ -111,7 +112,10 @@ const makeDeps = (overrides: Partial<RichComposerHandlerDeps> = {}): RichCompose
     canSendNow: true,
     hasVoicePartial: () => false,
     composingRef: { current: false },
+    composingEnterSeenRef: { current: false },
+    confirmEnterPendingRef: { current: false },
     lastCompositionEndAtRef: { current: null },
+    resetComposition: vi.fn(),
     pickerOpen: false,
     items: [{ kind: 'file', target: { kind: 'file', path: 'a.ts' }, path: 'a.ts', indices: [] }],
     selectMention: vi.fn(),
@@ -216,6 +220,21 @@ describe('send-now visibility and capability-aware tooltip', () => {
       expect(sendNow).toEqual({ visible: true, mode, tooltip })
     }
   })
+
+  it('falls back to the kernel-resolved brand when an alias preset row is missing', () => {
+    expect(resolveSendNowMode(undefined, 'kimi')).toBe('steer')
+    expect(resolveSendNowMode(undefined, 'claude')).toBe('interrupt')
+    expect(resolveSendNowMode(undefined, 'unknown-cli')).toBe('interrupt')
+    expect(resolveSendNowMode(makePreset('claude'), 'kimi')).toBe('interrupt')
+    const sendNow = resolveComposerAction(
+      busyReady({ preset: undefined, resolvedBrand: 'kimi', platform: 'darwin' })
+    ).sendNow
+    expect(sendNow).toEqual({
+      visible: true,
+      mode: 'steer',
+      tooltip: '立即发送（⌘Enter）· 注入当前回合',
+    })
+  })
 })
 
 const delivery = (overrides: Partial<MessageDeliveryResult> = {}): MessageDeliveryResult => ({
@@ -301,6 +320,18 @@ describe('submitChatDraft send-now and PTY draft blocking', () => {
       expect(cb.onSendNowOutcome.mock.calls.length).toBe(sendNow === true ? 1 : 0)
       expect(cb.onPtyDraftBlocked).toHaveBeenCalledExactlyOnceWith(false)
     }
+  })
+  it('skips echoes for capabilities whose timeline ChatView hides', async () => {
+    for (const capability of ['terminal_fallback', 'unsupported'] as const) {
+      const nodeId = `n-cap-${capability}`
+      patchChatNode(nodeId, { capability })
+      expect(await submitFor(nodeId, {}).done).toBe(true)
+      expect(echoStatuses(nodeId)).toEqual([])
+    }
+    const jsonlNode = 'n-cap-jsonl'
+    patchChatNode(jsonlNode, { capability: 'jsonl' })
+    expect(await submitFor(jsonlNode, {}).done).toBe(true)
+    expect(echoStatuses(jsonlNode)).toEqual(['pending_sync'])
   })
   it('reports steered and queued send-now outcomes without calling onQueued', async () => {
     const steered = submitFor('n-steer-ok', { interrupt: 'steered' }, true)

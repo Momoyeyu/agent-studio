@@ -64,6 +64,7 @@ interface ChatComposerEditorProps {
   onPasteImage: () => void
   onSend: () => void
   onSendNow: () => void
+  onVoiceBlocked?: () => void
 }
 
 /**
@@ -84,6 +85,7 @@ export const ChatComposerEditor = ({
   onPasteImage,
   onSend,
   onSendNow,
+  onVoiceBlocked,
 }: ChatComposerEditorProps) => {
   const [nativeFieldSizing] = useState(supportsFieldSizing)
   const mentionPopupId = useId()
@@ -104,6 +106,7 @@ export const ChatComposerEditor = ({
     onPasteImage,
     onSend,
     onSendNow,
+    onVoiceBlocked,
   })
 
   useLayoutEffect(() => {

@@ -1,6 +1,6 @@
 import type { ClipboardEvent, CompositionEvent, KeyboardEvent, MouseEvent, RefObject } from 'react'
 import type { ReferenceTarget } from '../../reference-tokens.ts'
-import { isImeComposingKey } from '../ime-guard.ts'
+import { isImeComposingKey, isWithinImeCompositionGrace } from '../ime-guard.ts'
 import { isSendNowShortcut } from './composer-action.ts'
 import { snapSelectionOutOfChips } from './composer-chip-guard-dom.ts'
 import {
@@ -48,8 +48,13 @@ export interface RichComposerHandlerDeps {
   canSend: boolean
   canSendNow: boolean
   hasVoicePartial: () => boolean
+  onVoiceBlocked?: () => void
   composingRef: RefObject<boolean>
+  composingEnterSeenRef: RefObject<boolean>
+  confirmEnterPendingRef: RefObject<boolean>
   lastCompositionEndAtRef: RefObject<number | null>
+  resetComposition: () => void
+  now?: () => number
   pickerOpen: boolean
   items: readonly MentionItem[]
   activeIndex: number
@@ -73,14 +78,24 @@ export interface RichComposerHandlerDeps {
 }
 
 const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerHandlerDeps) => {
-  if (
-    isImeComposingKey(event.nativeEvent, {
-      composing: deps.composingRef.current,
-      lastCompositionEndAt: deps.lastCompositionEndAtRef.current,
-    })
-  ) {
+  const now = deps.now ?? Date.now
+  const native = event.nativeEvent
+  if (isImeComposingKey(native, { composing: deps.composingRef.current })) {
+    if (event.key === 'Enter') deps.composingEnterSeenRef.current = true
     return
   }
+  const withinGrace = isWithinImeCompositionGrace(deps.lastCompositionEndAtRef.current, now())
+  if (event.key === 'Enter' && !event.shiftKey && deps.confirmEnterPendingRef.current) {
+    deps.confirmEnterPendingRef.current = false
+    // WebKit can deliver the candidate-confirming Enter after `compositionend`. Swallow that one
+    // key and preventDefault so it never lands in the draft as a stray newline; any Enter the IME
+    // already received during composition disarms this, so a fast confirm-then-send still sends.
+    if (withinGrace) {
+      event.preventDefault()
+      return
+    }
+  }
+  if (withinGrace && event.key !== 'Enter') return
   if (deps.pickerOpen) {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -109,7 +124,10 @@ const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerH
     event.preventDefault()
     // Draft state excludes uncommitted voice text, so sending now would silently drop it; block
     // both Send and Send-now until dictation is finalized or cancelled (Shift+Enter still breaks).
-    if (deps.hasVoicePartial()) return
+    if (deps.hasVoicePartial()) {
+      deps.onVoiceBlocked?.()
+      return
+    }
     if (deps.canSendNow && isSendNowShortcut(event)) {
       deps.onSendNow()
       return
@@ -163,15 +181,25 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
   onBlur: () => {
     deps.setTriggerQuery(null)
     deps.setHovered(null)
+    if (!deps.composingRef.current) return
+    // Losing focus mid-composition may never deliver `compositionend`; clear the flag so Enter
+    // still sends when focus returns, and capture whatever text the browser committed.
+    deps.resetComposition()
+    deps.syncFromDom()
+    deps.syncHeight()
   },
   onCompositionStart: (_event: CompositionEvent<HTMLDivElement>) => {
     deps.composingRef.current = true
+    deps.composingEnterSeenRef.current = false
+    deps.confirmEnterPendingRef.current = false
     deps.setDismissed(true)
     deps.setTriggerQuery(null)
   },
   onCompositionEnd: (_event: CompositionEvent<HTMLDivElement>) => {
     deps.composingRef.current = false
-    deps.lastCompositionEndAtRef.current = Date.now()
+    deps.confirmEnterPendingRef.current = !deps.composingEnterSeenRef.current
+    deps.composingEnterSeenRef.current = false
+    deps.lastCompositionEndAtRef.current = (deps.now ?? Date.now)()
     const host = deps.hostRef.current
     if (host) deps.refreshDisplays(host)
     deps.syncFromDom()

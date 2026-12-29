@@ -12,6 +12,7 @@ export interface ComposerActionInput {
   sending: boolean
   hasContent: boolean
   preset?: CommandPreset | undefined
+  resolvedBrand?: string | null | undefined
   platform?: string | undefined
 }
 
@@ -40,10 +41,19 @@ export const isSendNowShortcut = (event: {
 }): boolean =>
   event.key === 'Enter' && !event.shiftKey && !event.altKey && (event.metaKey || event.ctrlKey)
 
-/** Alias presets inherit capabilities from their root preset; unknown CLIs fall back to interrupt. */
-export const resolveSendNowMode = (preset?: CommandPreset): BusyDeliveryMode => {
+/**
+ * Alias presets inherit capabilities from their root preset; when the alias row is missing, fall
+ * back to the kernel-resolved `node.resolved_brand` (same source as the PTY). Unknown CLIs use
+ * interrupt.
+ */
+export const resolveSendNowMode = (
+  preset?: CommandPreset,
+  resolvedBrand?: string | null
+): BusyDeliveryMode => {
   const rootId = preset?.base_preset_id ?? preset?.id
-  const capabilities = rootId ? PUBLIC_CLI_CAPABILITIES[rootId] : undefined
+  const capabilities =
+    (rootId ? PUBLIC_CLI_CAPABILITIES[rootId] : undefined) ??
+    (resolvedBrand ? PUBLIC_CLI_CAPABILITIES[resolvedBrand] : undefined)
   return resolveInterruptCapability(capabilities).busy_delivery
 }
 
@@ -56,7 +66,7 @@ const sendNowTooltip = (mode: BusyDeliveryMode, platform?: string): string => {
 export const resolveComposerAction = (input: ComposerActionInput): ComposerActionState => {
   const canInteract = input.isLive && !input.interactionPending
   const showRunningDot = canInteract && input.isRunning
-  const mode = resolveSendNowMode(input.preset)
+  const mode = resolveSendNowMode(input.preset, input.resolvedBrand)
   const sendNow: ComposerSendNowState = {
     visible: canInteract && input.isRunning && input.hasContent && !input.sending,
     mode,

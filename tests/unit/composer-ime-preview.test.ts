@@ -39,17 +39,20 @@ describe('rich composer IME anti-flicker source contracts', () => {
   const handlersSource = readSource(
     '../../src/renderer/src/components/chat/rich-composer-handlers.ts'
   )
-  const editorSource = readSource('../../src/renderer/src/components/chat/ChatComposerEditor.tsx')
+  const imeSource = readSource('../../src/renderer/src/components/chat/use-composer-ime.ts')
 
   it('never mutates the DOM between compositionstart and compositionend', () => {
     // Mid-composition `onInput` only reads the wire and publishes it.
     expect(handlersSource).toMatch(
       /if \(deps\.composingRef\.current\) \{\s*deps\.publishWire\(deps\.readWire\(\)\)\s*return\s*\}/
     )
-    // Both DOM-writing layout effects bail out while composing.
-    const composingGuards =
-      hookSource.match(/if \(!host \|\| composingRef\.current\) return/g) ?? []
+    // Both DOM-writing layout effects bail out while composing; a node switch clears the flag first.
+    const composingGuards = hookSource.match(/composingRef\.current\) return/g) ?? []
     expect(composingGuards.length).toBeGreaterThanOrEqual(2)
+    expect(hookSource).toMatch(
+      /if \(nodeId !== renderedNodeRef\.current\) resetComposition\(\)\s*if \(composingRef\.current\) return/
+    )
+    expect(imeSource).toMatch(/if \(!editable\) resetComposition\(\)/)
     // The picker stays closed while composing.
     const pickerSource = readSource('../../src/renderer/src/components/chat/use-mention-picker.ts')
     expect(pickerSource).toContain('if (!host || !editable || composingRef.current)')
@@ -59,6 +62,7 @@ describe('rich composer IME anti-flicker source contracts', () => {
   })
 
   it('renders an uncontrolled contentEditable host with no React-managed children', () => {
+    const editorSource = readSource('../../src/renderer/src/components/chat/ChatComposerEditor.tsx')
     expect(editorSource).toContain('contentEditable={editable}')
     expect(editorSource).toContain('suppressContentEditableWarning')
     expect(editorSource).toContain('data-composer-host=""')

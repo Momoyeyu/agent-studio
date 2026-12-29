@@ -62,8 +62,11 @@ export const submitChatDraft = async ({
   if (!body) return false
   const clearedDraft = { text: '', attachments: [] }
   setChatDraftSnapshot(nodeId, clearedDraft)
+  // ChatView hides the timeline (and echoes) for these capabilities; an echo here would stay
+  // invisible and resurface as a ghost bubble if the capability later becomes readable.
+  const { capability } = getNodeChatState(nodeId)
   const localId =
-    getNodeChatState(nodeId).capability === 'terminal_fallback'
+    capability === 'terminal_fallback' || capability === 'unsupported'
       ? undefined
       : enqueueChatEcho(nodeId, body)
   let result: MessageDeliveryResult | undefined
