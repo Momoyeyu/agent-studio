@@ -9,5 +9,6 @@ coverage/
 !.env.example
 /.tauri-staging/
 /.voice-model/
+/.voice-fixtures/
 /release-tauri/
 /release-tauri-beta/
