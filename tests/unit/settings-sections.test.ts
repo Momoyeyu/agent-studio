@@ -34,17 +34,19 @@ const SAMPLE_PRESETS = [
 ]
 
 describe('settings section registry', () => {
-  it('exposes the six P0 sections in stable order with unique IDs and metadata', () => {
+  it('exposes the nine sections in stable order with unique IDs and metadata', () => {
     expect(SETTINGS_SECTION_IDS).toEqual([
       'general',
       'appearance',
       'terminal',
+      'voice',
       'presets',
+      'llm',
       'recovery',
       'archived-tasks',
       'about',
     ])
-    expect(new Set(SETTINGS_SECTION_IDS).size).toBe(7)
+    expect(new Set(SETTINGS_SECTION_IDS).size).toBe(9)
     for (const section of SETTINGS_SECTIONS) {
       expect(section.label.length).toBeGreaterThan(0)
       expect(section.subtitle.length).toBeGreaterThan(0)
@@ -55,16 +57,51 @@ describe('settings section registry', () => {
 
   it('validates section IDs and falls back to general for unknown IDs', () => {
     expect(isSettingsSectionId('presets')).toBe(true)
+    expect(isSettingsSectionId('llm')).toBe(true)
+    expect(isSettingsSectionId('voice')).toBe(true)
     expect(isSettingsSectionId('notifications')).toBe(false)
     expect(isSettingsSectionId(null)).toBe(false)
     expect(getSettingsSection('recovery').label).toBe('启动与恢复')
+  })
+
+  it('registers 模型服务 as generic BYOK metadata with zero voice wording', () => {
+    const llm = getSettingsSection('llm')
+    expect(llm.label).toBe('模型服务')
+    expect(llm.group).toBe('Agent 与 CLI')
+    expect(llm.subtitle).toBe('配置你自己的 OpenAI 兼容模型服务')
+    for (const term of [
+      'llm',
+      'byok',
+      'api',
+      'key',
+      'openai',
+      'base url',
+      'model',
+      '模型',
+      '接口',
+      '密钥',
+    ]) {
+      expect(llm.keywords.map((k) => k.toLowerCase())).toContain(term)
+    }
+    const haystack = [llm.label, llm.subtitle, ...llm.keywords].join(' ').toLowerCase()
+    expect(haystack).not.toMatch(/voice|asr|speech|polish|语音|听写|识别|润色/)
+  })
+
+  it('registers 语音输入 in 偏好 with voice keywords', () => {
+    const voice = getSettingsSection('voice')
+    expect(voice.label).toBe('语音输入')
+    expect(voice.group).toBe('偏好')
+    expect(voice.subtitle).toBe('本地离线语音识别与可选润色')
+    for (const term of ['voice', 'asr', 'speech', 'polish', '语音', '识别', '润色', '听写']) {
+      expect(voice.keywords.map((k) => k.toLowerCase())).toContain(term)
+    }
   })
 })
 
 describe('settings search filtering', () => {
   it('returns all sections for empty or whitespace-only queries', () => {
-    expect(filterSettingsSections('')).toHaveLength(7)
-    expect(filterSettingsSections('   ')).toHaveLength(7)
+    expect(filterSettingsSections('')).toHaveLength(9)
+    expect(filterSettingsSections('   ')).toHaveLength(9)
   })
 
   it('matches Chinese labels and case-insensitive keywords', () => {
@@ -72,6 +109,20 @@ describe('settings search filtering', () => {
     expect(filterSettingsSections('快捷键').map((s) => s.id)).toEqual(['terminal'])
     expect(filterSettingsSections('THEME').map((s) => s.id)).toEqual(['appearance'])
     expect(filterSettingsSections('不存在的设置').length).toBe(0)
+  })
+
+  it('finds 模型服务 by BYOK, OpenAI, key and Chinese keywords', () => {
+    for (const query of ['byok', 'BYOK', 'openai', 'base url', 'llm', '密钥', '模型服务']) {
+      expect(filterSettingsSections(query).map((s) => s.id)).toContain('llm')
+    }
+    expect(filterSettingsSections('byok').map((s) => s.id)).toEqual(['llm'])
+  })
+
+  it('finds 语音输入 by voice, ASR, polish and Chinese keywords', () => {
+    for (const query of ['voice', 'asr', 'speech', 'polish', '听写', '润色', '语音输入']) {
+      expect(filterSettingsSections(query).map((s) => s.id)).toContain('voice')
+    }
+    expect(filterSettingsSections('voice').map((s) => s.id)).toEqual(['voice'])
   })
 })
 
