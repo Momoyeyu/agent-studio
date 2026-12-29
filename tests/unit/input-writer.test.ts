@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NodeInputWriter, type WriterTarget } from '../../src/kernel/input-writer.ts'
+import { SCREEN_PENDING } from '../../src/kernel/screen-pending.ts'
 
 const advanceUntil = async (predicate: () => boolean, maxMs = 3000, stepMs = 20) => {
   for (let elapsed = 0; elapsed <= maxMs; elapsed += stepMs) {
@@ -187,6 +188,28 @@ describe('input-writer: paste→Enter mutex & verifySubmit human-draft guard', (
     await vi.advanceTimersByTimeAsync(200)
     expect(await submitting).toMatchObject({ pasted: false, blockedBy: expect.any(String) })
     expect(fake.written).toEqual([])
+  })
+
+  it('returns from waitForPrompt on timeout when only a redraw (pending screen) is blocking', async () => {
+    const fake = createFakeWriterTarget({ screen: () => '› ' })
+    const target = { ...fake.target, syncScreen: async () => false, hasPendingScreen: () => true }
+    const writer = new NodeInputWriter(target, null)
+
+    const waiting = writer.waitForPrompt({ timeoutMs: 500 })
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(waiting).resolves.toBeUndefined()
+    expect(writer.currentBlocker()).toBe(SCREEN_PENDING)
+  })
+
+  it('still throws on waitForPrompt timeout for strictReady waits when only a redraw is blocking', async () => {
+    const fake = createFakeWriterTarget({ screen: () => '› ' })
+    const target = { ...fake.target, syncScreen: async () => false, hasPendingScreen: () => true }
+    const writer = new NodeInputWriter(target, null)
+
+    const waiting = writer.waitForPrompt({ timeoutMs: 500, strictReady: true })
+    const assertion = expect(waiting).rejects.toThrow('新会话启动超时')
+    await vi.advanceTimersByTimeAsync(1000)
+    await assertion
   })
 
   it('serializes non-bracketed submit over 150ms and flushes human input only after CR', async () => {

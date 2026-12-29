@@ -286,7 +286,7 @@ export class NodeInputWriter {
 
       const elapsed = Date.now() - startedAt
       if (elapsed >= timeoutMs) {
-        if (blocker) {
+        if (blocker && blocker !== SCREEN_PENDING) {
           throw new Error(`等待终端确认超时（${blocker}），请在终端确认后重试发送接力`)
         }
         if (strictReady) {

@@ -279,7 +279,6 @@ describe('0.8.1 kernel review Stream A regressions', () => {
 
   it.each([
     ['ordinary', {}],
-    ['direct', { direct: true }],
     ['urgent', { interrupt: true }],
   ] as const)('blocks %s sends in a model menu, including unparsed frames and timeouts', async (_path, options) => {
     const { input, nodeId, liveNode, written, render } = await createInputHarness(
@@ -297,6 +296,25 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     render(CLAUDE_IDLE)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(written).toEqual(['\x1b[200~after the menu\x1b[201~', '\r'])
+  })
+
+  it('fails a direct send fast in a model menu instead of writing or queueing behind it', async () => {
+    const { input, nodeId, liveNode, written, render } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.claude ?? null
+    )
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1500)
+    render(CLAUDE_MODEL_MENU)
+    const pending = input.submitPrompt(nodeId, 'after the menu', { direct: true })
+    const rejects = expect(pending).rejects.toMatchObject({ code: 'interaction_blocked' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    await rejects
+    expect(written).toEqual([])
+    expect(input.getDeferredPromptCount(nodeId)).toBe(0)
+    expect(liveNode.activeInteraction).toBeNull()
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written).toEqual([])
   })
 
   it.each([

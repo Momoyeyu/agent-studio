@@ -9,6 +9,8 @@ import {
   type LiveNode,
   type LiveNodeLookup,
 } from './pty-types.ts'
+import { interactionBlockedError } from './rpc-error.ts'
+import { SCREEN_PENDING } from './screen-pending.ts'
 
 type DeliverOutcome =
   | { status: 'sent' | 'deferred' }
@@ -26,6 +28,21 @@ const isTyping = (live: LiveNodeLookup, nodeId: string): boolean => {
 
 const isActive = (live: LiveNodeLookup, liveNode: LiveNode): boolean =>
   isCurrentLiveNode(live, liveNode) && !liveNode.userStopped
+
+// Decides whether a failed submit re-queues: urgent preemption or an open dialog keeps an ordinary
+// send queued, while a human direct send fails fast so the user sees why nothing was sent.
+export const classifySubmitFailure = (
+  error: unknown,
+  blocker: string | null,
+  options: { direct?: boolean; strictReady?: boolean }
+): { reason: QueuedReason; delay: number } | null => {
+  if (error instanceof PromptWaitPreemptedError)
+    return { reason: 'preempted', delay: FLUSH_AFTER_SUBMIT_MS }
+  if (!blocker || blocker === SCREEN_PENDING) return null
+  if (options.direct) throw interactionBlockedError(blocker)
+  if (options.strictReady) return null
+  return { reason: 'interaction_blocked', delay: 500 }
+}
 
 const notifyFailed = (item: DeferredPrompt, error: unknown): void => {
   try {
@@ -138,14 +155,16 @@ export class DeferredPromptQueue {
       return await liveNode.writer.enqueue(async (queuedEpoch): Promise<DeliverOutcome> => {
         if (!isActive(this.live, liveNode)) throw new Error('Agent is not running')
         if (isTyping(this.live, nodeId)) return { status: 'deferred' }
-        await liveNode.writer.waitForPrompt({
-          timeoutMs: item.readyTimeoutMs ?? 8000,
-          strictReady: item.strictReady,
-          settleMs: item.settleMs,
-          onBlockerChange: item.onBlockerChange,
-          preemptible: true,
-          queuedEpoch,
-        })
+        if (!item.direct) {
+          await liveNode.writer.waitForPrompt({
+            timeoutMs: item.readyTimeoutMs ?? 8000,
+            strictReady: item.strictReady,
+            settleMs: item.settleMs,
+            onBlockerChange: item.onBlockerChange,
+            preemptible: true,
+            queuedEpoch,
+          })
+        }
         if (isTyping(this.live, nodeId)) return { status: 'deferred' }
         const result = await liveNode.writer.submitPromptNow(item.text, {
           verifySubmit: item.verifySubmit,
@@ -164,6 +183,9 @@ export class DeferredPromptQueue {
         if (result.blockedBy && !result.submitted) {
           if (result.pasted) return { status: 'partial', blocker: result.blockedBy }
           item.onBlockerChange?.(result.blockedBy)
+          if (item.direct) {
+            return { status: 'failed', error: interactionBlockedError(result.blockedBy) }
+          }
           return { status: 'deferred' }
         }
         this.markSubmitted(nodeId, liveNode)
@@ -171,8 +193,10 @@ export class DeferredPromptQueue {
       })
     } catch (error) {
       if (!isActive(this.live, liveNode)) return { status: 'failed', error }
-      // Stay queued across urgent preemptions and while an interactive dialog remains open.
-      if (error instanceof PromptWaitPreemptedError || liveNode.writer.currentBlocker()) {
+      const blocker = liveNode.writer.currentBlocker()
+      // Stay queued across urgent preemptions and while an interactive dialog remains open;
+      // a redraw alone (SCREEN_PENDING) must not loop the queue forever.
+      if (error instanceof PromptWaitPreemptedError || (blocker && blocker !== SCREEN_PENDING)) {
         return { status: 'deferred' }
       }
       return { status: 'failed', error }
