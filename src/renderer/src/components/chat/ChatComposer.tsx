@@ -103,6 +103,7 @@ export const ChatComposer = memo(function ChatComposer({
     sending: false,
     hasContent,
     preset,
+    resolvedBrand: node.resolved_brand,
     platform: api.platform,
   })
   const { captureClipboardImage, mentionImage, send, sendNow } = useChatComposerActions({

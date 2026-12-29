@@ -219,6 +219,21 @@ describe('send-now visibility and capability-aware tooltip', () => {
       expect(sendNow).toEqual({ visible: true, mode, tooltip })
     }
   })
+
+  it('falls back to the kernel-resolved brand when an alias preset row is missing', () => {
+    expect(resolveSendNowMode(undefined, 'kimi')).toBe('steer')
+    expect(resolveSendNowMode(undefined, 'claude')).toBe('interrupt')
+    expect(resolveSendNowMode(undefined, 'unknown-cli')).toBe('interrupt')
+    expect(resolveSendNowMode(makePreset('claude'), 'kimi')).toBe('interrupt')
+    const sendNow = resolveComposerAction(
+      busyReady({ preset: undefined, resolvedBrand: 'kimi', platform: 'darwin' })
+    ).sendNow
+    expect(sendNow).toEqual({
+      visible: true,
+      mode: 'steer',
+      tooltip: '立即发送（⌘Enter）· 注入当前回合',
+    })
+  })
 })
 
 const delivery = (overrides: Partial<MessageDeliveryResult> = {}): MessageDeliveryResult => ({
