@@ -85,6 +85,10 @@ const harness = vi.hoisted(() => ({
     }),
     sendMessage: vi.fn(),
     interruptNode: vi.fn(async () => []),
+    getLlmConfig: vi.fn(),
+    getVoiceSettings: vi.fn(),
+    polishVoiceTranscript: vi.fn(),
+    cancelVoicePolish: vi.fn(async () => ({ cancelled: false })),
   },
 }))
 
@@ -328,9 +332,7 @@ const idleState: VoiceStateEvent = {
 }
 
 const flush = async () => {
-  await Promise.resolve()
-  await Promise.resolve()
-  await Promise.resolve()
+  for (let i = 0; i < 12; i += 1) await Promise.resolve()
 }
 
 const dispatchEscape = () => {
@@ -372,6 +374,19 @@ describe('composer voice input UX', () => {
       text: '语音内容',
       durationMs: 1500,
       elapsedMs: 90,
+    })
+    harness.api.getLlmConfig.mockResolvedValue({
+      base_url: '',
+      model: '',
+      has_api_key: false,
+      api_key_hint: null,
+      endpoint_kind: 'unset',
+      configured: false,
+    })
+    harness.api.getVoiceSettings.mockResolvedValue({
+      polish_enabled: false,
+      polish_active: false,
+      llm_configured: false,
     })
     composer = createComposerHost()
     composerRef = { current: composer.handle }
