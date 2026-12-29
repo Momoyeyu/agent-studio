@@ -249,7 +249,6 @@ const useReportsPanelState = (projectId: string | null, stageWidth: number | nul
     writeStorage(REPORTS_PANEL_OVERLAY_WIDTH_STORAGE_KEY, String(overlayWidth))
   }, [overlayWidth])
 
-  const toggleReportsPanel = useCallback(() => setReportsPanelOpen((open) => !open), [])
   const collapseReportsPanel = useCallback(() => {
     setOverlayOpen(false)
     setReportsPanelOpen(false)
@@ -302,7 +301,6 @@ const useReportsPanelState = (projectId: string | null, stageWidth: number | nul
     overlayOpen,
     enterReportsOverlay,
     exitReportsOverlay,
-    toggleReportsPanel,
     collapseReportsPanel,
     reportsScope,
     setReportsScope,
@@ -330,17 +328,17 @@ export const useWorkspacePanels = (
   const reportsPanelOpen = reportsState.reportsPanelOpen && !scopeChanged
   const reportsOverlayOpen = reportsPanelOpen && reportsState.overlayOpen
   const diffOpen = useDiffDrawerOpen() && Boolean(activeNodeId)
+  const dockedWidth = reportsState.reportsPanel.dockedWidth
+  const reservedWidth = taskId && reportsPanelOpen ? dockedWidth : 0
   const diffLayout = diffOpen
-    ? resolveDiffDrawerLayout(
-        stageWidth,
-        taskId && reportsPanelOpen ? reportsState.reportsPanel.dockedWidth : 0,
-        viewportWidth
-      )
+    ? resolveDiffDrawerLayout(stageWidth, reservedWidth, viewportWidth)
     : null
+  const [reportsRequest, requestReports] = useState(0)
   const topDrawer = useTopWorkspaceDrawer(
     diffOpen,
     diffLayout?.overlay === true,
-    reportsOverlayOpen
+    reportsOverlayOpen,
+    reportsRequest
   )
   const reportsCovered = diffLayout?.overlay === true && topDrawer === 'diff'
 
@@ -351,7 +349,19 @@ export const useWorkspacePanels = (
     collapseReportsPanel()
   }, [projectId, taskId, collapseReportsPanel])
 
-  const { resetReportsPanelWidth, setReportsPanelOpen } = reportsState
+  const { resetReportsPanelWidth, setReportsPanelOpen, enterReportsOverlay } = reportsState
+  const reportsVisible = reportsPanelOpen && !reportsCovered
+  const needsOverlay =
+    diffOpen && resolveDiffDrawerLayout(stageWidth, dockedWidth, viewportWidth).overlay
+  const toggleReportsPanel = useCallback(() => {
+    // A docked panel would be hidden behind a full-width diff. Preserve the
+    // unsent review and bring the requested reports to the front instead.
+    if (!reportsVisible && needsOverlay) {
+      enterReportsOverlay()
+      requestReports((n) => n + 1)
+    }
+    setReportsPanelOpen(!reportsVisible)
+  }, [reportsVisible, needsOverlay, enterReportsOverlay, setReportsPanelOpen])
 
   const resetLayout = useCallback(() => {
     resetSidebars()
@@ -365,7 +375,7 @@ export const useWorkspacePanels = (
     diffLayout,
     topDrawer,
     reportsCovered,
-    reportsVisible: reportsPanelOpen && !reportsCovered,
+    reportsVisible,
     ...sidebars,
     reportsPanel: reportsState.reportsPanel,
     reportsPanelOpen,
@@ -373,7 +383,7 @@ export const useWorkspacePanels = (
     reportsOverlayOpen,
     enterReportsOverlay: reportsState.enterReportsOverlay,
     exitReportsOverlay: reportsState.exitReportsOverlay,
-    toggleReportsPanel: reportsState.toggleReportsPanel,
+    toggleReportsPanel,
     collapseReportsPanel: reportsState.collapseReportsPanel,
     reportsScope: reportsState.reportsScope,
     setReportsScope: reportsState.setReportsScope,

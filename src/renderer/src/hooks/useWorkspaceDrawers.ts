@@ -10,19 +10,26 @@ import { resolveTopWorkspaceDrawer, type WorkspaceDrawer } from '../workspace-dr
 export const useTopWorkspaceDrawer = (
   diffOpen: boolean,
   diffOverlay: boolean,
-  reportsOverlay: boolean
+  reportsOverlay: boolean,
+  reportsRequest = 0
 ) => {
   const previous = useRef({
     diffOpen: false,
     reportsOverlay: false,
+    reportsRequest,
     lastOpened: 'diff' as WorkspaceDrawer,
   })
   let lastOpened = previous.current.lastOpened
   if (diffOpen && !previous.current.diffOpen) lastOpened = 'diff'
-  if (reportsOverlay && !previous.current.reportsOverlay) lastOpened = 'reports'
+  if (
+    reportsOverlay &&
+    (!previous.current.reportsOverlay || previous.current.reportsRequest !== reportsRequest)
+  ) {
+    lastOpened = 'reports'
+  }
   useLayoutEffect(() => {
-    previous.current = { diffOpen, reportsOverlay, lastOpened }
-  }, [diffOpen, reportsOverlay, lastOpened])
+    previous.current = { diffOpen, reportsOverlay, reportsRequest, lastOpened }
+  }, [diffOpen, reportsOverlay, reportsRequest, lastOpened])
   return resolveTopWorkspaceDrawer(diffOpen, diffOverlay, reportsOverlay, lastOpened)
 }
 

@@ -196,6 +196,19 @@ describe('workspace drawer focus and Escape', () => {
     expect(onExitOverlay).not.toHaveBeenCalled()
   })
 
+  it('raises a covered report drawer again without closing the active diff or stealing focus on a rerender', () => {
+    const render = (diff: boolean, revision: number) => {
+      const top = hookHarness.render(() => useTopWorkspaceDrawer(diff, diff, true, revision))
+      hookHarness.flush()
+      return top
+    }
+    expect(render(false, 0)).toBe('reports')
+    expect(render(true, 0)).toBe('diff')
+    expect(render(true, 0)).toBe('diff')
+    expect(render(true, 1)).toBe('reports')
+    expect(render(true, 1)).toBe('reports')
+  })
+
   it.each<WorkspaceDrawer>([
     'reports',
     'diff',
