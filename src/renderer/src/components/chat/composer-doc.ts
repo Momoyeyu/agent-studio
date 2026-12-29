@@ -147,6 +147,14 @@ export const serializeDraftForSend = (
   return body ? `${body}\n\n${manifest}` : manifest
 }
 
+/**
+ * Matches `serializeDraftForSend`: a draft holding only an unattached image chip (left behind by
+ * removing an attachment or restoring a persisted draft) serializes to `''`, so it must not enable
+ * Send.
+ */
+export const hasSendableDraft = (wire: string, attachmentCount: number): boolean =>
+  attachmentCount > 0 || Boolean(serializeDraftForSend(wire, [], []))
+
 const MANIFEST_LABEL_PREFIX = imageRefLabel(1).replace(/\d+$/, '')
 const IMAGE_MANIFEST_TAIL_RE = new RegExp(
   `(?:^|\\n\\n)${MANIFEST_LABEL_PREFIX}\\d+: [^\\n]+(?:\\n${MANIFEST_LABEL_PREFIX}\\d+: [^\\n]+)*\\n?$`

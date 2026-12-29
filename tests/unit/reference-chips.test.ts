@@ -3,6 +3,7 @@ import { segmentsToClipboardHtml } from '../../src/renderer/src/components/chat/
 import {
   decodeClipboardPayload,
   encodeClipboardPayload,
+  hasSendableDraft,
   parseComposerWire,
   REFERENCE_CLIPBOARD_MIME,
   serializeComposerSegments,
@@ -310,6 +311,16 @@ describe('outgoing message serialization', () => {
 
   it('serializes image-only drafts to just the manifest', () => {
     expect(serializeDraftForSend('', ['/tmp/a.png'], ['/tmp/a.png'])).toBe('图片 1: /tmp/a.png')
+  })
+
+  it('treats an orphan-image-only draft as unsendable so Send never silently no-ops', () => {
+    const orphanOnly = formatReferenceToken(IMAGE_REF)
+    expect(hasSendableDraft(orphanOnly, 0)).toBe(false)
+    expect(hasSendableDraft(`  ${orphanOnly}\n`, 0)).toBe(false)
+    expect(hasSendableDraft(`hi ${orphanOnly}`, 0)).toBe(true)
+    expect(hasSendableDraft(formatReferenceToken(NODE_REF), 0)).toBe(true)
+    expect(hasSendableDraft('', 1)).toBe(true)
+    expect(hasSendableDraft('   ', 0)).toBe(false)
   })
 })
 

@@ -19,6 +19,7 @@ import {
   resolveComposerGate,
   resolveComposerPlaceholder,
 } from './composer-action.ts'
+import { hasSendableDraft } from './composer-doc.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { useChatComposerActions } from './use-chat-composer-actions.ts'
 
@@ -94,7 +95,7 @@ export const ChatComposer = memo(function ChatComposer({
     sessionIssue: node.session_issue,
     interactionPending,
   })
-  const hasContent = Boolean(draft.trim()) || attachments.length > 0
+  const hasContent = hasSendableDraft(draft, attachments.length)
   const action = resolveComposerAction({
     isLive: gate.canCompose,
     isRunning: gate.isRunning,
