@@ -1,3 +1,5 @@
+import { responseTextChunks } from './response-stream.ts'
+
 export interface CompletionBody {
   text: string
   finish_reason?: string
@@ -61,6 +63,11 @@ const consumeSseLine = (line: string, state: SseState, onActivity: () => void): 
   }
   const parsed = tryParseJson(payload)
   if (parsed === undefined) {
+    if (payload.startsWith('{') || payload.startsWith('[')) {
+      state.streamError = true
+      state.done = true
+      return
+    }
     state.content += payload
     return
   }
@@ -79,56 +86,26 @@ export const readCompletionBody = async (
   signal: AbortSignal,
   onActivity: () => void
 ): Promise<{ ok: true; body: CompletionBody } | { ok: false }> => {
-  const contentType = response.headers.get('content-type') ?? ''
-  if (contentType.includes('application/json')) {
-    const parsed = tryParseJson(await response.text())
-    const delta = extractJsonDelta(parsed)
-    return delta.error
-      ? { ok: false }
-      : { ok: true, body: toBody(delta.content, delta.finishReason) }
-  }
-  const raw = await readTextStream(response, signal, onActivity)
-  if (!raw.ok) return { ok: false }
-  return interpretEventStream(raw.text, raw.state)
-}
-
-const readTextStream = async (
-  response: Response,
-  signal: AbortSignal,
-  onActivity: () => void
-): Promise<{ ok: true; text: string; state: SseState } | { ok: false }> => {
+  const json = response.headers.get('content-type')?.toLowerCase().includes('application/json')
   const state: SseState = { content: '', sawDataLine: false, streamError: false, done: false }
-  if (!response.body) {
-    const text = await response.text()
-    for (const line of text.split(/\r?\n/)) consumeSseLine(line, state, onActivity)
-    return { ok: true, text, state }
-  }
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
   let pending = ''
   let full = ''
-  try {
-    while (!state.done && !signal.aborted) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      const decoded = decoder.decode(chunk.value, { stream: true })
-      full += decoded
-      pending += decoded
-      const lines = pending.split(/\r?\n/)
-      pending = lines.pop() ?? ''
-      for (const line of lines) consumeSseLine(line, state, onActivity)
+  for await (const chunk of responseTextChunks(response, signal)) {
+    // Retain a JSON fallback for providers with generic Content-Type, but
+    // release it as soon as SSE has been identified.
+    if (!state.sawDataLine) full += chunk
+    if (json) continue
+    const lines = (pending + chunk).split(/\r?\n/)
+    pending = lines.pop() ?? ''
+    for (const line of lines) {
+      consumeSseLine(line, state, onActivity)
+      if (state.done) break
     }
-    if (!state.done && pending) consumeSseLine(pending, state, onActivity)
-  } finally {
-    await reader.cancel().catch(() => undefined)
+    if (state.sawDataLine) full = ''
+    if (state.done) break
   }
-  return { ok: true, text: full, state }
-}
-
-const interpretEventStream = (
-  full: string,
-  state: SseState
-): { ok: true; body: CompletionBody } | { ok: false } => {
+  if (signal.aborted) return { ok: false }
+  if (!state.done && pending) consumeSseLine(pending, state, onActivity)
   if (state.streamError) return { ok: false }
   if (state.sawDataLine) return { ok: true, body: toBody(state.content, state.finishReason) }
   const trimmed = full.trim()

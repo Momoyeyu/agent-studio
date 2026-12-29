@@ -165,13 +165,11 @@ export const streamChatCompletion = async (
   const controller = new AbortController()
   let abortCode: LlmErrorCode = 'aborted'
   const onTimeout = () => {
+    if (controller.signal.aborted) return
     abortCode = 'timeout'
     controller.abort()
   }
-  const onExternalAbort = () => {
-    abortCode = 'aborted'
-    controller.abort()
-  }
+  const onExternalAbort = () => controller.abort()
   options.signal?.addEventListener('abort', onExternalAbort, { once: true })
   const timers = createStageTimers(
     request,
@@ -187,10 +185,10 @@ export const streamChatCompletion = async (
   })
   aborted.catch(() => undefined)
 
+  let activeBody: ReadableStream<Uint8Array> | null = null
   try {
     const fetchImpl = options.deps?.fetchImpl ?? fetch
     let includeTemperature = true
-    let canRetry = true
     for (;;) {
       const response = await Promise.race([
         fetchImpl(
@@ -199,11 +197,14 @@ export const streamChatCompletion = async (
         ),
         aborted,
       ])
+      activeBody = response.body
       if (response.ok) {
         const result = await Promise.race([
           readCompletionBody(response, controller.signal, timers.noteDataActivity),
           aborted,
         ])
+        if (controller.signal.aborted)
+          return { ok: false, error_code: abortCode, latency_ms: elapsed() }
         if (!result.ok) return { ok: false, error_code: 'bad_response', latency_ms: elapsed() }
         return {
           ok: true,
@@ -214,13 +215,12 @@ export const streamChatCompletion = async (
       }
       const status = response.status
       const retryable =
-        canRetry &&
+        includeTemperature &&
         status === 400 &&
-        (await Promise.race([errorBodyMentionsTemperature(response), aborted]))
+        (await Promise.race([errorBodyMentionsTemperature(response, controller.signal), aborted]))
       if (controller.signal.aborted)
         return { ok: false, error_code: abortCode, latency_ms: elapsed() }
       if (!retryable) {
-        await response.body?.cancel().catch(() => undefined)
         return {
           ok: false,
           error_code: mapHttpStatus(status),
@@ -228,7 +228,6 @@ export const streamChatCompletion = async (
           latency_ms: elapsed(),
         }
       }
-      canRetry = false
       includeTemperature = false
       timers.resetAttempt()
     }
@@ -240,6 +239,7 @@ export const streamChatCompletion = async (
     timers.clearAll()
     options.signal?.removeEventListener('abort', onExternalAbort)
     controller.abort()
+    if (activeBody && !activeBody.locked) void activeBody.cancel().catch(() => undefined)
   }
 }
 
