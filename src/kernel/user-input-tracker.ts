@@ -11,6 +11,7 @@ import {
   isModifiedNewlineSeq,
   isSubmitEnterSeq,
   isTerminalProtocolReply,
+  isWordDeleteSeq,
   stripTerminalInputControls,
 } from '../shared/terminal.ts'
 import {
@@ -138,10 +139,13 @@ export class UserInputTracker {
       if (!this.isCurrent(liveNode)) return
       if (!liveNode.userTyping || liveNode.userComposing || liveNode.draftCursor !== null) return
       if (this.hasScreenDraft(liveNode)) return
+      const hadDraft = liveNode.promptDraft.length > 0 || liveNode.userDraftChars > 0
+      liveNode.promptDraft = ''
       liveNode.userTyping = false
       liveNode.userDraftChars = 0
       liveNode.draftCursor = 0
       liveNode.draftSlashCommand = false
+      if (hadDraft) this.onDraftChange?.(liveNode, 'clear')
       this.flushIfQueued(liveNode, 120)
     }, USER_UNKNOWN_DRAFT_RECHECK_MS)
     liveNode.userIdleTimer.unref?.()
@@ -235,6 +239,15 @@ export class UserInputTracker {
     if (isModifiedNewlineSeq(data)) {
       this.markDraftActive(liveNode)
       insertDraft(liveNode, '\n')
+      return null
+    }
+
+    // Word deletes (Option+Backspace, modified Backspace/Delete) remove an unknown span: keep
+    // protection, drop exact cursor tracking, and let the screen recheck release an empty composer.
+    if (isWordDeleteSeq(data)) {
+      this.markDraftActive(liveNode)
+      liveNode.draftCursor = null
+      this.armUnknownDraftRecheck(liveNode)
       return null
     }
 

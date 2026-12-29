@@ -226,6 +226,50 @@ describe('deferred prompt liveness on an idle, empty composer', () => {
     expect(written.some((chunk) => chunk.includes('waits for recalled history'))).toBe(true)
   })
 
+  it('releases a tracked draft deleted with Option+Backspace so Chat sends are not wedged', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    // macOS Option+Backspace sends ESC DEL, deleting a whole word in the CLI; the tracker cannot
+    // count that span, so it must re-sync against the visibly empty composer.
+    pty.writeInput(worker.id, 'hello world')
+    pty.writeInput(worker.id, '\u001b\u007f')
+    pty.writeInput(worker.id, '\u001b\u007f')
+    await renderScreen(EMPTY_SCREEN)
+    await vi.advanceTimersByTimeAsync(3000)
+    written.length = 0
+
+    expect(pty.isUserTyping(worker.id)).toBe(false)
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'after option backspace',
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await pending)[0]).toMatchObject({ delivery: 'delivered' })
+    expect(written).toEqual(['\x1b[200~after option backspace\x1b[201~', '\r'])
+  })
+
+  it('keeps draft protection when Option+Backspace leaves remaining text in the composer', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    pty.writeInput(worker.id, 'hello world')
+    pty.writeInput(worker.id, '\u001b\u007f')
+    await renderScreen(claudeScreen('❯ hello '))
+    await vi.advanceTimersByTimeAsync(3000)
+    written.length = 0
+
+    expect(pty.isUserTyping(worker.id)).toBe(true)
+    const result = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'must not clobber remaining draft',
+    })
+    expect(result[0]).toMatchObject({ delivery: 'failed', reason: 'user_typing' })
+    expect(written).toEqual([])
+  })
+
   it('keeps a retry timer armed for every queued prompt so no defer path can wedge forever', async () => {
     const { pty, service, task, root, worker, written } = await createHarness()
     const live = pty.liveNodes.get(worker.id)!
