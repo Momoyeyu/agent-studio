@@ -1,17 +1,34 @@
-import { createElement } from 'react'
+import { type ComponentType, createElement, type PropsWithChildren } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { DiffPatchView } from '../../src/renderer/src/components/diff/DiffPatchView.tsx'
 import {
   buildCommentDraft,
   parseDiffPatch,
   relocateComment,
 } from '../../src/renderer/src/components/diff/diff-comments.ts'
-import type { DiffCommentDraft, DiffCommentSide } from '../../src/shared/diff-types.ts'
+import type {
+  DiffCommentDraft,
+  DiffCommentSide,
+  NodeDiffFilePatch,
+} from '../../src/shared/diff-types.ts'
 
-import { TooltipProvider } from '../../src/ui/Tooltip.tsx'
-
-vi.mock('@/ui', () => import('../../src/ui/index.ts'))
+vi.mock('@/ui', () => vi.importActual('../../src/ui/index.ts'))
+const { TooltipProvider } = await vi.importActual<{
+  TooltipProvider: ComponentType<PropsWithChildren>
+}>('../../src/ui/Tooltip.tsx')
+const { DiffPatchView } = await vi.importActual<{
+  DiffPatchView: ComponentType<{
+    patch: NodeDiffFilePatch
+    loading: boolean
+    error: string | null
+    readOnly: boolean
+    comments: DiffCommentDraft[]
+    onAddComment: () => void
+    onUpdateComment: () => void
+    onRemoveComment: () => void
+    onRetry: () => void
+  }>
+}>('../../src/renderer/src/components/diff/DiffPatchView.tsx')
 
 const patch = [
   '--- a/client.ts',
