@@ -24,7 +24,7 @@ const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number 
     >
       <span
         aria-hidden="true"
-        className="h-1.5 w-1.5 rounded-full bg-danger motion-safe:animate-pulse"
+        className="h-1.5 w-1.5 rounded-full bg-danger motion-safe:transition-opacity"
         style={{ opacity: 0.4 + clamped * 0.6 }}
       />
       {formatVoiceElapsed(elapsedMs)}
@@ -70,6 +70,11 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
           </IconButton>
         </>
       ) : null}
+      {isPending && (
+        <span role="status" className="hidden text-[12px] text-muted @[345px]/composer:inline">
+          {phase === 'polishing' ? '润色中 · Esc 跳过' : '正在识别…'}
+        </span>
+      )}
       <IconButton
         size="sm"
         data-testid="composer-voice-action"

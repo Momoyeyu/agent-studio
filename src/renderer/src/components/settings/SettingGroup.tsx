@@ -13,14 +13,16 @@ export const SettingGroup = ({ caption, action, className, children }: SettingGr
     {(caption || action) && (
       <div className="flex min-h-7 items-center justify-between gap-3 px-1">
         {caption ? (
-          <h2 className="text-[12px] font-medium text-muted select-none">{caption}</h2>
+          <h2 className="text-[12px] font-semibold tracking-[0.03em] text-muted select-none">
+            {caption}
+          </h2>
         ) : (
           <span />
         )}
         {action}
       </div>
     )}
-    <div className="divide-y divide-line overflow-hidden rounded-as-md border border-line bg-panel">
+    <div className="divide-y divide-line overflow-hidden rounded-as-lg border border-line bg-paper shadow-card">
       {children}
     </div>
   </section>

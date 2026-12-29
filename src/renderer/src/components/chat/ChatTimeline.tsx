@@ -127,24 +127,26 @@ const UserBubble = memo(function UserBubble({
   if (brand.userStyle === 'prompt-strip') {
     return (
       <div
-        className="group/prompt flex flex-col gap-1.5 rounded-[var(--as-radius-md)] bg-fill-1 px-3 py-2"
+        className="group/prompt grid min-w-0 grid-cols-1 gap-x-3 gap-y-1 rounded-as-md border border-line bg-fill-1 px-3.5 py-2.5 @[480px]/chat:grid-cols-[minmax(0,1fr)_auto]"
         data-chat-prompt-style="prompt-strip"
       >
         {blocks.length > 0 && (
-          <div className="flex items-start gap-2">
+          <div className="col-start-1 flex min-w-0 items-start gap-2">
             <span
               aria-hidden="true"
               className="mt-[1px] shrink-0 font-mono text-[14px] leading-relaxed text-[var(--chat-brand)] select-none"
             >
               {brand.promptGlyph}
             </span>
-            <div className="min-w-0 flex-1 space-y-2 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+            <div className="min-w-0 flex-1 space-y-2 text-[14px] leading-relaxed break-words text-ink select-text cursor-text">
               <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
             </div>
           </div>
         )}
-        {thumbs && <div className={blocks.length > 0 ? 'pl-5' : undefined}>{thumbs}</div>}
-        <div className="flex justify-end pl-5 opacity-70 transition-opacity group-hover/prompt:opacity-100">
+        {thumbs && (
+          <div className={blocks.length > 0 ? 'col-start-1 pl-5' : 'col-start-1'}>{thumbs}</div>
+        )}
+        <div className="flex justify-end opacity-70 transition-opacity group-hover/prompt:opacity-100 focus-within:opacity-100 @[480px]/chat:col-start-2 @[480px]/chat:row-start-1">
           <PromptActions text={displayText} status={status} onEditPrompt={onEditPrompt} />
         </div>
       </div>
@@ -153,7 +155,7 @@ const UserBubble = memo(function UserBubble({
   return (
     <div className="flex flex-col items-end gap-1" data-chat-prompt-style="card">
       {blocks.length > 0 && (
-        <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-[var(--chat-brand-soft)] px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+        <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-[var(--chat-brand-soft)] px-4 py-3 text-[14px] leading-relaxed break-words text-ink select-text cursor-text">
           <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
         </div>
       )}

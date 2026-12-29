@@ -157,7 +157,7 @@ export const ChatComposer = memo(function ChatComposer({
           event.preventDefault()
           toast.info('暂不支持拖入文件，可使用粘贴图片')
         }}
-        className="@container/composer rounded-as-lg border border-line bg-elevated transition-colors focus-within:border-line-strong"
+        className="@container/composer rounded-as-xl border border-line-strong bg-paper shadow-composer transition-colors focus-within:border-accent/70 focus-within:ring-[3px] focus-within:ring-accent-soft"
       >
         <ChatComposerAttachments
           attachments={attachments}

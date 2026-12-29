@@ -78,7 +78,7 @@ export const Modal = ({
         <Dialog.Content
           ref={contentRef}
           className={cn(
-            'fixed top-1/2 left-1/2 z-[60] flex max-h-[calc(100vh-40px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--as-radius-lg)] border border-line bg-panel text-ink shadow-modal outline-none',
+            'fixed top-1/2 left-1/2 z-[60] flex max-h-[calc(100vh-40px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--as-radius-lg)] border border-line bg-paper text-ink shadow-modal outline-none',
             'motion-safe:data-[state=open]:animate-modal-in',
             width,
             className
@@ -124,7 +124,7 @@ export const Modal = ({
         >
           <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-4">
             <div className="min-w-0 space-y-1.5">
-              <Dialog.Title className="text-[17px] leading-snug font-semibold tracking-tight text-ink select-text">
+              <Dialog.Title className="text-[18px] leading-snug font-semibold tracking-tight text-ink select-text">
                 {title}
               </Dialog.Title>
               {description && (
@@ -135,7 +135,7 @@ export const Modal = ({
             </div>
             {showClose && (
               <Dialog.Close asChild>
-                <IconButton aria-label="Close" size="sm" className="-mt-1 -mr-1.5 shrink-0">
+                <IconButton aria-label="关闭" size="sm" className="-mt-1 -mr-1.5 shrink-0">
                   <X />
                 </IconButton>
               </Dialog.Close>
@@ -143,14 +143,14 @@ export const Modal = ({
           </div>
           <div
             className={cn(
-              'as-scroll min-h-0 flex-1 overflow-y-auto px-6 select-text',
+              'as-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 [scroll-padding-block:16px] select-text',
               footer ? 'pb-5' : 'pb-6'
             )}
           >
             {children}
           </div>
           {footer && (
-            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-line/60 px-6 py-4">
+            <div className="flex shrink-0 items-center flex-wrap justify-end gap-2.5 border-t border-line bg-fill-1 px-6 py-4">
               {footer}
             </div>
           )}

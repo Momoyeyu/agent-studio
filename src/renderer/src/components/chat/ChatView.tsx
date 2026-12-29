@@ -20,7 +20,7 @@ import { ChatComposer } from './ChatComposer.tsx'
 import { ChatFallbackScreen } from './ChatFallbackScreen.tsx'
 import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
 import { ChatTimeline } from './ChatTimeline.tsx'
-import { type ChatBrandFamily, resolveChatBrandProfile } from './chat-brand.ts'
+import { CHAT_BRAND_PROFILES, type ChatBrandFamily, resolveChatBrandProfile } from './chat-brand.ts'
 import { shouldShowWaitingFallback } from './chat-fallback-screen.ts'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
 import type { ChatNodeLookup } from './chat-node-messages.ts'
@@ -164,6 +164,15 @@ const ChatTranscriptBody = ({
     (hasTimeline || turnActive) &&
     chat.capability !== 'unsupported' &&
     chat.capability !== 'terminal_fallback'
+  if (!chat.loading && !showTimeline && chat.capability === 'jsonl' && !chat.hasMore) {
+    return (
+      <EmptyState
+        icon={<MessageSquare aria-hidden="true" />}
+        title={CHAT_BRAND_PROFILES[brandFamily].emptyTitle}
+        description="在下方输入消息，或切换到终端查看会话。"
+      />
+    )
+  }
   return (
     <div className={`${CHAT_COLUMN_CLASS} as-reading-column min-h-full`}>
       {chat.hasMore && !chat.loading && (
@@ -336,7 +345,7 @@ export const ChatView = ({
     <div
       ref={rootRef}
       data-chat-brand={brandFamily}
-      className="@container/chat relative flex h-full min-h-0 flex-col bg-panel"
+      className="@container/chat relative flex h-full min-h-0 flex-col bg-page"
     >
       <div className="relative min-h-0 flex-1">
         <section
@@ -360,7 +369,7 @@ export const ChatView = ({
         </section>
         {showJump && <ChatJumpButton scrollRef={scrollRef} jumpToLatest={jumpToLatest} />}
       </div>
-      <div className={`shrink-0 pb-4 ${CHAT_GUTTER_CLASS}`}>
+      <div className={`shrink-0 pb-4 @[760px]/chat:pb-6 ${CHAT_GUTTER_CLASS}`}>
         <ChatTakeoverCard
           key={node.id}
           nodeId={node.id}

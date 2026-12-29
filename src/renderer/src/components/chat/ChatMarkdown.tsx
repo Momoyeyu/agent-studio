@@ -20,7 +20,7 @@ export const ChatMarkdown = ({
   const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
   return (
     <div className={cn('select-text cursor-text', className)}>
-      <div className="space-y-2.5 text-[13.5px] leading-relaxed text-ink">
+      <div className="space-y-2.5 text-[14px] leading-relaxed text-ink">
         <BlockContent blocks={blocks} onOpenLink={openLink} showCodeCopy={showCodeCopy} />
       </div>
       {truncated && (

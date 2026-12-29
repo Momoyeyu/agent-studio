@@ -70,15 +70,14 @@ const HandoffTargetField = ({
   onOpenPresetSettings?: () => void
 }) => (
   <>
-    <Field label="目标 CLI" htmlFor={id}>
-      <PresetPicker
-        id={id}
-        presets={presets}
-        value={form.presetId}
-        onChange={form.selectPreset}
-        onOpenPresetSettings={onOpenPresetSettings}
-      />
-    </Field>
+    <PresetPicker
+      label="目标 CLI"
+      id={id}
+      presets={presets}
+      value={form.presetId}
+      onChange={form.selectPreset}
+      onOpenPresetSettings={onOpenPresetSettings}
+    />
     {form.selectedPreset?.installed === false && visiblePickerPresets(presets).length > 0 && (
       <PresetUnavailableNotice
         message={`目标 CLI ${form.selectedPreset.display_name} 未安装，请切换或前往设置安装`}

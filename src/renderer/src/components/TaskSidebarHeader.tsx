@@ -20,14 +20,14 @@ export const TaskSidebarHeader = memo(function TaskSidebarHeader({
 }: TaskSidebarHeaderProps) {
   return (
     <div className="shrink-0">
-      <div className="flex items-center gap-1 px-2 pt-2 pb-1.5">
+      <div className="flex items-center gap-1.5 px-2.5 pt-3 pb-2">
         <Button
           variant="ghost"
           size="sm"
           onClick={onNewTask}
-          className="h-9 min-w-0 flex-1 justify-start gap-2 px-2.5 text-[13.5px] text-ink"
+          className="h-9 min-w-0 flex-1 justify-start gap-2 border-line bg-paper px-2.5 text-[13.5px] font-medium text-ink shadow-card hover:border-line-strong hover:bg-elevated"
         >
-          <Plus /> 新建任务
+          <Plus className="text-accent" /> 新建任务
         </Button>
         <IconButton size="sm" tooltip="新建项目" tooltipSide="bottom" onClick={onNewProject}>
           <FolderPlus />

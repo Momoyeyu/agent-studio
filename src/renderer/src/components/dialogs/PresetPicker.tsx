@@ -58,12 +58,14 @@ const usePickerFocusGuard = (
 
 export const PresetPicker = ({
   id,
+  label,
   presets,
   value,
   onChange,
   onOpenPresetSettings,
 }: {
-  id?: string
+  id: string
+  label: string
   presets: CommandPreset[]
   value: string
   onChange: (id: string) => void
@@ -149,19 +151,22 @@ export const PresetPicker = ({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex h-6 items-center justify-end gap-1.5">
+      <div className="flex min-h-6 items-center gap-1.5">
+        <span id={id} className="mr-auto text-[13px] font-medium text-ink">
+          {label}
+        </span>
         {refreshing && <span className="text-[11.5px] text-faint select-none">检测中…</span>}
         <PresetRefreshButton refreshing={refreshing} onRefresh={() => void forceRefresh()} />
       </div>
       {ordered.length === 0 ? (
-        <div id={id}>
+        <div>
           <EmptyInstalledPresets
             onOpenPresetSettings={onOpenPresetSettings}
             settingsButtonRef={settingsButtonRef}
           />
         </div>
       ) : (
-        <div id={id} role="radiogroup" aria-label="CLI" className="space-y-2">
+        <div role="radiogroup" aria-labelledby={id} className="space-y-2">
           {builtins.length > 0 && (
             <div className="grid grid-cols-3 gap-2">{builtins.map(renderButton)}</div>
           )}

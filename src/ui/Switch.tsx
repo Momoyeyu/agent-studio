@@ -29,7 +29,7 @@ export const Switch = ({
       type="button"
       role="switch"
       aria-checked={checked}
-      aria-label={label ? undefined : 'Toggle'}
+      aria-label={label || id ? undefined : '开关'}
       disabled={disabled}
       data-testid={dataTestId}
       onClick={() => onCheckedChange(!checked)}
@@ -45,7 +45,7 @@ export const Switch = ({
         aria-hidden="true"
         className={cn(
           'block h-[18px] w-[18px] rounded-full bg-switch-thumb shadow-xs transition-transform duration-150 motion-reduce:transition-none',
-          checked ? 'translate-x-[18px]' : 'translate-x-0'
+          checked ? 'translate-x-[18px] bg-accent-ink' : 'translate-x-0'
         )}
       />
     </button>

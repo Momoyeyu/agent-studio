@@ -33,7 +33,7 @@ export const DirectoryField = ({
   return (
     <Field label={label} htmlFor={inputId}>
       <div className="space-y-2">
-        {choices.length > 0 && (
+        {(choices.length > 1 || (choices.length === 1 && choices[0] !== defaultDir)) && (
           <Select
             aria-label={`${label}快捷选择`}
             value={choices.includes(cwd) ? cwd : ''}

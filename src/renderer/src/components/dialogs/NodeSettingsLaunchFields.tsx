@@ -27,18 +27,17 @@ export const NodeSettingsLaunchFields = ({
   return (
     <div className="space-y-3.5">
       <div className="text-[12px] font-medium text-faint select-none">启动默认配置</div>
-      <Field label="CLI 预设" htmlFor={presetId}>
-        <PresetPicker
-          id={presetId}
-          presets={presets}
-          value={config.presetId}
-          onOpenPresetSettings={onOpenPresetSettings}
-          onChange={(id) => {
-            config.selectPreset(id)
-            onPresetChange()
-          }}
-        />
-      </Field>
+      <PresetPicker
+        label="CLI 预设"
+        id={presetId}
+        presets={presets}
+        value={config.presetId}
+        onOpenPresetSettings={onOpenPresetSettings}
+        onChange={(id) => {
+          config.selectPreset(id)
+          onPresetChange()
+        }}
+      />
       {!config.usingCustomCommand &&
         config.selectedPreset?.installed === false &&
         visiblePickerPresets(presets).length > 0 && (

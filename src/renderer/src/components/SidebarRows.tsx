@@ -221,7 +221,9 @@ export const TaskRow = ({
         'group/row relative flex items-center gap-0.5 rounded-as-sm px-1',
         origin ? 'h-12' : 'h-9',
         nested && 'ml-4',
-        active ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
+        active
+          ? 'bg-selected text-ink shadow-[inset_0_0_0_1px_var(--as-accent-soft)]'
+          : 'text-ink/90 hover:bg-fill-1',
         (isMoving || drag.draggingId === task.id) && 'opacity-50'
       )}
     >
@@ -275,7 +277,7 @@ export const TaskRow = ({
           </span>
           {nodes.length > 1 && (
             <span
-              className="flex items-center gap-1 text-[11px] text-muted tabular-nums @max-[288px]/sidebar:hidden"
+              className="flex items-center gap-1 text-[11px] text-muted tabular-nums @max-[250px]/sidebar:hidden group-hover/row:hidden group-focus-within/row:hidden"
               title={`${nodes.length} 个 Agent`}
             >
               <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center">

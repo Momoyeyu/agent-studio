@@ -4,7 +4,7 @@ import type * as React from 'react'
 import { cn } from './cn.ts'
 
 const contentClasses =
-  'z-[110] min-w-[196px] overflow-hidden rounded-[var(--as-radius-md)] border border-line bg-elevated p-1.5 text-ink shadow-popover outline-none motion-safe:data-[state=open]:animate-fade-in'
+  'z-[110] min-w-[196px] overflow-hidden rounded-[var(--as-radius-md)] border border-line bg-paper p-1.5 text-ink shadow-popover outline-none motion-safe:data-[state=open]:animate-fade-in'
 
 interface MenuItemExtraProps {
   danger?: boolean
@@ -13,7 +13,7 @@ interface MenuItemExtraProps {
 
 const itemClasses = (danger?: boolean, className?: string) =>
   cn(
-    'group flex min-h-[34px] cursor-default items-center gap-2.5 rounded-[var(--as-radius-xs)] px-3 py-1.5 text-[13.5px] transition-colors outline-none select-none',
+    'group flex min-h-[36px] cursor-default items-center gap-2.5 rounded-[var(--as-radius-xs)] px-3 py-1.5 text-[13.5px] transition-colors outline-none select-none',
     'data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
     danger
       ? 'text-danger data-[highlighted]:bg-danger-soft data-[highlighted]:text-danger'

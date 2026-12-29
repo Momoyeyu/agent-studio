@@ -38,12 +38,12 @@ export const SegmentDivider = ({
         aria-expanded={note ? open : undefined}
         onClick={() => note && toggle()}
         className={cn(
-          'flex items-center gap-1.5 rounded-full border border-line bg-fill-1 px-3 py-1 text-[11.5px] text-faint select-none',
+          'flex max-w-full items-center gap-1.5 rounded-full border border-line bg-fill-1 px-3 py-1 text-[11.5px] text-muted select-none',
           note ? 'cursor-pointer hover:text-muted' : 'cursor-default'
         )}
       >
         <Icon size={11} aria-hidden="true" data-segment-kind={segment.kind} />
-        <span>{segmentDividerTitle(segment)}</span>
+        <span className="truncate">{segmentDividerTitle(segment)}</span>
         {note &&
           (open ? (
             <ChevronDown size={11} aria-hidden="true" />

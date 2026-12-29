@@ -148,17 +148,15 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
 
 export const SETTINGS_SECTION_IDS: readonly SettingsSectionId[] = SETTINGS_SECTIONS.map((s) => s.id)
 
-// Light-theme text-faint is only ~2.7:1 on bg-panel; lift light captions to ink/55 (~3.4:1)
-// so 11px Chinese labels stay legible while remaining subordinate to text-muted nav items.
 export const SETTINGS_SIDEBAR_CLASSES = {
   group: 'mt-8 first:mt-2',
   groupLabel:
-    'px-2.5 pt-0.5 pb-2 text-[11px] leading-4 font-normal tracking-[0.08em] text-faint [[data-theme=light]_&]:text-ink/55 select-none',
+    'px-2.5 pt-0.5 pb-2 text-[11px] leading-4 font-normal tracking-[0.08em] text-faint select-none',
   groupItems: 'space-y-0.5',
   ungrouped: 'mt-8 space-y-0.5 border-t border-line pt-3',
   navItem:
-    'flex h-8 w-full cursor-default items-center rounded-[var(--as-radius-sm)] px-2.5 text-left text-[13.5px] leading-5 font-normal transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-focus-ring',
-  navItemActive: 'bg-selected font-medium text-ink',
+    'flex h-9 w-full cursor-default items-center gap-2.5 rounded-[var(--as-radius-sm)] px-2.5 text-left text-[13.5px] leading-5 font-normal transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+  navItemActive: 'bg-selected font-medium text-ink [&_svg]:text-accent',
   navItemInactive: 'text-muted hover:bg-fill-1 hover:text-ink',
 } as const
 

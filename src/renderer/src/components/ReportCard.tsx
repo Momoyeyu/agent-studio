@@ -57,7 +57,7 @@ export const ReportCard = memo(function ReportCard({
   const isoTime = Number.isNaN(createdAt.getTime()) ? undefined : createdAt.toISOString()
 
   return (
-    <article className="group rounded-[var(--as-radius-md)] border border-line bg-elevated/70 p-3 transition-colors hover:border-line-strong">
+    <article className="group rounded-[var(--as-radius-md)] border border-line bg-paper p-3.5 shadow-card transition-colors hover:border-line-strong">
       <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         {emoji ? (
           <span
@@ -129,7 +129,7 @@ export const ReportCard = memo(function ReportCard({
         </div>
       </header>
       {title && (
-        <h3 className="mb-1.5 cursor-text text-[13.5px] leading-snug font-semibold break-words text-ink select-text">
+        <h3 className="mb-1.5 cursor-text text-[14px] leading-snug font-semibold break-words text-ink select-text">
           {title}
         </h3>
       )}

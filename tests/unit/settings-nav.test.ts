@@ -6,8 +6,8 @@ import { SETTINGS_SIDEBAR_CLASSES } from '../../src/renderer/src/components/sett
 import { cn } from '../../src/ui/cn.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const SETTINGS_VIEW_TSX = readFileSync(
-  join(REPO_ROOT, 'src/renderer/src/components/settings/SettingsView.tsx'),
+const SETTINGS_SIDEBAR_TSX = readFileSync(
+  join(REPO_ROOT, 'src/renderer/src/components/settings/SettingsSidebar.tsx'),
   'utf8'
 )
 const TOKENS_CSS = readFileSync(join(REPO_ROOT, 'src/ui/tokens.css'), 'utf8')
@@ -129,7 +129,7 @@ describe('settings sidebar typography and visual hierarchy contract', () => {
     )
   })
 
-  it('wires SettingsView to the shared sidebar class contract', () => {
+  it('wires SettingsSidebar to the shared sidebar class contract', () => {
     for (const key of [
       'group',
       'groupLabel',
@@ -139,7 +139,7 @@ describe('settings sidebar typography and visual hierarchy contract', () => {
       'navItemActive',
       'navItemInactive',
     ] as const) {
-      expect(SETTINGS_VIEW_TSX).toContain(`SETTINGS_SIDEBAR_CLASSES.${key}`)
+      expect(SETTINGS_SIDEBAR_TSX).toContain(`SETTINGS_SIDEBAR_CLASSES.${key}`)
     }
   })
 
@@ -151,10 +151,8 @@ describe('settings sidebar typography and visual hierarchy contract', () => {
     const darkItem = contrastOnPanel(dark, '--as-label-secondary')
     const darkActive = contrastOnPanel(dark, '--as-label-primary')
 
-    // [[data-theme=light]_&]:text-ink/55 scales --as-label-primary alpha (0.92) by 0.55.
     expect(SETTINGS_SIDEBAR_CLASSES.groupLabel).toContain('text-faint')
-    expect(SETTINGS_SIDEBAR_CLASSES.groupLabel).toContain('[[data-theme=light]_&]:text-ink/55')
-    const lightCaption = contrastOnPanel(light, '--as-label-primary', 0.55)
+    const lightCaption = contrastOnPanel(light, '--as-label-tertiary')
     const lightItem = contrastOnPanel(light, '--as-label-secondary')
     const lightActive = contrastOnPanel(light, '--as-label-primary')
 
@@ -162,7 +160,7 @@ describe('settings sidebar typography and visual hierarchy contract', () => {
       [darkCaption, darkItem, darkActive],
       [lightCaption, lightItem, lightActive],
     ] as const) {
-      expect(caption).toBeGreaterThanOrEqual(3.2)
+      expect(caption).toBeGreaterThanOrEqual(4.5)
       expect(item - caption).toBeGreaterThanOrEqual(1.4)
       expect(active).toBeGreaterThan(item)
     }

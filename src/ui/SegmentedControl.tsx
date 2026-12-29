@@ -71,7 +71,7 @@ const SingleSegment = ({
     role="radiogroup"
     aria-label={ariaLabel}
     className={cn(
-      'flex rounded-[var(--as-radius-sm)] border border-line bg-app p-1 opacity-75',
+      'flex rounded-as-md border border-line bg-fill-1 p-1 opacity-75',
       size === 'sm' ? 'min-h-[32px]' : 'min-h-[38px]',
       className
     )}
@@ -117,7 +117,7 @@ export const SegmentedControl = ({
       aria-label={ariaLabel}
       aria-disabled={disabled || undefined}
       className={cn(
-        'rounded-[var(--as-radius-sm)] border border-line bg-app p-1',
+        'rounded-as-md border border-line bg-fill-1 p-1',
         size === 'sm' ? 'min-h-[32px]' : 'min-h-[38px]',
         wrap
           ? 'flex flex-wrap gap-1'
@@ -155,7 +155,7 @@ export const SegmentedControl = ({
               wrap ? 'min-w-[fit-content] flex-1' : 'min-w-0',
               size === 'sm' ? 'px-2.5 py-1 text-[12.5px]' : 'text-[13px]',
               selected
-                ? 'bg-selected text-ink shadow-xs'
+                ? 'bg-selected text-ink shadow-card ring-1 ring-accent/20'
                 : 'text-muted hover:bg-fill-1 hover:text-ink'
             )}
           >

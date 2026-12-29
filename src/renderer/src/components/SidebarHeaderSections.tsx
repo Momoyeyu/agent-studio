@@ -94,12 +94,15 @@ export const HeaderTaskSection = ({
   <div
     className={cn(
       'flex h-full shrink-0 items-center gap-1 pr-2',
-      sidebarOpen && 'border-r border-line',
+      sidebarOpen && 'border-r border-line bg-rail',
       IS_MAC ? 'pl-[86px]' : 'pl-3.5'
     )}
     style={sidebarOpen ? { width: sidebarWidth } : undefined}
   >
     <TaskSidebarToggle open={sidebarOpen} onClick={onToggleSidebar} />
+    {sidebarOpen && (
+      <span className="min-w-0 truncate text-[13px] font-medium text-muted">任务</span>
+    )}
     {!sidebarOpen && (
       <div className="flex w-[148px] min-w-0 items-center gap-0.5">
         <TaskSwitcher {...taskSwitcher} />

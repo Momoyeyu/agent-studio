@@ -168,7 +168,9 @@ export const TreeItem = ({
       className={cn(
         'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2 rounded-[var(--as-radius-sm)] pr-2 text-[13.5px] outline-none transition-colors select-none',
         'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
-        selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
+        selected
+          ? 'bg-selected text-ink shadow-[inset_0_0_0_1px_var(--as-accent-soft)]'
+          : 'text-ink/90 hover:bg-fill-1',
         className
       )}
       style={{ paddingLeft: capTreeIndent(BASE_INDENT + depth * indentStep), ...style }}

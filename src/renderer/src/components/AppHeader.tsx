@@ -59,7 +59,7 @@ const ReportsToggle = ({
     {unreadCount > 0 && (
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none font-semibold text-accent-ink ring-2 ring-app"
+        className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none font-semibold text-accent-ink ring-2 ring-page"
       >
         {formatBadgeCount(unreadCount)}
       </span>
@@ -166,7 +166,7 @@ const HeaderStage = ({
   return (
     <div
       ref={setContainer}
-      className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-2 bg-app px-2"
+      className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-2 bg-page px-2"
       style={rightInsetStyle}
     >
       {node ? (

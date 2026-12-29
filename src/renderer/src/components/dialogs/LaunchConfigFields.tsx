@@ -177,18 +177,17 @@ export const LaunchConfigFields = ({
 
   return (
     <div className={className}>
-      <Field label={cliLabel} htmlFor={presetSelectId}>
-        <PresetPicker
-          id={presetSelectId}
-          presets={presets}
-          value={config.presetId}
-          onOpenPresetSettings={onOpenPresetSettings}
-          onChange={(id) => {
-            config.selectPreset(id)
-            onPresetChange?.(id)
-          }}
-        />
-      </Field>
+      <PresetPicker
+        label={cliLabel}
+        id={presetSelectId}
+        presets={presets}
+        value={config.presetId}
+        onOpenPresetSettings={onOpenPresetSettings}
+        onChange={(id) => {
+          config.selectPreset(id)
+          onPresetChange?.(id)
+        }}
+      />
       {showUnavailableNotice && config.selectedPreset && (
         <PresetUnavailableNotice
           message={`当前选择的 ${config.selectedPreset.display_name} 未安装，请切换或前往设置安装`}

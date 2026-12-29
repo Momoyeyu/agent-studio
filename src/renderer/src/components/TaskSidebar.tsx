@@ -45,7 +45,7 @@ const SectionHeading = ({
       if (event.key === 'ArrowRight') onOpenChange(true)
       if (event.key === 'ArrowLeft') onOpenChange(false)
     }}
-    className="h-8 w-full min-w-0 justify-start gap-1.5 px-1.5 text-[12px] font-semibold text-muted"
+    className="h-8 w-full min-w-0 justify-start gap-1.5 px-1.5 text-[12px] font-semibold tracking-[0.025em] text-muted"
   >
     <ChevronRight className={cn('motion-safe:transition-transform', expanded && 'rotate-90')} />
     <span className="min-w-0 truncate">{name}</span>
@@ -235,7 +235,7 @@ export const TaskSidebar = memo(function TaskSidebar({
       aria-label="任务导航"
       hidden={settings.settingsOpen}
       inert={settings.settingsOpen}
-      className="@container/sidebar relative flex shrink-0 flex-col border-r border-line bg-panel"
+      className="@container/sidebar relative flex shrink-0 flex-col border-r border-line bg-rail"
       style={{ width: panel.width }}
     >
       <TaskSidebarHeader
