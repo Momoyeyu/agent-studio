@@ -88,7 +88,7 @@ export const Combobox = ({
         <button
           type="button"
           tabIndex={-1}
-          aria-label="Clear selection"
+          aria-label={ariaLabel ? `清除${ariaLabel}` : '清除选择'}
           onMouseDown={(e) => e.preventDefault()}
           onClick={ctrl.clearValue}
           className="absolute top-1/2 right-8 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-[var(--as-radius-xs)] text-muted transition-colors outline-none hover:bg-fill-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus-ring"

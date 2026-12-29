@@ -35,7 +35,7 @@ const resolveComboboxItems = (
     resolved.push({
       key: `custom:${candidate}`,
       value: candidate,
-      description: filter !== null ? 'Use custom model ID' : undefined,
+      description: filter !== null ? '使用自定义值' : undefined,
       tag: customTag,
       custom: true,
     })

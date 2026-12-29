@@ -243,16 +243,18 @@ export const DraftRestoredToast = ({
     className="motion-safe:animate-toast-in pointer-events-auto flex max-w-[min(400px,calc(100vw-48px))] shrink-0 items-center gap-1 rounded-[var(--as-radius-md)] border border-line bg-elevated py-1.5 pr-1.5 pl-3 text-ink shadow-popover"
   >
     <Undo2 size={14} strokeWidth={1.8} className="shrink-0 text-accent" />
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="sm"
       onClick={onOpen}
-      className="pointer-events-auto flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-1 text-left text-[12.5px] hover:text-accent"
+      aria-label={`查看 ${notice.nodeName} 已恢复的草稿（${notice.chars} 字符）`}
+      className="min-w-0 shrink gap-1.5 px-1.5 text-left text-[12.5px]"
     >
-      <span className="shrink-0 font-medium">已恢复上次未发送的输入</span>
-      <span className="truncate text-muted">
-        · {notice.nodeName}（{notice.chars} 字符）· 点击查看
-      </span>
-    </button>
+      <span className="shrink-0 font-medium text-ink">已恢复草稿</span>
+      <span className="truncate">{notice.nodeName}</span>
+      <span className="shrink-0">{notice.chars} 字符</span>
+      <span className="ml-1 shrink-0 font-medium text-accent">查看</span>
+    </Button>
     <IconButton
       size="xs"
       tooltip="关闭提示"
