@@ -40,6 +40,7 @@ import { insertTextAtSavedCaret } from './composer-insert-text.ts'
 import { measureComposerHeight } from './composer-preview.ts'
 import {
   buildRichComposerHandlers,
+  createLineBreakHandler,
   ensureSelectionInHost,
   runExecCommand,
 } from './rich-composer-handlers.ts'
@@ -276,19 +277,14 @@ const useComposerLineBreaks = (
   editable: boolean,
   insertSegments: InsertSegments
 ) => {
-  // Native `beforeinput` keeps Shift+Enter / numpad Enter as a literal `\n` instead of letting the
-  // browser wrap new lines in `<div>`s.
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    const onBeforeInput = (event: InputEvent) => {
-      if (event.defaultPrevented) return
-      if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return
-      event.preventDefault()
+    const onBeforeInput = createLineBreakHandler(() => {
       if (!editable) return
       ensureSelectionInHost(host)
       insertSegments(host, [{ type: 'text', text: '\n' }])
-    }
+    })
     host.addEventListener('beforeinput', onBeforeInput)
     return () => host.removeEventListener('beforeinput', onBeforeInput)
   }, [editable, hostRef, insertSegments])

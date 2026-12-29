@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildRichComposerHandlers,
+  createLineBreakHandler,
   type RichComposerHandlerDeps,
 } from '../../src/renderer/src/components/chat/rich-composer-handlers.ts'
 import { IME_COMPOSITION_GRACE_MS } from '../../src/renderer/src/components/ime-guard.ts'
@@ -235,5 +236,39 @@ describe('composer blur mid-composition', () => {
     h.blur()
     expect(h.deps.resetComposition).not.toHaveBeenCalled()
     expect(h.deps.syncFromDom).not.toHaveBeenCalled()
+  })
+})
+
+describe('native composer line breaks', () => {
+  const input = (inputType: string) => ({
+    inputType,
+    cancelable: true,
+    isComposing: false,
+    defaultPrevented: false,
+    preventDefault: vi.fn(),
+  })
+
+  it('lets WebKit finish a nested native paragraph event, once per distinct newline', () => {
+    const nested = input('insertParagraph')
+    const insert = vi.fn(() => handle(nested))
+    const handle = createLineBreakHandler(insert)
+    const original = input('insertLineBreak')
+    handle(original)
+    handle(input('insertParagraph'))
+    expect(insert).toHaveBeenCalledTimes(2)
+    expect(original.preventDefault).toHaveBeenCalledOnce()
+    expect(nested.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('leaves composition, handled edits, plain text and non-cancellable input to the browser', () => {
+    const insert = vi.fn()
+    const handle = createLineBreakHandler(insert)
+    const event = input('insertParagraph')
+    handle({ ...event, isComposing: true })
+    handle({ ...event, defaultPrevented: true })
+    handle({ ...event, cancelable: false })
+    handle({ ...event, inputType: 'insertText' })
+    expect(insert).not.toHaveBeenCalled()
+    expect(event.preventDefault).not.toHaveBeenCalled()
   })
 })

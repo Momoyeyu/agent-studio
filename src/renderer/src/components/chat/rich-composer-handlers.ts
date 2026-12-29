@@ -21,6 +21,28 @@ export const ensureSelectionInHost = (host: HTMLElement): void => {
   snapSelectionOutOfChips(host)
 }
 
+type LineBreakEvent = Pick<
+  InputEvent,
+  'inputType' | 'isComposing' | 'cancelable' | 'defaultPrevented' | 'preventDefault'
+>
+
+// In WebKit, insertText("\n") itself synchronously fires insertParagraph. Let
+// the browser finish that native edit instead of starting another command.
+export const createLineBreakHandler = (insert: () => void) => {
+  let inserting = false
+  return (event: LineBreakEvent) => {
+    if (inserting || event.defaultPrevented || !event.cancelable || event.isComposing) return
+    if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return
+    event.preventDefault()
+    inserting = true
+    try {
+      insert()
+    } finally {
+      inserting = false
+    }
+  }
+}
+
 export const runExecCommand = (doc: Document, command: string, value: string): boolean => {
   try {
     return typeof doc.execCommand === 'function' && doc.execCommand(command, false, value)

@@ -82,7 +82,10 @@ const isEmptyLineBlock = (element: HTMLElement): boolean =>
   element.firstChild?.nodeType === Node.ELEMENT_NODE &&
   (element.firstChild as HTMLElement).tagName === 'BR'
 
-const readLooseElement = (element: Node, out: ComposerSegment[]): void => {
+const isLineBlock = (node: Node | null): boolean =>
+  node instanceof HTMLElement && (node.tagName === 'DIV' || node.tagName === 'P')
+
+const readLooseElement = (element: Node, out: ComposerSegment[], live = false): void => {
   let seenContent = false
   for (const child of Array.from(element.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) {
@@ -96,6 +99,13 @@ const readLooseElement = (element: Node, out: ComposerSegment[]): void => {
     const el = child as HTMLElement
     if (isSentinel(el) || isVoicePartialElement(el)) continue
     if (el.tagName === 'BR') {
+      // WebKit leaves a filler after replacing a leading @ query with a chip.
+      // A following paragraph already supplies the break. Clipboard fragments
+      // can legitimately end in a BR, so only drop a terminal filler in a live editor.
+      if (isLineBlock(el.nextSibling) || (live && !el.nextSibling)) {
+        seenContent = true
+        continue
+      }
       out.push({ type: 'text', text: '\n' })
       seenContent = true
       continue
@@ -106,10 +116,10 @@ const readLooseElement = (element: Node, out: ComposerSegment[]): void => {
       seenContent = true
       continue
     }
-    const isBlock = el.tagName === 'DIV' || el.tagName === 'P'
+    const isBlock = isLineBlock(el)
     // `<div><br></div>` is how browsers encode an empty line after undo; the separator alone is it.
     if (isBlock && seenContent) out.push({ type: 'text', text: '\n' })
-    if (!isEmptyLineBlock(el)) readLooseElement(el, out)
+    if (!isEmptyLineBlock(el)) readLooseElement(el, out, live)
     if (isBlock) seenContent = true
   }
 }
@@ -118,9 +128,9 @@ const readLooseElement = (element: Node, out: ComposerSegment[]): void => {
  * Serializes a composer host (or a cloned selection fragment) back to canonical segments. The
  * loose-element branch keeps native undo/redo (which can restore `<div>`/`<br>` wrappers) lossless.
  */
-export const readContainerSegments = (container: Node): ComposerSegment[] => {
+export const readContainerSegments = (container: Node, live = false): ComposerSegment[] => {
   const out: ComposerSegment[] = []
-  readLooseElement(container, out)
+  readLooseElement(container, out, live)
   return normalizeSegments(out)
 }
 
@@ -146,7 +156,7 @@ const isEmptyHostDom = (host: HTMLElement): boolean => {
  * placeholder and persist a phantom blank line in the draft.
  */
 export const readHostSegments = (host: HTMLElement): ComposerSegment[] =>
-  isEmptyHostDom(host) ? [] : readContainerSegments(host)
+  isEmptyHostDom(host) ? [] : readContainerSegments(host, true)
 
 const needsTrailingSentinel = (host: HTMLElement): boolean => {
   const nodes = Array.from(host.childNodes).filter((node) => !isSentinel(node))
