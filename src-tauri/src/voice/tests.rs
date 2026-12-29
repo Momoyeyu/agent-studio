@@ -9,6 +9,7 @@ use super::*;
 
 mod contract;
 mod lifecycle;
+mod partial;
 
 struct TempModelDir {
     path: PathBuf,
@@ -193,6 +194,17 @@ fn harness(
     Arc<Mutex<Vec<VoiceStateEvent>>>,
     TempModelDir,
 ) {
+    harness_with(capture, engine)
+}
+
+fn harness_with(
+    capture: Arc<FakeCapture>,
+    engine: Arc<dyn VoiceEngine>,
+) -> (
+    Arc<VoiceManager>,
+    Arc<Mutex<Vec<VoiceStateEvent>>>,
+    TempModelDir,
+) {
     let dir = TempModelDir::populated();
     let manager = Arc::new(VoiceManager::new(capture, engine));
     manager.set_model_config(VoiceModelConfig::in_dir(dir.path.clone()));
@@ -237,12 +249,14 @@ fn start_then_stop_returns_transcript_and_releases_stream() {
     assert!(capture.is_released(), "stream must be dropped on stop");
     assert_eq!(manager.state().status, VoiceStatus::Idle);
 
-    let statuses: Vec<VoiceStatus> = events
+    // A live partial may land between `push_audio` and `stop`; assert the phase order, not ticks.
+    let mut statuses: Vec<VoiceStatus> = events
         .lock()
         .expect("events")
         .iter()
         .map(|e| e.status)
         .collect();
+    statuses.dedup();
     assert_eq!(
         statuses,
         [

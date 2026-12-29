@@ -113,6 +113,8 @@ pub struct VoiceStateEvent {
     pub status: VoiceStatus,
     pub elapsed_ms: u64,
     pub level: f32,
+    // Provisional live transcript while `recording`; always empty on transcribing, idle, or error.
+    pub partial_text: String,
     pub error: Option<VoiceError>,
 }
 
@@ -123,6 +125,7 @@ impl VoiceStateEvent {
             status: VoiceStatus::Idle,
             elapsed_ms,
             level: 0.0,
+            partial_text: String::new(),
             error,
         }
     }

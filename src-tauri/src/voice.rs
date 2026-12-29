@@ -1,5 +1,6 @@
 pub mod capture;
 pub mod engine;
+mod partial;
 mod session;
 mod ticker;
 pub mod types;
@@ -25,7 +26,7 @@ use session::{millis, new_session_id, ActiveRecording, Detached, Phase};
 
 pub const VOICE_STATE_EVENT: &str = "host://voice-state";
 
-const MIN_TRANSCRIBE_SAMPLES: usize = 4_000; // 250 ms at 16 kHz
+pub(super) const MIN_TRANSCRIBE_SAMPLES: usize = 4_000; // 250 ms at 16 kHz
 const CANCELLED_MESSAGE: &str = "录音已取消";
 
 pub type VoiceEventSink = Arc<dyn Fn(VoiceStateEvent) + Send + Sync>;
@@ -85,6 +86,7 @@ impl VoiceManager {
                 status: VoiceStatus::Recording,
                 elapsed_ms: 0,
                 level: 0.0,
+                partial_text: String::new(),
                 error: None,
             },
             Phase::Recording(recording) => VoiceStateEvent {
@@ -92,6 +94,7 @@ impl VoiceManager {
                 status: VoiceStatus::Recording,
                 elapsed_ms: recording.elapsed_ms(),
                 level: lock_buffer(&recording.buffer).level(),
+                partial_text: recording.partial_text.clone(),
                 error: None,
             },
             Phase::Transcribing { session_id, .. } => VoiceStateEvent {
@@ -99,6 +102,7 @@ impl VoiceManager {
                 status: VoiceStatus::Transcribing,
                 elapsed_ms: 0,
                 level: 0.0,
+                partial_text: String::new(),
                 error: None,
             },
         }
@@ -113,6 +117,7 @@ impl VoiceManager {
             inner.model_config.clone()
         };
         model_config.check_files()?;
+        partial::spawn_prewarm(Arc::clone(&self.engine), model_config.clone());
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let session_id = new_session_id(generation);
         self.reserve_start(&session_id, generation)?;
@@ -121,6 +126,7 @@ impl VoiceManager {
             status: VoiceStatus::Recording,
             elapsed_ms: 0,
             level: 0.0,
+            partial_text: String::new(),
             error: None,
         });
         let buffer = Arc::new(Mutex::new(CaptureBuffer::default()));
@@ -140,6 +146,7 @@ impl VoiceManager {
             status: VoiceStatus::Transcribing,
             elapsed_ms: duration_ms,
             level: 0.0,
+            partial_text: String::new(),
             error: None,
         });
         let activity = measure_speech_activity(&samples);
@@ -234,20 +241,27 @@ impl VoiceManager {
             drop(stream);
             return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
         }
-        let ticker_stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::new(AtomicBool::new(false));
         let ticker = ticker::spawn(
             self,
             generation,
             Arc::clone(&buffer),
-            Arc::clone(&ticker_stop),
+            Arc::clone(&worker_stop),
+        );
+        let partials = partial::spawn(
+            self,
+            generation,
+            Arc::clone(&buffer),
+            inner.model_config.clone(),
+            Arc::clone(&worker_stop),
         );
         inner.phase = Phase::Recording(ActiveRecording::new(
             session_id.clone(),
             generation,
             buffer,
             stream,
-            ticker_stop,
-            ticker,
+            worker_stop,
+            vec![ticker, partials],
         ));
         drop(inner);
         Ok(VoiceStartResult { session_id })
@@ -374,7 +388,7 @@ impl VoiceManager {
 
 // Noise that slips past the speech gate can decode to bare punctuation (".", "。"): a transcript
 // with no letter or digit (Latin, CJK, Hangul, etc.) carries no speech and never reaches the composer.
-fn drop_punctuation_only(text: String) -> String {
+pub(super) fn drop_punctuation_only(text: String) -> String {
     if text.chars().any(char::is_alphanumeric) {
         return text;
     }

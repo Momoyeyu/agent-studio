@@ -19,16 +19,17 @@ pub(super) enum Detached {
     Recording(ActiveRecording),
 }
 
-// Owns the live microphone stream, its 16 kHz buffer, and the 100 ms progress ticker. Dropping
-// or releasing it always stops the microphone first.
+// Owns the live microphone stream, its 16 kHz buffer, and the background workers (100 ms progress
+// ticker and live partial decoder). Dropping or releasing it always stops the microphone first.
 pub(super) struct ActiveRecording {
     pub(super) session_id: String,
     pub(super) generation: u64,
     pub(super) buffer: Arc<Mutex<CaptureBuffer>>,
+    pub(super) partial_text: String,
     started_at: Instant,
     stream: Option<Box<dyn CaptureStream>>,
-    ticker_stop: Arc<AtomicBool>,
-    ticker: Option<JoinHandle<()>>,
+    worker_stop: Arc<AtomicBool>,
+    workers: Vec<JoinHandle<()>>,
 }
 
 impl ActiveRecording {
@@ -37,29 +38,31 @@ impl ActiveRecording {
         generation: u64,
         buffer: Arc<Mutex<CaptureBuffer>>,
         stream: Box<dyn CaptureStream>,
-        ticker_stop: Arc<AtomicBool>,
-        ticker: JoinHandle<()>,
+        worker_stop: Arc<AtomicBool>,
+        workers: Vec<JoinHandle<()>>,
     ) -> Self {
         Self {
             session_id,
             generation,
             buffer,
+            partial_text: String::new(),
             started_at: Instant::now(),
             stream: Some(stream),
-            ticker_stop,
-            ticker: Some(ticker),
+            worker_stop,
+            workers,
         }
     }
 
-    // Must never run while holding `VoiceManager::inner`: joining the ticker while it waits on
-    // that lock would deadlock. Drops the stream first so the audio callback stops touching the
-    // buffer before the samples are drained.
+    // Must never run while holding `VoiceManager::inner`: joining a worker while it waits on that
+    // lock would deadlock. Drops the stream first so the audio callback stops touching the buffer
+    // before the samples are drained.
     pub(super) fn release(&mut self) -> Vec<f32> {
-        self.ticker_stop.store(true, Ordering::SeqCst);
+        self.worker_stop.store(true, Ordering::SeqCst);
         drop(self.stream.take());
-        if let Some(ticker) = self.ticker.take() {
-            if ticker.thread().id() != std::thread::current().id() {
-                let _ = ticker.join();
+        let current = std::thread::current().id();
+        for worker in self.workers.drain(..) {
+            if worker.thread().id() != current {
+                let _ = worker.join();
             }
         }
         lock_buffer(&self.buffer).take_samples()
@@ -74,6 +77,22 @@ impl Drop for ActiveRecording {
     fn drop(&mut self) {
         let _ = self.release();
     }
+}
+
+// Sleeps up to `duration` in 10 ms steps so releasing a recording joins workers promptly.
+// Returns `false` as soon as `stop` is set.
+pub(super) fn sleep_unless_stopped(stop: &AtomicBool, duration: Duration) -> bool {
+    const STEP: Duration = Duration::from_millis(10);
+    let mut remaining = duration;
+    while !remaining.is_zero() {
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        let step = remaining.min(STEP);
+        std::thread::sleep(step);
+        remaining -= step;
+    }
+    !stop.load(Ordering::Relaxed)
 }
 
 pub fn samples_to_ms(sample_count: usize) -> u64 {
