@@ -11,6 +11,9 @@ export const describeDeliveryFailure = (result?: MessageDeliveryResult): string 
   if (!result) return '未收到该节点的投递结果，请检查终端'
   if (result.reason === 'pasted_before_blocker') return '已贴未提交，请检查终端'
   if (result.reason === 'user_typing') return PTY_DRAFT_BLOCKED_MESSAGE
+  if (result.reason === 'interaction_blocked') {
+    return '终端正在等待确认，请先在终端处理后再发送'
+  }
   return '消息发送失败，请重试'
 }
 

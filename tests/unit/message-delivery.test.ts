@@ -32,6 +32,14 @@ describe('message delivery copy', () => {
         node_id: 'n-1',
         name: 'worker',
         delivery: 'failed',
+        reason: 'interaction_blocked',
+      })
+    ).toBe('终端正在等待确认，请先在终端处理后再发送')
+    expect(
+      describeDeliveryFailure({
+        node_id: 'n-1',
+        name: 'worker',
+        delivery: 'failed',
         reason: 'timeout',
       })
     ).toBe('消息发送失败，请重试')
