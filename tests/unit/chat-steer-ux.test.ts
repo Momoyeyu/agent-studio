@@ -20,6 +20,7 @@ import {
   isPtyDraftBlocked,
   PTY_DRAFT_BLOCKED_MESSAGE,
 } from '../../src/renderer/src/message-delivery.ts'
+import { patchChatNode } from '../../src/renderer/src/chat-store-state.ts'
 import { getChatDraft, getNodeChatState, setChatDraft } from '../../src/renderer/src/store-chat.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 import type { CommandPreset, MessageDeliveryResult } from '../../src/shared/types.ts'
@@ -319,6 +320,18 @@ describe('submitChatDraft send-now and PTY draft blocking', () => {
       expect(cb.onSendNowOutcome.mock.calls.length).toBe(sendNow === true ? 1 : 0)
       expect(cb.onPtyDraftBlocked).toHaveBeenCalledExactlyOnceWith(false)
     }
+  })
+  it('skips echoes for capabilities whose timeline ChatView hides', async () => {
+    for (const capability of ['terminal_fallback', 'unsupported'] as const) {
+      const nodeId = `n-cap-${capability}`
+      patchChatNode(nodeId, { capability })
+      expect(await submitFor(nodeId, {}).done).toBe(true)
+      expect(echoStatuses(nodeId)).toEqual([])
+    }
+    const jsonlNode = 'n-cap-jsonl'
+    patchChatNode(jsonlNode, { capability: 'jsonl' })
+    expect(await submitFor(jsonlNode, {}).done).toBe(true)
+    expect(echoStatuses(jsonlNode)).toEqual(['pending_sync'])
   })
   it('reports steered and queued send-now outcomes without calling onQueued', async () => {
     const steered = submitFor('n-steer-ok', { interrupt: 'steered' }, true)
