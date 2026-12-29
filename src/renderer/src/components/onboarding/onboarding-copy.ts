@@ -39,7 +39,7 @@ export const ONBOARDING_ACTIONS = {
 export const STAR_CARD_COPY = {
   title: '顺手的话，去 GitHub 点个 Star？',
   subtitle: 'Finding this useful? A star helps.',
-  body: 'Agent Studio 是跑在本地的开源项目，没有账号和云端依赖。如果这支小团队帮上了忙，一个 Star 能帮到更多同类找到它。',
+  body: 'Agent Studio 开源，在本地运行。如果它帮到了你，点个 Star 让更多开发者发现它。',
   primary: '去 GitHub 点个 Star',
   secondary: '知道了，不再提示',
   thanks: '感谢支持！',

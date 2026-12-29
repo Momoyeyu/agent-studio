@@ -87,7 +87,7 @@ export const StarCard = ({
   <aside
     data-testid="star-card"
     aria-label="支持 Agent Studio"
-    className="motion-safe:animate-toast-in pointer-events-auto relative w-[340px] shrink-0 max-w-[calc(100vw-40px)] rounded-[var(--as-radius-md)] border border-line bg-elevated p-4 text-ink shadow-popover"
+    className="motion-safe:animate-toast-in pointer-events-auto relative w-[352px] shrink-0 max-w-[calc(100vw-40px)] rounded-[var(--as-radius-md)] border border-line bg-elevated px-4 py-3.5 text-ink shadow-popover"
   >
     <IconButton
       size="sm"
@@ -104,8 +104,8 @@ export const StarCard = ({
         <p className="text-[13.5px] font-medium">{STAR_CARD_COPY.thanks}</p>
       </div>
     ) : (
-      <div className="space-y-2.5 pr-5 select-text">
-        <div className="flex items-start gap-2.5">
+      <div className="space-y-2 select-text">
+        <div className="flex items-start gap-2.5 pr-6">
           <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--as-radius-sm)] bg-warning/15 text-warning">
             <Star size={15} strokeWidth={1.8} />
           </span>
@@ -115,12 +115,12 @@ export const StarCard = ({
           </div>
         </div>
         <p className="text-[12.5px] leading-relaxed text-muted">{STAR_CARD_COPY.body}</p>
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Button size="sm" onClick={onStar}>
+        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          <Button size="sm" className="px-3" onClick={onStar}>
             {STAR_CARD_COPY.primary}
             <ExternalLink />
           </Button>
-          <Button variant="ghost" size="sm" onClick={onDismiss}>
+          <Button variant="ghost" size="sm" className="px-2.5" onClick={onDismiss}>
             {STAR_CARD_COPY.secondary}
           </Button>
         </div>

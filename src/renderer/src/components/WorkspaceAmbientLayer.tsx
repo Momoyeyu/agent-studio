@@ -1,4 +1,4 @@
-import { type ToastApi, ToastCompanion } from '@/ui'
+import { type ToastApi, ToastViewport } from '@/ui'
 import { useDecisionNotifications } from '../hooks/useDecisionNotifications.ts'
 import type { StudioStore } from '../store.ts'
 import { useUiSettings } from '../ui-settings-store.ts'
@@ -16,6 +16,8 @@ interface WorkspaceAmbientLayerProps {
   }
   panels: {
     exitReportsOverlay: () => void
+    sidebarOpen: boolean
+    agentSidebarVisible: boolean
   }
   hasProject: boolean
   hasTask: boolean
@@ -41,9 +43,22 @@ export const WorkspaceAmbientLayer = ({
   })
   const { introPreviewOpen, dismissOnboarding } = useUiSettings()
 
+  const canUseSidebars = panels.sidebarOpen && panels.agentSidebarVisible && !settings.settingsOpen
+
   return (
     <>
-      <ToastCompanion>
+      <ToastViewport
+        placement={canUseSidebars ? 'bottom-left' : 'top-right'}
+        whenIdle={
+          starCard.visible && (
+            <StarCard
+              thanked={starCard.thanked}
+              onStar={starCard.starOnGitHub}
+              onDismiss={starCard.dismiss}
+            />
+          )
+        }
+      >
         {decisionNotifications.draftNotice && (
           <DraftRestoredToast
             notice={decisionNotifications.draftNotice}
@@ -51,14 +66,7 @@ export const WorkspaceAmbientLayer = ({
             onDismiss={decisionNotifications.dismissDraftNotice}
           />
         )}
-        {starCard.visible && (
-          <StarCard
-            thanked={starCard.thanked}
-            onStar={starCard.starOnGitHub}
-            onDismiss={starCard.dismiss}
-          />
-        )}
-      </ToastCompanion>
+      </ToastViewport>
       {introPreviewOpen && hasTask && !settings.settingsOpen && (
         <OnboardingCards
           asDialog
