@@ -183,7 +183,7 @@ const QA_BOX_TOP = ` ╭${'─'.repeat(116)}╮`
 const QA_BOX_EMPTY = ` │ >${' '.repeat(114)}│`
 const QA_BOX_BOTTOM = ` ╰${'─'.repeat(116)}╯`
 const QA_STATUS =
-  ' Never Ask  🚀 Coding Model Pro 1124 thinking: max  …/runs/k1-2026-12-20T16-57-07-631Z/work-kimi  v0.4.1-dev'
+  ' Never Ask  🚀 Demo Model 1124 thinking: max  …/runs/k1-2026-12-20T16-57-07-631Z/work-kimi  v0.4.1-dev'
 const QA_CONTEXT_0 = `${' '.repeat(101)}context: 0% (0/1M)`
 const QA_CONTEXT_3 = `${' '.repeat(101)}context: 3% (26.8k/1M)`
 
@@ -379,10 +379,10 @@ describe('Kimi Code fullscreen busy chrome from real captures', () => {
 // Mirrors the user's Kimi Agent Swarm screenshot (`─ Agent Swarm ─` grid, `🌔 Working… ────`,
 // `[12 agents running]`) and live swarm frames captured via `studio peek` on Kimi Code 2.10.1.
 const SWARM_STATUS_12 =
-  ' Never Ask swarm  💯 Coding Model Pro 1216 thinking: max  [12 agents running]  …/work  main'
-const SWARM_STATUS_TRUNC = ' Never Ask swarm  💯 Coding Model Pro 1216 thinking: max  [12 agen…'
+  ' Never Ask swarm  💯 Demo Model 1216 thinking: max  [12 agents running]  …/work  main'
+const SWARM_STATUS_TRUNC = ' Never Ask swarm  💯 Demo Model 1216 thinking: max  [12 agen…'
 const SWARM_PANEL = [
-  '  ─ Agent Swarm ─ 调研 6 个公开 CLI 打断/steer 语义 ─ 💯 Coding Model Pro 1216 · max ──────────',
+  '  ─ Agent Swarm ─ 调研 6 个公开 CLI 打断/steer 语义 ─ 💯 Demo Model 1216 · max ──────────',
   '  001 [⣿⣿⣿⣿⣿⣿⣿⣿] ✓ ## Claude Co…  002 [⣿⣿⣿⣿⣿⣶⢸⣿] Running docs…  003 [⣿⣿⣿⣀⢸⣿⣿⣿] Doing…',
   '  005 [⣿⣿⣿⣿⣿⣿⣤⢸] 1. Whether the…  006 [⣿⣿⣿⣿⣤⢸⣿⣿] 3. WebSearch: …',
 ]
@@ -468,7 +468,7 @@ describe('Kimi Agent Swarm busy detection', () => {
     const foregroundAgent = swarmScreen({
       progress: null,
       panel: false,
-      status: ' Never Ask  💯 Coding Model Pro 1216 thinking: max  [1 agen…',
+      status: ' Never Ask  💯 Demo Model 1216 thinking: max  [1 agen…',
       above: ['  ⠋ Working for 3s · Tip: /tasks', '  ● Agent(research)', ...longOutput],
     })
     expectBusy(foregroundAgent, 'braille spinner pushed past 12 lines + [1 agen…')
@@ -619,7 +619,7 @@ describe('Kimi Agent Swarm busy detection', () => {
     const control = swarmScreen({
       progress: null,
       panel: false,
-      status: ' Never Ask  💯 Coding Model Pro 1216 thinking: max  [1 task running]  …/work  main',
+      status: ' Never Ask  💯 Demo Model 1216 thinking: max  [1 task running]  …/work  main',
       above: ['  ● Started sleep 90 in background.', '  Worked for 1m 24s · done 2:00 PM'],
     })
     expect(analyzeRenderedScreen(control, kimi)).toEqual({ prompt: null, busy: false, ready: true })
@@ -629,7 +629,7 @@ describe('Kimi Agent Swarm busy detection', () => {
     const quotedHistory = swarmScreen({
       progress: null,
       panel: false,
-      status: ' Never Ask swarm  💯 Coding Model Pro 1216 thinking: max  …/work  main',
+      status: ' Never Ask swarm  💯 Demo Model 1216 thinking: max  …/work  main',
       above: [
         '  Example of what a running swarm looks like:',
         '  ─ Agent Swarm ─ demo ─ model ──────',
@@ -657,7 +657,7 @@ describe('Kimi Agent Swarm busy detection', () => {
           swarmScreen({
             progress: null,
             panel: false,
-            status: ' Never Ask  💯 Coding Model Pro 1216 thinking: max  [1 agen…',
+            status: ' Never Ask  💯 Demo Model 1216 thinking: max  [1 agen…',
             above: [
               '  ⠋ Working for 3s · Tip: /tasks',
               ...Array.from({ length: 12 }, (_, i) => `  tool output line ${i + 1}`),

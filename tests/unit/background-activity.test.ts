@@ -119,15 +119,15 @@ describe('detectBackgroundActivity', () => {
 
   it('matches live Kimi background task/agent badges including clipped forms below the composer', () => {
     const activeRows = [
-      ' Never Ask  Coding Model Pro thinking: max  [1 task running]  …/work  main',
-      ' Never Ask  Coding Model Pro thinking: max  [2 tasks running]  …/work',
-      ' Never Ask  Coding Model Pro thinking: max  [2 tasks running]  [1 agent running]  …/work',
-      ' Never Ask  Coding Model Pro thinking: max  [2 tasks running]  [1 agen…',
-      ' Never Ask  Coding Model Pro thinking: max  [1 task ru…',
-      ' Never Ask swarm  Coding Model Pro thinking: max  [1 t…',
-      ' Never Ask swarm  Coding Model Pro thinking: max  [2 agents running]  …/work',
-      ' Never Ask swarm  Coding Model Pro thinking: max  [1 agent ru…',
-      ' Never Ask  Coding Model Pro thinking: max  [2 tasks …',
+      ' Never Ask  Demo Model thinking: max  [1 task running]  …/work  main',
+      ' Never Ask  Demo Model thinking: max  [2 tasks running]  …/work',
+      ' Never Ask  Demo Model thinking: max  [2 tasks running]  [1 agent running]  …/work',
+      ' Never Ask  Demo Model thinking: max  [2 tasks running]  [1 agen…',
+      ' Never Ask  Demo Model thinking: max  [1 task ru…',
+      ' Never Ask swarm  Demo Model thinking: max  [1 t…',
+      ' Never Ask swarm  Demo Model thinking: max  [2 agents running]  …/work',
+      ' Never Ask swarm  Demo Model thinking: max  [1 agent ru…',
+      ' Never Ask  Demo Model thinking: max  [2 tasks …',
     ]
     for (const row of activeRows) {
       const match = detectBackgroundActivity(
@@ -141,7 +141,7 @@ describe('detectBackgroundActivity', () => {
       `├${'─'.repeat(58)}┤`,
       '│ >                                                        │',
       BOX_BOTTOM,
-      ' Never Ask  Coding Model Pro thinking: max  [1 task running]  …/work',
+      ' Never Ask  Demo Model thinking: max  [1 task running]  …/work',
       '                                              context: 2% (16.7k/1M)',
     ])
     expect(detectBackgroundActivity(btwPanel, caps('kimi'))?.brand).toBe('kimi')
@@ -149,11 +149,11 @@ describe('detectBackgroundActivity', () => {
 
   it('ignores Kimi historical quotes, idle swarm mode, and non-running or zero counters', () => {
     const idleRows = [
-      ' Never Ask  Coding Model Pro thinking: max  …/work  main',
-      ' Never Ask swarm  Coding Model Pro thinking: max  …/work  main',
-      ' Never Ask  Coding Model Pro thinking: max  [0 tasks running]  …/work',
-      ' Never Ask  Coding Model Pro thinking: max  [1 task done]  …/work',
-      ' Never Ask  Coding Model Pro thinking: max  [1 task]  …/work',
+      ' Never Ask  Demo Model thinking: max  …/work  main',
+      ' Never Ask swarm  Demo Model thinking: max  …/work  main',
+      ' Never Ask  Demo Model thinking: max  [0 tasks running]  …/work',
+      ' Never Ask  Demo Model thinking: max  [1 task done]  …/work',
+      ' Never Ask  Demo Model thinking: max  [1 task]  …/work',
       '                                              context: 2% (16.7k/1M)',
     ]
     for (const row of idleRows) {
@@ -436,7 +436,7 @@ describe('detectBackgroundActivity', () => {
   it('never blocks unknown/custom CLIs or cross-brand text, and requires an idle composer', () => {
     const kimiActive = kimiScreen(
       ['  Worked for 5s · done 1:55 PM'],
-      ' Never Ask  Coding Model Pro thinking: max  [1 task running]  …/work'
+      ' Never Ask  Demo Model thinking: max  [1 task running]  …/work'
     )
     const claudeActive = claudeScreen(
       ['✻ Churned for 0s · done 12:58 AM · 1 shell still running'],
@@ -473,7 +473,7 @@ describe('detectBackgroundActivity', () => {
           BOX_TOP,
           '│ >                                                        │',
           BOX_BOTTOM,
-          ' Never Ask  Coding Model Pro thinking: max  [1 task ru…',
+          ' Never Ask  Demo Model thinking: max  [1 task ru…',
           '                                   context: 2% (16.7k/1M)',
         ],
         true,

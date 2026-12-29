@@ -419,7 +419,7 @@ const BG_LAYOUTS = {
       BG_BOX_TOP,
       '│ >                                                        │',
       BG_BOX_BOTTOM,
-      ' Never Ask  Coding Model Pro thinking: max  [1 task running]  …/work  main',
+      ' Never Ask  Demo Model thinking: max  [1 task running]  …/work  main',
       '                                              context: 2% (16.7k/1M)',
     ],
     truncated: [
@@ -427,7 +427,7 @@ const BG_LAYOUTS = {
       BG_BOX_TOP,
       '│ >                                                        │',
       BG_BOX_BOTTOM,
-      ' Never Ask  Coding Model Pro thinking: max  [1 task ru…',
+      ' Never Ask  Demo Model thinking: max  [1 task ru…',
       '                                              context: 2% (16.7k/1M)',
     ],
     agents: [
@@ -435,7 +435,7 @@ const BG_LAYOUTS = {
       BG_BOX_TOP,
       '│ >                                                        │',
       BG_BOX_BOTTOM,
-      ' Never Ask swarm  Coding Model Pro thinking: max  [2 agents running]  …/work',
+      ' Never Ask swarm  Demo Model thinking: max  [2 agents running]  …/work',
       '                                              context: 2% (17.4k/1M)',
     ],
     history: [
@@ -446,7 +446,7 @@ const BG_LAYOUTS = {
       BG_BOX_TOP,
       '│ >                                                        │',
       BG_BOX_BOTTOM,
-      ' Never Ask  Coding Model Pro thinking: max  …/work  main',
+      ' Never Ask  Demo Model thinking: max  …/work  main',
       '                                              context: 2% (19.7k/1M)',
     ],
   },

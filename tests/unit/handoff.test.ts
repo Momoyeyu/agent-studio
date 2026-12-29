@@ -473,7 +473,7 @@ describe('buildHandoffPrompt', () => {
     const home = mkdtempSync(join(tmpdir(), 'studio-kimi29-home-'))
     tempDirs.push(home)
     const cwd = '/tmp/kimi-proj'
-    const sid = 'session_0536ccd0-c8b4-4429-b0af-60d6f3d495c9'
+    const sid = 'session_00000000-0000-4000-8000-000000000003'
     const wireFile = touch(
       join(
         home,
