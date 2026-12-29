@@ -150,6 +150,9 @@ interface ComposerProps {
   interactionPending: boolean
   projectRootDir: null
   textareaRef: { current: null }
+  composerRef?: {
+    current: { hasVoicePartial: () => boolean; setVoicePartial: () => void } | null
+  }
 }
 
 const { ChatComposer } = await vi.importActual<{
@@ -369,6 +372,43 @@ describe('Chat input actions', () => {
     ])
     expect(harness.api.interruptNode).toHaveBeenCalledOnce()
     expect(harness.api.terminalInput).not.toHaveBeenCalled()
+  })
+
+  it('blocks toolbar Send, Send-now, Enter and form submit while a provisional voice span is live', async () => {
+    const selected = node('n-voice-partial')
+    setChatDraft(selected.id, '已有草稿')
+    harness.api.sendMessage.mockResolvedValue([
+      { node_id: selected.id, name: selected.name, delivery: 'delivered' },
+    ])
+    let partialVisible = true
+    const props = {
+      ...composerProps(selected),
+      composerRef: { current: { hasVoicePartial: () => partialVisible, setVoicePartial: vi.fn() } },
+    }
+    renderToStaticMarkup(createElement(ChatComposer, props))
+    const form = Children.toArray(ChatComposer.type(props).props.children).find(
+      (
+        child
+      ): child is ReactElement<{ onSubmit: (event: { preventDefault: () => void }) => void }> =>
+        isValidElement(child) && child.type === 'form'
+    )
+
+    harness.clicks.get('composer-primary-action')?.()
+    harness.clicks.get('composer-send-now')?.()
+    harness.composerSend()
+    form?.props.onSubmit({ preventDefault: vi.fn() })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(harness.api.sendMessage).not.toHaveBeenCalled()
+    expect(harness.api.interruptNode).not.toHaveBeenCalled()
+    expect(getChatDraft(selected.id)).toBe('已有草稿')
+
+    partialVisible = false
+    renderToStaticMarkup(createElement(ChatComposer, props))
+    harness.clicks.get('composer-primary-action')?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(harness.api.sendMessage).toHaveBeenCalledOnce()
   })
 
   it('gives composition, recent composition end, open overlays and handled Esc priority', () => {

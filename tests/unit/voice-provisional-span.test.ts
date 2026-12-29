@@ -438,8 +438,88 @@ describe('useVoicePartialHandle editability gate', () => {
     expect(h.partialSpans()).toHaveLength(0)
     expect(h.wire()).toBe('前后')
 
-    // Transcribing already cleared the span, so finalize falls back to the saved caret.
+    // With no live span left, finalize falls back to the saved caret.
     render(true).commitVoicePartial('最终', caret)
     expect(h.wire()).toBe('前最终后')
+  })
+})
+
+describe('useVoicePartialHandle across the transcribing window', () => {
+  const mountHandle = (h: ReturnType<typeof createHarness>) => {
+    hookSlots.reset()
+    const hostRef = { current: h.asHost as unknown as HTMLDivElement }
+    return () =>
+      hookSlots.render(() =>
+        useVoicePartialHandle(hostRef, true, h.insertSegments, vi.fn(), vi.fn())
+      )
+  }
+
+  it('finalizes at the live span position even when the recording-start caret went stale', () => {
+    const h = createHarness()
+    h.setDraft([{ type: 'text', text: '甲乙丙丁' }])
+    const textNode = h.host.firstChild
+    if (!textNode) throw new Error('missing draft text')
+    const startCaret = h.caretAt(textNode, 2)
+    const render = mountHandle(h)
+
+    render().setVoicePartial('语音', startCaret)
+    const span = h.partialSpans()[0]
+    const tail = span?.nextSibling
+    if (!tail) throw new Error('missing trailing text')
+
+    // User keeps typing elsewhere while dictation continues; the span must stay put.
+    h.caretAt(tail, 2)
+    h.insertSegments(h.asHost, [{ type: 'text', text: '新增' }])
+    // Detach the recording-start caret's container (e.g. draft rebuild): a saved-caret fallback
+    // would now append at end-of-draft instead of where the provisional text was shown.
+    textNode.remove()
+    expect(isLiveHostRange(h.asHost, startCaret)).toBe(false)
+
+    render().commitVoicePartial('最终定稿', startCaret)
+    expect(h.partialSpans()).toHaveLength(0)
+    expect(h.wire()).toBe('最终定稿丙丁新增')
+    const caret = h.liveCaret()
+    expect(caret.node?.textContent).toBe('最终定稿')
+    expect(caret.offset).toBe(4)
+  })
+
+  it('keeps Enter and Send-now blocked while the span is held, and resumes after finalize', () => {
+    const h = createHarness()
+    h.setDraft([{ type: 'text', text: '草稿' }])
+    const textNode = h.host.firstChild
+    if (!textNode) throw new Error('missing draft text')
+    const startCaret = h.caretAt(textNode, 2)
+    const render = mountHandle(h)
+    const onSend = vi.fn()
+    const onSendNow = vi.fn()
+    const handlers = buildRichComposerHandlers({
+      canSend: true,
+      canSendNow: true,
+      hasVoicePartial: () => render().isPartialVisible(),
+      composingRef: { current: false },
+      lastCompositionEndAtRef: { current: null },
+      pickerOpen: false,
+      items: [],
+      onSend,
+      onSendNow,
+    } as unknown as RichComposerHandlerDeps)
+
+    render().setVoicePartial('还没定稿', startCaret)
+    // Transcribing holds the span (snapshot.partialText is already ''): sending must stay blocked.
+    handlers.onKeyDown(keyEvent('Enter', {}).event)
+    handlers.onKeyDown(keyEvent('Enter', { metaKey: true }).event)
+    expect(onSend).not.toHaveBeenCalled()
+    expect(onSendNow).not.toHaveBeenCalled()
+
+    const newline = keyEvent('Enter', { shiftKey: true })
+    handlers.onKeyDown(newline.event)
+    expect(newline.preventDefault).not.toHaveBeenCalled()
+
+    render().commitVoicePartial('定稿', startCaret)
+    expect(render().isPartialVisible()).toBe(false)
+    handlers.onKeyDown(keyEvent('Enter', {}).event)
+    expect(onSend).toHaveBeenCalledTimes(1)
+    handlers.onKeyDown(keyEvent('Enter', { ctrlKey: true }).event)
+    expect(onSendNow).toHaveBeenCalledTimes(1)
   })
 })

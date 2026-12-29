@@ -13,6 +13,8 @@ export interface ComposerEditorHandle {
   commitVoicePartial: (text: string, caret?: Range | null) => void
   /** Removes any provisional voice span, leaving the rest of the draft untouched. */
   clearVoicePartial: () => void
+  /** True while a provisional voice span is live in the DOM (including during `transcribing`). */
+  hasVoicePartial: () => boolean
 }
 
 export interface HoveredChip {

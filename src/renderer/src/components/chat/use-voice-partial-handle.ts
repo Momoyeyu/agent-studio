@@ -6,8 +6,8 @@ import { createVoicePartialController } from './voice-provisional-span.ts'
 type InsertSegments = (host: HTMLElement, segments: ComposerSegment[]) => void
 
 /**
- * Binds the provisional voice span controller to a composer host ref. Finalizing replaces a live
- * span in place; when transcribing already cleared it, the transcript lands at the saved caret.
+ * Binds the provisional voice span controller to a composer host ref. The span stays live through
+ * `transcribing` so finalize replaces it at its DOM position; with no live span it uses `caret`.
  */
 export const useVoicePartialHandle = (
   hostRef: RefObject<HTMLDivElement | null>,

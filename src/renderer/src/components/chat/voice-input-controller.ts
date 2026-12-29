@@ -140,22 +140,25 @@ const syncPartial = <TRange>(
   deps.setPartialText(next, next ? session.caret : null)
 }
 
+// Unconditional: `transcribing` zeroes `snapshot.partialText` while the span stays on screen, so
+// routing teardown through `syncPartial` would no-op and strand the span in the composer.
+const clearPartial = <TRange>(deps: VoiceInputDeps<TRange>) => {
+  deps.setPartialText('', null)
+}
+
 const resetVoice = <TRange>(
   deps: VoiceInputDeps<TRange>,
   store: VoiceStore,
   session: VoiceSessionState<TRange>
 ) => {
-  syncPartial(deps, store, session, '')
+  clearPartial(deps)
   session.caret = null
   store.emit(IDLE_SNAPSHOT)
 }
 
-const emitTranscribing = <TRange>(
-  deps: VoiceInputDeps<TRange>,
-  store: VoiceStore,
-  session: VoiceSessionState<TRange>
-) => {
-  syncPartial(deps, store, session, '')
+// Keeps the provisional span visible during the final decode (up to seconds on long dictation)
+// so the composer never blanks, and lets finalize replace the span at its live DOM position.
+const emitTranscribing = (store: VoiceStore) => {
   store.emit({ ...store.getSnapshot(), phase: 'transcribing', level: 0, partialText: '' })
 }
 
@@ -179,7 +182,7 @@ const applyHostState = <TRange>(
   const activeId = store.getSessionId()
   if (activeId && event.sessionId && event.sessionId !== activeId) return
   if (event.error) {
-    syncPartial(deps, store, session, '')
+    clearPartial(deps)
     reportVoiceError(deps.toast, event.error)
   }
   if (session.stopping) return
@@ -195,7 +198,7 @@ const applyHostState = <TRange>(
     return
   }
   if (event.status === 'transcribing') {
-    emitTranscribing(deps, store, session)
+    emitTranscribing(store)
     return
   }
   if (session.starting) return
@@ -225,7 +228,7 @@ const runVoiceStart = async <TRange>(
     const priorId = store.getSessionId()
     store.setSessionId(sessionId)
     if (priorId && priorId !== sessionId) {
-      syncPartial(deps, store, session, '')
+      clearPartial(deps)
       store.emit({ phase: 'recording', elapsedMs: 0, level: 0, partialText: '' })
       return
     }
@@ -248,7 +251,7 @@ const runVoiceStop = async <TRange>(
   if (session.disposed || session.stopping || !activeId) return
   if (store.getSnapshot().phase !== 'recording') return
   session.stopping = true
-  emitTranscribing(deps, store, session)
+  emitTranscribing(store)
   try {
     const transcript = await deps.bridge.voiceStop(activeId)
     if (session.disposed) return

@@ -313,6 +313,7 @@ const createComposerHost = () => {
       )
     },
     clearVoicePartial: vi.fn(),
+    hasVoicePartial: vi.fn(() => false),
   }
   return { host, before, chip, after, selection, handle }
 }
@@ -523,7 +524,7 @@ describe('composer voice input UX', () => {
     expect(render()).toContain('data-voice-state="idle"')
   })
 
-  it('routes live partialText to the provisional span while recording and clears it on stop', async () => {
+  it('routes live partialText to the provisional span and holds it through transcribing', async () => {
     composer.selection.addRange(createRange(composer.after, 2))
     render()
     harness.clicks.get('composer-voice-action')?.()
@@ -554,8 +555,11 @@ describe('composer voice input UX', () => {
     expect(setPartial).toHaveBeenCalledTimes(1)
 
     harness.clicks.get('composer-voice-action')?.()
-    expect(setPartial).toHaveBeenLastCalledWith('', null)
+    // Span stays on screen during the final decode instead of blanking the composer.
+    expect(render()).toContain('data-voice-state="transcribing"')
+    expect(setPartial).toHaveBeenCalledTimes(1)
     await flush()
+    expect(setPartial).toHaveBeenLastCalledWith('', null)
     expect(composer.after.data).toBe(' w语音内容orld')
     expect(harness.api.sendMessage).not.toHaveBeenCalled()
   })

@@ -120,6 +120,15 @@ export const ChatComposer = memo(function ChatComposer({
     sessionIssue,
   })
   const canSend = action.primaryAction === 'send'
+  // Provisional speech is not in the draft yet; gate every send path so it is never dropped.
+  const handleSend = () => {
+    if (composerRef?.current?.hasVoicePartial()) return
+    void send()
+  }
+  const handleSendNow = () => {
+    if (composerRef?.current?.hasVoicePartial()) return
+    void sendNow()
+  }
 
   return (
     <div className={CHAT_COLUMN_CLASS}>
@@ -132,7 +141,7 @@ export const ChatComposer = memo(function ChatComposer({
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (canSend) void send()
+          if (canSend) handleSend()
         }}
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes('Files')) event.preventDefault()
@@ -163,8 +172,8 @@ export const ChatComposer = memo(function ChatComposer({
           composerRef={composerRef}
           onDraftChange={(next) => setChatDraft(node.id, next)}
           onPasteImage={() => void captureClipboardImage()}
-          onSend={() => void send()}
-          onSendNow={() => void sendNow()}
+          onSend={handleSend}
+          onSendNow={handleSendNow}
         />
         <ComposerToolbar
           disabled={gate.disabled}
@@ -173,8 +182,8 @@ export const ChatComposer = memo(function ChatComposer({
           nodeId={node.id}
           composerRef={composerRef}
           onPasteImage={() => void captureClipboardImage()}
-          onSend={() => void send()}
-          onSendNow={() => void sendNow()}
+          onSend={handleSend}
+          onSendNow={handleSendNow}
         />
       </form>
     </div>

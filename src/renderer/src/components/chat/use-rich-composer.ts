@@ -228,7 +228,7 @@ const useComposerHandle = (
     [closePicker, editable, hostRef, insertSegments]
   )
 
-  const { setVoicePartial, commitVoicePartial, clearVoicePartial } = voice
+  const { setVoicePartial, commitVoicePartial, clearVoicePartial, isPartialVisible } = voice
   return useMemo(
     () => ({
       getElement: () => hostRef.current,
@@ -242,8 +242,17 @@ const useComposerHandle = (
       setVoicePartial,
       commitVoicePartial,
       clearVoicePartial,
+      hasVoicePartial: isPartialVisible,
     }),
-    [hostRef, insertReference, insertText, setVoicePartial, commitVoicePartial, clearVoicePartial]
+    [
+      hostRef,
+      insertReference,
+      insertText,
+      setVoicePartial,
+      commitVoicePartial,
+      clearVoicePartial,
+      isPartialVisible,
+    ]
   )
 }
 
