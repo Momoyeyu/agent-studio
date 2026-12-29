@@ -142,6 +142,16 @@ impl VoiceManager {
         let generation = recording.generation;
         let samples = recording.release();
         let duration_ms = samples_to_ms(samples.len());
+        // release joins an in-flight partial. The user can switch nodes or
+        // cancel while that decode finishes. Do not start a second decode.
+        if !matches!(self.lock_inner().phase, Phase::Transcribing { generation: active, .. } if active == generation)
+        {
+            return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
+        }
+        let failure = lock_buffer(&recording.buffer).failure();
+        if let Some(error) = failure {
+            return self.finish_transcript(session_id, generation, Err(error), duration_ms, 0);
+        }
         self.emit(VoiceStateEvent {
             session_id: Some(session_id.to_string()),
             status: VoiceStatus::Transcribing,

@@ -454,7 +454,7 @@ pub async fn host_voice_stop(
 }
 
 #[tauri::command]
-pub fn host_voice_cancel(
+pub async fn host_voice_cancel(
     webview: WebviewWindow<Wry>,
     voice: State<'_, Arc<VoiceManager>>,
     session_id: String,
@@ -462,7 +462,11 @@ pub fn host_voice_cancel(
     if !is_main_window(&webview) {
         return Err(VoiceError::engine_failed("Untrusted IPC sender"));
     }
-    voice.cancel(&session_id)
+    // Stopping the capture may join a running offline decode.
+    let voice = Arc::clone(&voice);
+    tauri::async_runtime::spawn_blocking(move || voice.cancel(&session_id))
+        .await
+        .map_err(|error| VoiceError::engine_failed(format!("Voice cancel task failed: {error}")))?
 }
 
 #[cfg(test)]

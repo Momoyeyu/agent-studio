@@ -61,8 +61,13 @@ impl CaptureBuffer {
         self.cap_reached
     }
 
-    pub fn take_error(&mut self) -> Option<VoiceError> {
-        self.error.take()
+    // The ticker and Stop compete to finish the same recording. An error
+    // belongs to the recording and must remain visible to whichever wins.
+    pub(super) fn failure(&self) -> Option<VoiceError> {
+        self.error.clone().or_else(|| {
+            self.cap_reached
+                .then(|| VoiceError::engine_failed("录音已达 120 秒上限"))
+        })
     }
 }
 

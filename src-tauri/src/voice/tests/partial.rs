@@ -247,10 +247,11 @@ fn punctuation_only_partials_are_dropped() {
 
 #[test]
 fn slow_partial_finishing_after_stop_or_cancel_is_dropped() {
-    for stop_session in [true, false] {
+    for ending in ["stop", "cancel", "stop_then_cancel"] {
+        let stop_session = ending != "cancel";
         let capture = FakeCapture::ok();
         let (engine, entered_rx, release_tx) = ScriptedEngine::gated_try("late partial", "final");
-        let (manager, events, _dir) = harness_with(Arc::clone(&capture), engine);
+        let (manager, events, _dir) = harness_with(Arc::clone(&capture), engine.clone());
         let started = manager.start().expect("start");
         capture.push_audio(16_000);
         entered_rx
@@ -278,8 +279,18 @@ fn slow_partial_finishing_after_stop_or_cancel_is_dropped() {
                 == expected),
             "session did not reach {expected:?}"
         );
+        if ending == "stop_then_cancel" {
+            manager
+                .cancel(&started.session_id)
+                .expect("cancel while joining partial");
+        }
         release_tx.send(()).expect("release partial");
-        worker.join().expect("worker thread").expect("stop/cancel");
+        let result = worker.join().expect("worker thread");
+        assert_eq!(result.is_ok(), ending != "stop_then_cancel");
+        assert_eq!(
+            engine.transcribe_calls.load(Ordering::SeqCst),
+            usize::from(ending == "stop")
+        );
 
         let events = snapshot(&events);
         assert!(

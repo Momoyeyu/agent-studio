@@ -270,3 +270,45 @@ fn punctuation_only_transcripts_are_dropped() {
         assert_eq!(transcript.text, raw);
     }
 }
+
+#[test]
+fn stop_observes_a_capture_error_from_the_last_callback() {
+    use super::{TempModelDir, VoiceManager, VoiceModelConfig};
+    use crate::voice::{AudioCapture, CaptureBuffer, CaptureStream, VoiceError};
+
+    struct LastCallback(Arc<Mutex<CaptureBuffer>>);
+    impl CaptureStream for LastCallback {}
+    impl Drop for LastCallback {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().record_error(VoiceError::new(
+                VoiceErrorCode::NoInputDevice,
+                "device disconnected",
+            ));
+        }
+    }
+    struct Capture;
+    impl AudioCapture for Capture {
+        fn start(
+            &self,
+            buffer: Arc<Mutex<CaptureBuffer>>,
+        ) -> Result<Box<dyn CaptureStream>, VoiceError> {
+            buffer
+                .lock()
+                .unwrap()
+                .push_samples(&two_level_buffer(-70.0, -20.0));
+            Ok(Box::new(LastCallback(buffer)))
+        }
+    }
+
+    let dir = TempModelDir::populated();
+    let engine = FakeEngine::ok("incomplete");
+    let manager = Arc::new(VoiceManager::new(Arc::new(Capture), engine.clone()));
+    manager.set_model_config(VoiceModelConfig::in_dir(dir.path.clone()));
+    let started = manager.start().expect("start");
+    let err = manager
+        .stop(&started.session_id)
+        .expect_err("partial recording");
+    assert_eq!(err.code, VoiceErrorCode::NoInputDevice);
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(manager.state().status, VoiceStatus::Idle);
+}

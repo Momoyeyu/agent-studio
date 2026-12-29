@@ -8,7 +8,6 @@ use super::session::{sleep_unless_stopped, Phase};
 use super::{VoiceError, VoiceManager, VoiceStateEvent, VoiceStatus};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
-const MAX_RECORDING_MESSAGE: &str = "录音已达 120 秒上限";
 
 // Emits `recording` progress at ~10 Hz and owns off-RT-thread failure handling (stream errors and
 // the 120 s cap).
@@ -44,12 +43,10 @@ fn tick(manager: &VoiceManager, generation: u64, buffer: &Arc<Mutex<CaptureBuffe
             recording.partial_text.clone(),
         )
     };
-    let (level, cap_reached, stream_error) = {
-        let mut guard = lock_buffer(buffer);
-        (guard.level(), guard.is_cap_reached(), guard.take_error())
+    let (level, failure) = {
+        let guard = lock_buffer(buffer);
+        (guard.level(), guard.failure())
     };
-    let failure = stream_error
-        .or_else(|| cap_reached.then(|| VoiceError::engine_failed(MAX_RECORDING_MESSAGE)));
     if let Some(error) = failure {
         fail_recording(manager, generation, &session_id, elapsed_ms, error);
         return false;
