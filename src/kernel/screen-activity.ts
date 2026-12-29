@@ -314,6 +314,15 @@ const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number):
   return false
 }
 
+export const hasActiveFooterHint = (lines: string[], composerTop: number): boolean => {
+  for (let i = recentActivityStart(lines); i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
+    if (isBusyFooterHint(line) && !isDismissedCancelHint(line, i, composerTop)) return true
+  }
+  return false
+}
+
 export const isAgentBusyLines = (
   nonEmpty: string[],
   region = findBottomRegion(nonEmpty)

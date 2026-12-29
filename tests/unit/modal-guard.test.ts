@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { createEventBroadcaster } from '../../src/kernel/index.ts'
 import { analyzeInputScreen } from '../../src/kernel/interaction-prompt.ts'
-import { unrecognizedModalBlocker } from '../../src/kernel/modal-guard.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
 import { QUIET_SETTLE_MS } from '../../src/kernel/pty-types.ts'
@@ -119,6 +118,90 @@ const UNRECOGNIZED_CHOOSER_SCREEN = [
   '  ↑/↓ select · ↵ confirm',
   ` ${RULE}`,
   '  status: ready',
+].join('\n')
+
+// Unnumbered `❯` options satisfy Claude's `prompt_ready` regex, so promptRegion is
+// true and the old backstop returned null immediately despite the `esc to close` menu footer.
+const CLAUDE_UNNUMBERED_CHOOSER_SCREEN = [
+  '  Choose how to handle the merge conflict',
+  '  ❯ Keep current branch',
+  '    Merge incoming branch',
+  '  space to toggle · esc to close',
+].join('\n')
+
+// Word-wrapped Ink picker footer: neither line matches PICKER_BLOCKER_RE on its own, and the
+// unnumbered `❯` option cursor again fakes promptRegion.
+const CLAUDE_WRAPPED_PICKER_CHOOSER_SCREEN = [
+  '  Pick your preferred region',
+  '  ❯ Staging east',
+  '    Production west',
+  '  Enter to',
+  '  select · ↑/↓ to navigate',
+].join('\n')
+
+// Codex `›` option rows likewise match Codex's prompt_ready; `Press enter to` / `continue` wraps.
+const CODEX_WRAPPED_FOOTER_CHOOSER_SCREEN = [
+  '  Choose sandbox policy',
+  '› Read only workspace',
+  '  Full access with network',
+  '  Press enter to',
+  '  continue',
+].join('\n')
+
+// Same wrapped picker as emitted by an ANSI-styling TUI (dim footer split across the wrap, colored
+// cursor); xterm strips SGR codes into viewport text.
+const CLAUDE_ANSI_WRAPPED_CHOOSER_SCREEN = [
+  '  \x1b[1mChoose cache policy\x1b[0m',
+  '  \x1b[36m❯\x1b[0m Keep cached artifacts',
+  '    Rebuild from scratch',
+  '  \x1b[2mEnter to\x1b[0m',
+  '  \x1b[2mselect · ↑/↓ to navigate\x1b[0m',
+].join('\n')
+
+// Unnumbered `▶` rows match neither prompt_ready nor NUMBERED_CURSOR_RE, so urgent sends reach the
+// pre-paste backstop directly; only the word-wrapped footer identifies the chooser.
+const KIMI_WRAPPED_CONFIRM_CHOOSER_SCREEN = [
+  '  Apply workspace changes',
+  '  ▶ Proceed with update',
+  '    Hold off until later',
+  '  Press Enter to',
+  '  confirm',
+].join('\n')
+
+const KIMI_ANSI_WRAPPED_CANCEL_CHOOSER_SCREEN = [
+  '  \x1b[1mApply workspace changes\x1b[0m',
+  '  \x1b[33m▶\x1b[0m Proceed with update',
+  '    Hold off until later',
+  '  \x1b[2mEsc to\x1b[0m',
+  '  \x1b[2mcancel\x1b[0m',
+].join('\n')
+
+// Visible unboxed `>` draft composer (Gemini/Qwen style) above its status bar: old menu/picker
+// chrome from command results or a dismissed /config panel above it must not block sends.
+const GEMINI_IDLE_SCREEN = [
+  '╭──────────────────────────────────────╮',
+  '│ >                                    │',
+  '╰──────────────────────────────────────╯',
+  '~/proj (main)  no sandbox  gemini-2.5-pro',
+].join('\n')
+
+const GEMINI_DRAFT_BELOW_COMMAND_OUTPUT_SCREEN = [
+  '$ my-tool --help',
+  '  Usage examples:',
+  '  ❯ 1. interactive picker example',
+  '  ↑/↓ to navigate · Enter to select',
+  '  Esc to cancel',
+  '✦ Ready.',
+  '> refactor the parser',
+  '~/proj (main)  no sandbox  gemini-2.5-pro',
+].join('\n')
+
+const GEMINI_DRAFT_BELOW_STALE_PANEL_SCREEN = [
+  '▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔',
+  '  Settings  Status   Config   Usage   Stats',
+  ...Array.from({ length: 18 }, (_, i) => `  output row ${i}`),
+  '> draft after /config',
+  '~/proj (main)  gemini-2.5-pro',
 ].join('\n')
 
 // QA contrast: Claude /model picker (already caught before this change; must stay caught).
@@ -450,7 +533,7 @@ const settleWithTimers = async <T>(pending: Promise<T>): Promise<T> => {
   return pending
 }
 
-const createHarness = async (presetId: 'claude' | 'kimi' | 'codex') => {
+const createHarness = async (presetId: 'claude' | 'kimi' | 'codex' | 'gemini') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-modal-guard-'))
   dirs.push(rootDir)
   vi.stubEnv('HOME', rootDir)
@@ -515,6 +598,7 @@ const createHarness = async (presetId: 'claude' | 'kimi' | 'codex') => {
     claude: CLAUDE_NOT_LOGGED_IN_IDLE_SCREEN,
     kimi: KIMI_IDLE_SCREEN,
     codex: CODEX_IDLE_SCREEN,
+    gemini: GEMINI_IDLE_SCREEN,
   }[presetId]
   const renderScreen = async (screen: string) => {
     emitData(`\x1b[2J\x1b[H\x1b[?2004h${screen.replace(/\n/g, '\r\n')}`)
@@ -535,11 +619,22 @@ const createHarness = async (presetId: 'claude' | 'kimi' | 'codex') => {
         body,
       })
     )
-  return { pty, service, task, worker, written, renderScreen, sendChat }
+  const sendUrgentChat = (body: string) =>
+    settleWithTimers(
+      service.send({
+        task_id: task.id,
+        from_node_id: null,
+        kind: 'user',
+        targets: [worker.id],
+        body,
+        interrupt: true,
+      })
+    )
+  return { pty, service, task, worker, written, renderScreen, sendChat, sendUrgentChat }
 }
 
 describe('modal detection across built-in CLIs', () => {
-  const analyze = (brand: 'claude' | 'kimi' | 'codex' | 'agy', screen: string) =>
+  const analyze = (brand: 'claude' | 'kimi' | 'codex' | 'agy' | 'gemini', screen: string) =>
     analyzeInputScreen(screen, PUBLIC_CLI_CAPABILITIES[brand] ?? null, true)
 
   it.each([
@@ -578,12 +673,28 @@ describe('modal detection across built-in CLIs', () => {
     ['Claude security notes gate', 'claude' as const, CLAUDE_SECURITY_NOTES_SCREEN],
     ['Claude OAuth code prompt', 'claude' as const, CLAUDE_OAUTH_CODE_SCREEN],
     ['agy authorization-code prompt', 'agy' as const, AGY_AUTH_CODE_SCREEN],
+    [
+      'Claude unnumbered chooser (option cursor fakes promptRegion)',
+      'claude' as const,
+      CLAUDE_UNNUMBERED_CHOOSER_SCREEN,
+    ],
+    [
+      'Claude wrapped picker footer chooser',
+      'claude' as const,
+      CLAUDE_WRAPPED_PICKER_CHOOSER_SCREEN,
+    ],
+    [
+      'Codex wrapped footer chooser (› options match prompt_ready)',
+      'codex' as const,
+      CODEX_WRAPPED_FOOTER_CHOOSER_SCREEN,
+    ],
+    ['Kimi wrapped confirm chooser', 'kimi' as const, KIMI_WRAPPED_CONFIRM_CHOOSER_SCREEN],
   ])('fails closed via the backstop on %s that analyzeInputScreen misses', (_name, brand, screen) => {
     const result = analyze(brand, screen)
     expect(result.prompt).toBeNull()
     expect(result.localMenu).toBe(false)
     expect(result.ready).toBe(false)
-    expect(unrecognizedModalBlocker(screen, result.promptRegion)).toBe('交互确认弹窗')
+    expect(result.modalBlocker).toBe('交互确认弹窗')
   })
 
   it.each([
@@ -594,7 +705,7 @@ describe('modal detection across built-in CLIs', () => {
   ])('keeps %s ready and unblocked', (_name, brand, screen) => {
     const result = analyze(brand, screen)
     expect(result).toMatchObject({ prompt: null, localMenu: false, ready: true })
-    expect(unrecognizedModalBlocker(screen, result.promptRegion)).toBeNull()
+    expect(result.modalBlocker).toBeNull()
   })
 
   it.each([
@@ -604,13 +715,31 @@ describe('modal detection across built-in CLIs', () => {
     const result = analyze(brand, screen)
     expect(result.prompt).toBeNull()
     expect(result.localMenu).toBe(false)
-    expect(unrecognizedModalBlocker(screen, result.promptRegion)).toBeNull()
+    expect(result.modalBlocker).toBeNull()
   })
 
   it('does not mistake assistant prose with questions and numbered lists for a modal', () => {
     const result = analyze('claude', CLAUDE_PROSE_WITH_LIST_SCREEN)
     expect(result).toMatchObject({ prompt: null, localMenu: false, ready: true })
-    expect(unrecognizedModalBlocker(CLAUDE_PROSE_WITH_LIST_SCREEN, result.promptRegion)).toBeNull()
+    expect(result.modalBlocker).toBeNull()
+  })
+
+  it.each([
+    [
+      'Gemini draft composer below command output with picker/cancel chrome',
+      'gemini' as const,
+      GEMINI_DRAFT_BELOW_COMMAND_OUTPUT_SCREEN,
+    ],
+    [
+      'Gemini draft composer below stale tabbed panel header',
+      'gemini' as const,
+      GEMINI_DRAFT_BELOW_STALE_PANEL_SCREEN,
+    ],
+  ])('does not mistake command results or stale chrome above a visible prompt for a modal: %s', (_name, brand, screen) => {
+    const result = analyze(brand, screen)
+    expect(result.prompt).toBeNull()
+    expect(result.localMenu).toBe(false)
+    expect(result.modalBlocker).toBeNull()
   })
 })
 
@@ -684,5 +813,61 @@ describe('human direct Chat send modal guard', () => {
 
     expect(result[0]).toMatchObject({ delivery: 'delivered' })
     expect(written).toEqual(['\x1b[200~hello agent\x1b[201~', '\r'])
+  })
+
+  it.each([
+    ['Claude unnumbered chooser', 'claude' as const, CLAUDE_UNNUMBERED_CHOOSER_SCREEN],
+    [
+      'Claude wrapped picker footer chooser',
+      'claude' as const,
+      CLAUDE_WRAPPED_PICKER_CHOOSER_SCREEN,
+    ],
+    ['Codex wrapped footer chooser', 'codex' as const, CODEX_WRAPPED_FOOTER_CHOOSER_SCREEN],
+    ['Claude ANSI wrapped picker chooser', 'claude' as const, CLAUDE_ANSI_WRAPPED_CHOOSER_SCREEN],
+  ])('blocks a normal human Chat send with zero writes on %s', async (_name, presetId, screen) => {
+    const { pty, worker, written, renderScreen, sendChat } = await createHarness(presetId)
+    await renderScreen(screen)
+    expect(pty.liveNodes.get(worker.id)?.writer.screenState().blocker).toBeNull()
+
+    const result = await sendChat('must not approve or select')
+
+    expect(result[0]).toMatchObject({ delivery: 'failed', reason: 'interaction_blocked' })
+    expect(written).toEqual([])
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+  })
+
+  it.each([
+    ['Kimi wrapped Enter footer chooser', 'kimi' as const, KIMI_WRAPPED_CONFIRM_CHOOSER_SCREEN],
+    [
+      'Kimi ANSI wrapped Esc footer chooser',
+      'kimi' as const,
+      KIMI_ANSI_WRAPPED_CANCEL_CHOOSER_SCREEN,
+    ],
+  ])('blocks an urgent human Chat send with zero writes even on retries on %s', async (_name, presetId, screen) => {
+    const { pty, worker, written, renderScreen, sendUrgentChat } = await createHarness(presetId)
+    await renderScreen(screen)
+    expect(pty.liveNodes.get(worker.id)?.writer.screenState().blocker).toBeNull()
+
+    const result = await sendUrgentChat('urgent must not approve')
+    expect(result[0]).toMatchObject({
+      delivery: 'queued',
+      reason: 'interaction_blocked',
+      interrupt: 'queued',
+    })
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(written).toEqual([])
+  })
+
+  it.each([
+    'normal',
+    'urgent',
+  ])('protects a typed Gemini draft after stale picker output (%s)', async (mode) => {
+    const { pty, worker, written, renderScreen, sendChat, sendUrgentChat } =
+      await createHarness('gemini')
+    pty.writeInput(worker.id, 'refactor the parser')
+    await renderScreen(GEMINI_DRAFT_BELOW_COMMAND_OUTPUT_SCREEN)
+    written.length = 0
+    await (mode === 'urgent' ? sendUrgentChat : sendChat)('do not append to draft')
+    expect(written).toEqual([])
   })
 })

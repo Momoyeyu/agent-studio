@@ -8,7 +8,6 @@ import {
 import { isKittyKeyReleaseSeq, isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { PresetCapabilities } from '../shared/types.ts'
 import { analyzeInputScreen } from './interaction-prompt.ts'
-import { unrecognizedModalBlocker } from './modal-guard.ts'
 
 export type { InteractivePromptMatch } from './interaction-labels.ts'
 export {
@@ -319,10 +318,12 @@ export class NodeInputWriter {
     return this.screenState().blocker
   }
 
-  screenState() {
+  screenState(submitting = false) {
     const { text, preRendered } = this.readRendered()
     const state = analyzeInputScreen(text, this.capabilities, preRendered)
-    const blocker = state.prompt?.label ?? (state.localMenu ? LOCAL_MENU : null)
+    // The fallback covers both paste and Enter, without blocking an explicit Esc interrupt.
+    const fallback = submitting ? state.modalBlocker : null
+    const blocker = state.prompt?.label ?? (state.localMenu ? LOCAL_MENU : fallback)
     return {
       ...state,
       viewport: preRendered ? text : '',
@@ -343,8 +344,8 @@ export class NodeInputWriter {
     pressEnter: () => this.writeKey('\r'),
   })
   private guardedScreenState = () =>
-    readGuardedScreen(this.target.syncScreen, () => this.screenState())
-  private hookScreen = (hook: unknown) => (hook ? this.screenState() : null)
+    readGuardedScreen(this.target.syncScreen, () => this.screenState(true))
+  private hookScreen = (hook: unknown) => (hook ? this.screenState(true) : null)
   private postPasteScreen = (owned: boolean) =>
     owned
       ? waitForTransientPasteScreen(
@@ -417,12 +418,7 @@ export class NodeInputWriter {
     const screen = guardBlocker
       ? await this.guardedScreenState()
       : this.hookScreen(options.beforePaste)
-    const preBlocker =
-      screen?.blocker ??
-      (screen
-        ? (options.beforePaste?.(screen) ??
-          unrecognizedModalBlocker(screen.viewport, screen.promptRegion))
-        : null)
+    const preBlocker = screen && (screen.blocker ?? options.beforePaste?.(screen))
     if (preBlocker) return { blockedBy: preBlocker, pasted: false }
 
     const clean = text.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '')

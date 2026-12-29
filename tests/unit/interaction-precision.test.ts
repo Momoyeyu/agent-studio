@@ -118,6 +118,17 @@ describe('interaction detection precision (false-positive regressions)', () => {
         '  ⏵⏵ bypass permissions on',
       ]),
     ],
+    [
+      'unboxed gemini draft composer below command output quoting picker footer',
+      screen([
+        '$ my-tool --help',
+        '  ❯ 1. interactive picker example',
+        '  ↑/↓ to navigate · Enter to select',
+        '  Esc to cancel',
+        '> refactor the parser',
+        '~/proj (main)  no sandbox  gemini-2.5-pro',
+      ]),
+    ],
   ]
 
   for (const [name, sample] of negatives) {

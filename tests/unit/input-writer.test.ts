@@ -123,6 +123,19 @@ describe('input-writer: paste→Enter mutex & verifySubmit human-draft guard', (
     expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r', '\r'])
   })
 
+  it('does not press Enter if a previously unrecognized chooser replaces the composer after paste', async () => {
+    let viewport = '❯ '
+    const fake = createFakeWriterTarget({ bracketed: false, screen: () => viewport })
+    const writer = new NodeInputWriter(fake.target, null)
+    const submitting = writer.submitPromptNow('review', { guardBlocker: true })
+    await advanceUntil(() => fake.written.length === 1)
+    viewport = 'Pick a workspace\n❯ Staging east\n  Production west\nEnter to\nselect'
+    await vi.advanceTimersByTimeAsync(500)
+    expect(fake.written).toEqual(['review'])
+    expect(await submitting).toMatchObject({ pasted: true, blockedBy: '交互确认弹窗' })
+    expect(writer.currentBlocker()).toBeNull()
+  })
+
   it('flushes buffered human input when a pre-Enter interactive blocker aborts the submit', async () => {
     let blocked = false
     const fake = createFakeWriterTarget({

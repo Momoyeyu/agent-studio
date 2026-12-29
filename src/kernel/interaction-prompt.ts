@@ -1,14 +1,11 @@
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
-import {
-  ACTIVE_PROGRESS_LINE_RE,
-  BRAILLE_SPINNER_LINE_RE,
-  recentActivityStart,
-} from './busy-chrome.ts'
+import { ACTIVE_PROGRESS_LINE_RE, BRAILLE_SPINNER_LINE_RE } from './busy-chrome.ts'
 import { sliceBelowLastBusyLine } from './busy-dialog-scan.ts'
 import { separateClaudeWaiting } from './claude-waiting.ts'
 import { INTERACTION_LABELS, type InteractivePromptMatch } from './interaction-labels.ts'
 import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
+import { hasPromptBelowFooter, unrecognizedModalBlocker } from './modal-guard.ts'
 import {
   ACTIVE_SPINNER_RE,
   ASSISTANT_PROSE_LINE_RE,
@@ -23,11 +20,10 @@ import {
   findPersistentComposer,
   HORIZONTAL_BOX_BORDER_RE,
   HORIZONTAL_RULE_RE,
+  hasActiveFooterHint,
   IDLE_HINT_RE,
   INTERRUPTED_BOUNDARY_RE,
   isAgentBusyLines,
-  isBusyFooterHint,
-  isDismissedCancelHint,
   isShellPromptLine,
   LOGIN_BLOCKER_RE,
   MIGRATION_BLOCKER_RE,
@@ -271,7 +267,7 @@ const detectInteractivePromptLines = (
   }
   const recent = nonEmpty.slice(-28)
   const { composerTop, scanEnd } = findBottomRegion(recent)
-  if (composerTop >= 0 || scanEnd < 0) return null
+  if (composerTop >= 0 || scanEnd < 0 || hasPromptBelowFooter(recent, scanEnd)) return null
   if (hasComposerAutocomplete(recent, composerTop) || hasLocalSettingsMenu(recent, scanEnd)) {
     return null
   }
@@ -360,18 +356,9 @@ export const analyzeInputScreen = (
   const localMenu = hasLocalSettingsMenu(nonEmpty, menuEnd)
   const autocomplete = hasComposerAutocomplete(nonEmpty, composerTop)
   const promptRegion = matchesPromptRegion(nonEmpty, capabilities, region)
-  const recentStart = recentActivityStart(nonEmpty)
-  const hasBusyHint = () =>
-    nonEmpty
-      .slice(recentStart)
-      .some(
-        (line, i) =>
-          !TIP_OR_TOOL_SUBLINE_RE.test(line) &&
-          isBusyFooterHint(line) &&
-          !isDismissedCancelHint(line, recentStart + i, composerTop)
-      )
-  const ready =
-    !busyScreen && !prompt && !localMenu && !autocomplete && promptRegion && !hasBusyHint()
+  const modalBlocker = unrecognizedModalBlocker(nonEmpty, region, promptRegion)
+  const canSubmit = promptRegion && !prompt && !localMenu && !autocomplete && !modalBlocker
+  const ready = canSubmit && !busyScreen && !hasActiveFooterHint(nonEmpty, composerTop)
   return {
     prompt,
     busy: busyScreen && !prompt,
@@ -380,6 +367,7 @@ export const analyzeInputScreen = (
     localMenu,
     autocomplete,
     promptRegion,
+    modalBlocker,
     hasContent: nonEmpty.length > 0,
   }
 }
