@@ -8,6 +8,24 @@ import { VOICE_POLISH_LIMITS, voicePolishMaxTokens } from '../../src/shared/voic
 
 const RAW = '嗯那个今天下午三点我们开个会讨论一下发布计划'
 
+const encoder = new TextEncoder()
+
+const sseFrame = (choice: Record<string, unknown>): string =>
+  `data: ${JSON.stringify({ choices: [choice] })}\n\n`
+
+const sseResponseFrom = (frames: string[]): Response => {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(encoder.encode(frame))
+      controller.close()
+    },
+  })
+  return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+}
+
+const sseService = (db: StudioDb, fetchImpl: ReturnType<typeof vi.fn>): VoicePolishService =>
+  new VoicePolishService({ db, chatDeps: { fetchImpl: fetchImpl as unknown as typeof fetch } })
+
 const setupDb = (options: { configureLlm?: boolean; enablePolish?: boolean } = {}): StudioDb => {
   const db = new StudioDb(':memory:')
   if (options.configureLlm ?? true) {
@@ -37,6 +55,7 @@ const hangingChat = () =>
 
 describe('VoicePolishService', () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -245,6 +264,139 @@ describe('VoicePolishService', () => {
         expect(serialized).not.toContain(modelOutput)
       }
     }
+    db.close()
+  })
+
+  it('polishes a reasoning-style stream within the raised budget and never leaks reasoning text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+    const fetchImpl = vi.fn(async () =>
+      sseResponseFrom([
+        sseFrame({ delta: { reasoning_content: '先理解用户想约会议' }, finish_reason: null }),
+        sseFrame({ delta: { reasoning_content: '去掉开头的语气词' }, finish_reason: null }),
+        sseFrame({
+          delta: { content: '<output>今天下午三点我们开个会讨论一下发布计划。</output>' },
+          finish_reason: null,
+        }),
+        sseFrame({ delta: {}, finish_reason: 'stop' }),
+        'data: [DONE]\n\n',
+      ])
+    )
+
+    const result = await sseService(db, fetchImpl).run({ request_id: 'r-reasoning', text: RAW })
+    expect(result).toMatchObject({
+      text: '今天下午三点我们开个会讨论一下发布计划。',
+      polished: true,
+      reason: null,
+    })
+    expect(JSON.stringify(result)).not.toContain('先理解用户')
+
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    const sent = JSON.parse(String(init.body)) as Record<string, unknown>
+    expect(sent.max_tokens).toBe(voicePolishMaxTokens(RAW.length))
+    expect(sent.max_tokens).toBeGreaterThanOrEqual(VOICE_POLISH_LIMITS.MIN_MAX_TOKENS)
+    expect(warn).not.toHaveBeenCalled()
+    db.close()
+  })
+
+  it('reports truncated instead of guard_rejected when finish_reason is length', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+
+    const exhausted = sseService(
+      db,
+      vi.fn(async () =>
+        sseResponseFrom([
+          sseFrame({ delta: { reasoning_content: '全部预算都用在思考上' }, finish_reason: null }),
+          sseFrame({ delta: {}, finish_reason: 'length' }),
+          'data: [DONE]\n\n',
+        ])
+      )
+    )
+    expect(await exhausted.run({ request_id: 'r-len-empty', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'truncated',
+    })
+
+    const partial = sseService(
+      db,
+      vi.fn(async () =>
+        sseResponseFrom([
+          sseFrame({ delta: { content: '今天下' }, finish_reason: 'length' }),
+          'data: [DONE]\n\n',
+        ])
+      )
+    )
+    expect(await partial.run({ request_id: 'r-len-partial', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'truncated',
+    })
+
+    const stoppedEarly = sseService(
+      db,
+      vi.fn(async () =>
+        sseResponseFrom([
+          sseFrame({ delta: { content: '今天下' }, finish_reason: 'stop' }),
+          'data: [DONE]\n\n',
+        ])
+      )
+    )
+    expect(await stoppedEarly.run({ request_id: 'r-stop-partial', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'guard_rejected',
+    })
+
+    for (const call of warn.mock.calls) {
+      const serialized = JSON.stringify(call)
+      expect(serialized).not.toContain(RAW)
+      expect(serialized).not.toContain('全部预算都用在思考上')
+      expect(serialized).not.toContain('今天下')
+    }
+    db.close()
+  })
+
+  it('still enforces the hard timeout when a reasoning stream never finishes within the larger budget', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+    vi.useFakeTimers()
+    let ctrl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl = controller
+      },
+    })
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    )
+    const service = new VoicePolishService({
+      db,
+      now: () => Date.now(),
+      chatDeps: { fetchImpl: fetchImpl as unknown as typeof fetch, now: () => Date.now() },
+    })
+
+    const pending = service.run({ request_id: 'r-hard-timeout', text: RAW })
+    const thinking = encoder.encode(
+      sseFrame({ delta: { reasoning_content: '还在思考中' }, finish_reason: null })
+    )
+    for (let t = 0; t < 4000; t += 1000) {
+      await vi.advanceTimersByTimeAsync(1000)
+      ctrl.enqueue(thinking)
+    }
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+    await vi.advanceTimersByTimeAsync(999)
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(await pending).toMatchObject({ text: RAW, polished: false, reason: 'timeout' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
     db.close()
   })
 })

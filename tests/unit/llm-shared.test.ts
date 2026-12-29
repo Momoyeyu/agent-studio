@@ -157,13 +157,23 @@ describe('voice polish settings contract', () => {
     })
   })
 
-  it('clamps max_tokens to the frozen bounds', () => {
+  it('budgets max_tokens with reasoning headroom and clamps to the frozen bounds', () => {
     expect(voicePolishMaxTokens(0)).toBe(VOICE_POLISH_LIMITS.MIN_MAX_TOKENS)
     expect(voicePolishMaxTokens(-10)).toBe(VOICE_POLISH_LIMITS.MIN_MAX_TOKENS)
-    expect(voicePolishMaxTokens(100)).toBe(238)
-    expect(voicePolishMaxTokens(2000)).toBe(VOICE_POLISH_LIMITS.MAX_MAX_TOKENS)
+    expect(voicePolishMaxTokens(Number.NaN)).toBe(VOICE_POLISH_LIMITS.MIN_MAX_TOKENS)
+    expect(voicePolishMaxTokens(100)).toBe(662)
+    expect(voicePolishMaxTokens(2000)).toBe(3512)
     expect(voicePolishMaxTokens(VOICE_POLISH_LIMITS.MAX_INPUT_CHARS)).toBe(
       VOICE_POLISH_LIMITS.MAX_MAX_TOKENS
     )
+
+    let previous = 0
+    for (const chars of [0, 1, 7, 30, 100, 500, 1500, 2500, 4000, 10_000]) {
+      const budget = voicePolishMaxTokens(chars)
+      expect(budget).toBeGreaterThanOrEqual(previous)
+      expect(budget).toBeGreaterThanOrEqual(VOICE_POLISH_LIMITS.MIN_MAX_TOKENS)
+      expect(budget).toBeLessThanOrEqual(VOICE_POLISH_LIMITS.MAX_MAX_TOKENS)
+      previous = budget
+    }
   })
 })

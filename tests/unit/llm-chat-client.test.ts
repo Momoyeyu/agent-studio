@@ -640,6 +640,70 @@ describe('streamChatCompletion temperature 400-retry', () => {
   })
 })
 
+describe('streamChatCompletion finish_reason capture', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const finishFrame = (reason: string): string =>
+    `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: reason }] })}\n\n`
+
+  it('captures finish_reason from a trailing empty-delta SSE chunk and drops reasoning deltas', async () => {
+    const manual = createManualStream()
+    manual.push(reasoningFrame('hidden reasoning step one'))
+    manual.push(reasoningFrame('hidden reasoning step two'))
+    manual.push(deltaFrame('最终文本'))
+    manual.push(finishFrame('stop'))
+    manual.push('data: [DONE]\n\n')
+
+    const fetchImpl = vi.fn(async () => sseResponse(manual.stream))
+    const outcome = await streamChatCompletion(cloudConfig, baseRequest, {
+      deps: { fetchImpl: fetchImpl as unknown as typeof fetch },
+    })
+    expect(outcome).toMatchObject({ ok: true, text: '最终文本', finish_reason: 'stop' })
+    expect(JSON.stringify(outcome)).not.toContain('hidden reasoning')
+  })
+
+  it('reports finish_reason length with empty content when reasoning exhausts max_tokens', async () => {
+    const manual = createManualStream()
+    manual.push(reasoningFrame('spent the entire budget thinking'))
+    manual.push(finishFrame('length'))
+    manual.push('data: [DONE]\n\n')
+
+    const fetchImpl = vi.fn(async () => sseResponse(manual.stream))
+    const outcome = await streamChatCompletion(cloudConfig, baseRequest, {
+      deps: { fetchImpl: fetchImpl as unknown as typeof fetch },
+    })
+    expect(outcome).toMatchObject({ ok: true, text: '', finish_reason: 'length' })
+    expect(JSON.stringify(outcome)).not.toContain('spent the entire budget')
+  })
+
+  it('parses finish_reason from non-streaming JSON and omits the key when absent', async () => {
+    const withReason = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: 'pong' }, finish_reason: 'stop' }] })
+    )
+    expect(
+      await streamChatCompletion(
+        cloudConfig,
+        { ...baseRequest, stream: false },
+        { deps: { fetchImpl: withReason as unknown as typeof fetch } }
+      )
+    ).toMatchObject({ ok: true, text: 'pong', finish_reason: 'stop' })
+
+    const withoutReason = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: 'pong' } }] })
+    )
+    const outcome = await streamChatCompletion(
+      cloudConfig,
+      { ...baseRequest, stream: false },
+      { deps: { fetchImpl: withoutReason as unknown as typeof fetch } }
+    )
+    expect(outcome).toMatchObject({ ok: true, text: 'pong' })
+    expect('finish_reason' in outcome).toBe(false)
+  })
+})
+
 interface RecordedRequest {
   method: string
   url: string
