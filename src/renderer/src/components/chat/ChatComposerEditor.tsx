@@ -118,12 +118,12 @@ export const ChatComposerEditor = ({
 
   return (
     <>
-      <div className="relative">
+      <div className="relative grid min-w-0 grid-cols-1">
         {isEmpty && (
           <div
             aria-hidden="true"
             className={cn(
-              'pointer-events-none absolute inset-0 select-none overflow-hidden text-faint',
+              'pointer-events-none col-start-1 row-start-1 line-clamp-2 min-w-0 overflow-hidden text-faint select-none',
               COMPOSER_TEXT_METRICS_CLASS
             )}
           >
@@ -153,7 +153,7 @@ export const ChatComposerEditor = ({
           style={height ? { height: `${height}px` } : undefined}
           {...hostHandlers}
           className={cn(
-            'as-scroll relative block min-h-[44px] w-full overflow-y-auto text-ink caret-ink outline-none select-text',
+            'as-scroll relative col-start-1 row-start-1 block min-h-[44px] w-full min-w-0 overflow-y-auto text-ink caret-ink outline-none select-text',
             !editable && 'cursor-not-allowed opacity-60',
             COMPOSER_TEXT_METRICS_CLASS,
             nativeFieldSizing && COMPOSER_FIELD_SIZING_CLASS

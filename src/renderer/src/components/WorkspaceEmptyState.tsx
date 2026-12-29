@@ -45,24 +45,20 @@ export const WorkspaceEmptyState = ({
   const showOnboarding =
     !hasTask && uiSettingsLoaded && (introPreviewOpen || !uiSettings.onboarding_dismissed)
 
+  if (showOnboarding) {
+    return (
+      <div className="as-scroll flex h-full min-h-0 flex-col overflow-y-auto bg-page px-6 py-8">
+        <OnboardingCards
+          hasProject={hasProject}
+          onNewProject={onNewProject}
+          onNewTask={onNewTask}
+          onDismiss={dismissOnboarding}
+        />
+      </div>
+    )
+  }
+
   if (!hasProject && !hasTask) {
-    if (showOnboarding) {
-      return (
-        <div className="flex h-full flex-col items-center justify-start gap-5 overflow-y-auto px-4 py-8 text-center sm:px-8">
-          <div className="flex flex-col items-center gap-2 select-text">
-            <BrandMark size={44} className="drop-shadow-sm" />
-            <h1 className="text-[18px] font-semibold tracking-tight text-ink">开始协作</h1>
-            <p className="text-[13.5px] text-muted">创建独立任务，组建你的 Agent 团队。</p>
-          </div>
-          <OnboardingCards
-            hasProject={false}
-            onNewProject={onNewProject}
-            onNewTask={onNewTask}
-            onDismiss={dismissOnboarding}
-          />
-        </div>
-      )
-    }
     return (
       <EmptyState
         icon={<BrandMark size={56} className="drop-shadow-sm" />}
@@ -83,24 +79,6 @@ export const WorkspaceEmptyState = ({
     )
   }
   if (!hasTask) {
-    if (showOnboarding) {
-      return (
-        <div className="flex h-full flex-col items-center justify-start gap-5 overflow-y-auto px-4 py-8 text-center sm:px-8">
-          <div className="space-y-1.5 select-text">
-            <h1 className="text-[18px] font-semibold tracking-tight text-ink">创建任务</h1>
-            <p className="text-[13.5px] text-muted">
-              每个任务拥有独立的组织树与工作区，也支持直接导入已有 CLI 会话。
-            </p>
-          </div>
-          <OnboardingCards
-            hasProject
-            onNewProject={onNewProject}
-            onNewTask={onNewTask}
-            onDismiss={dismissOnboarding}
-          />
-        </div>
-      )
-    }
     return (
       <EmptyState
         title="创建任务"

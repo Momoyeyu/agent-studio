@@ -12,19 +12,19 @@ export const ONBOARDING_CARDS: readonly OnboardingCardCopy[] = [
     id: 'team',
     title: '不是多开几个终端，是带一支团队。',
     subtitle: 'Not more tabs. A team that reports to you.',
-    body: '新建 Task，给第一个 Agent 一句话目标（首次使用自动安装 /agent-studio Skill）。需要人手时它会自己招 Lead 和 Worker 拆活、写码、互相审阅；日志和试错留在团队里，只有结论和待拍板的事来找你。',
+    body: '新建任务，告诉第一个 Agent 要完成什么。它可以招募成员，分配开发、测试和审阅工作。首次使用会自动安装协作 Skill。',
   },
   {
     id: 'cli',
     title: '你顺手的 CLI，原样跑进来。',
     subtitle: 'Your CLIs, running as themselves.',
-    body: 'Claude Code、Codex、Gemini 或自定义命令，都在独立终端原生运行，快捷键照旧，零启动 Prompt 注入。上下文快满时，用「接力（Handoff）」在同座位换家 CLI 接着干，组织关系不断流。',
+    body: 'Claude Code、Codex 等 CLI 在独立终端里运行，保留原有快捷键。用「接力」切换 CLI，新会话可以接着做。',
   },
   {
     id: 'decide',
     title: '你只管提需求、拍板。',
     subtitle: 'Set the goal. Make the calls.',
-    body: '节点旁 + 随时扩招工友（可选独立 Git Worktree）；终端里直接粘贴截图，按 / 搜节点。Agent 自己盯终端、处理常规确认，遇到登录或高风险操作才来问你。',
+    body: '在「关键汇报」里看结果、做决定。按 / 搜索成员，进入终端处理需要你确认的操作。也可以为成员分配独立的 Git Worktree。',
   },
 ]
 
