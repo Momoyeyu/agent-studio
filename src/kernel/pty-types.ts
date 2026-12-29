@@ -28,6 +28,8 @@ export const isPendingSessionSwitch = (switchAt: number, now = Date.now()): bool
 
 export interface DeferredPrompt {
   text: string
+  // Human Chat sends skip waitForPrompt on flush so they never wait for idle.
+  direct?: boolean
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number

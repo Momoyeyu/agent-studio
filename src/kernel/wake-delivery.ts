@@ -272,7 +272,11 @@ export class WakeDelivery {
     } catch (error) {
       db.setMessageDelivery(messageId, 'failed')
       const code = readRpcErrorFields(error).code
-      if (code === 'pasted_before_blocker' || code === 'user_typing') {
+      if (
+        code === 'pasted_before_blocker' ||
+        code === 'user_typing' ||
+        code === 'interaction_blocked'
+      ) {
         return result('failed', code, interrupt ? 'blocked' : undefined)
       }
       return result('failed', errorMessage(error))

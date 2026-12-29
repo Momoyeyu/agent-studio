@@ -31,3 +31,10 @@ export const readRpcErrorFields = (error: unknown): RpcErrorFields => {
 // prompt until that draft is submitted or cleared, so queueing silently swallows the message.
 export const userTypingError = (): StudioRpcError =>
   new StudioRpcError('终端有未发送的输入，请先发送或清空终端草稿', { code: 'user_typing' })
+
+// Human Chat sends also fail fast on an open terminal dialog/menu: nothing dismisses it on its
+// own, so queueing behind it would leave the user staring at an unsent bubble.
+export const interactionBlockedError = (blocker: string): StudioRpcError =>
+  new StudioRpcError(`终端正在等待确认（${blocker}），请先在终端处理后再发送`, {
+    code: 'interaction_blocked',
+  })

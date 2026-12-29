@@ -37,6 +37,10 @@ const dirs: string[] = []
 const dbs: StudioDb[] = []
 const managers: PtyManager[] = []
 
+// A deferred prompt is either parked in deferredPrompts or shifted out mid-flush inside deliver().
+const queuedOrFlushing = (pty: PtyManager, nodeId: string): number =>
+  pty.getDeferredPromptCount(nodeId) + (pty.liveNodes.get(nodeId)?.flushingDeferred ? 1 : 0)
+
 const createHarness = async (initial: 'idle' | 'starting' = 'idle') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-direct-input-'))
   dirs.push(rootDir)
@@ -419,8 +423,8 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(db.getNode(worker.id)?.unread_count).toBe(0)
   })
 
-  it('queues a human Chat message instead of writing when an interactive confirmation is open', async () => {
-    const { db, pty, service, task, worker, written, renderScreen } = await createHarness()
+  it('fails a human Chat message fast instead of writing or queueing when a confirmation is open', async () => {
+    const { db, pty, service, task, root, worker, written, renderScreen } = await createHarness()
     await renderScreen(TRUST_SCREEN)
 
     const pending = service.send({
@@ -433,10 +437,93 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     await vi.advanceTimersByTimeAsync(200)
     const result = await pending
 
-    expect(result[0]?.delivery).toBe('queued')
+    expect(result[0]).toMatchObject({ delivery: 'failed', reason: 'interaction_blocked' })
     expect(written).toEqual([])
-    expect(pty.getDeferredPromptCount(worker.id)).toBe(1)
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
     expect(db.getNode(worker.id)?.unread_count).toBe(0)
+
+    // Agent sends still queue behind the open confirmation and flush once it closes.
+    const agentPending = service.send({
+      task_id: task.id,
+      from_node_id: root.id,
+      kind: 'send',
+      targets: [worker.id],
+      body: 'agent waits for confirmation',
+    })
+    await vi.advanceTimersByTimeAsync(9000)
+    const agent = await agentPending
+    expect(agent[0]).toMatchObject({ delivery: 'queued', reason: 'interaction_blocked' })
+    expect(queuedOrFlushing(pty, worker.id)).toBe(1)
+    expect(written).toEqual([])
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written).toHaveLength(2)
+    expect(written[0]).toContain('agent waits for confirmation')
+    expect(written[1]).toBe('\r')
+  })
+
+  it('delivers a human Chat message to a busy node without parking behind a waiting agent send', async () => {
+    const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
+    await renderScreen(BUSY_SCREEN)
+
+    const agentPending = service.send({
+      task_id: task.id,
+      from_node_id: root.id,
+      kind: 'send',
+      targets: [worker.id],
+      body: 'agent waits for idle',
+    })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(written).toEqual([])
+
+    const humanPending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'human jumps ahead',
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    const [agent, human] = await Promise.all([agentPending, humanPending])
+
+    expect(human[0]).toMatchObject({ delivery: 'delivered' })
+    expect(written[0]).toBe('\x1b[200~human jumps ahead\x1b[201~')
+    // The preempted agent send stays queued (never dropped) and flushes once the node is idle.
+    expect(agent[0]?.delivery).toBe('queued')
+    expect(queuedOrFlushing(pty, worker.id)).toBe(1)
+    expect(written.some((chunk) => chunk.includes('agent waits for idle'))).toBe(false)
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written[0]).toBe('\x1b[200~human jumps ahead\x1b[201~')
+    expect(written.some((chunk) => chunk.includes('agent waits for idle'))).toBe(true)
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+  })
+
+  it('does not let a human Chat message preempt a strictReady handoff wait', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(BUSY_SCREEN)
+
+    const handoff = pty.submitPrompt(worker.id, 'handoff prompt', {
+      strictReady: true,
+      readyTimeoutMs: 3000,
+    })
+    const handoffRejected = expect(handoff).rejects.toThrow('新会话启动超时')
+    await vi.advanceTimersByTimeAsync(500)
+
+    const humanPending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'human during handoff',
+    })
+    // The handoff is never preempted into the deferred queue; it fails on its own strict timeout,
+    // after which the human send delivers without ever having been dropped.
+    await vi.advanceTimersByTimeAsync(4000)
+    await handoffRejected
+    expect((await humanPending)[0]).toMatchObject({ delivery: 'delivered' })
+    expect(queuedOrFlushing(pty, worker.id)).toBe(0)
+    expect(written.some((chunk) => chunk.includes('handoff prompt'))).toBe(false)
   })
 
   it('fails a human Chat message while the user is composing, and still queues agent sends until composing ends', async () => {

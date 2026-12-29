@@ -42,6 +42,7 @@ import {
   isModifiedNewlineSeq,
   isSubmitEnterSeq,
   isTerminalProtocolReply,
+  isWordDeleteSeq,
   stripTerminalInputControls,
   TERMINAL_CSI_SEQ_RE,
   TERMINAL_MODE_RESET,
@@ -264,6 +265,33 @@ describe('shared/terminal: Kitty CSI u & input sequence classifiers', () => {
     }
     for (const seq of ['\u007f', '\u001b[127u', '\u001b[3;1:3~', '\u001b[57349;1:3u']) {
       expect(isForwardDeleteSeq(seq), JSON.stringify(seq)).toBe(false)
+    }
+  })
+
+  it('classifies legacy and Kitty word deletes separately from single-character deletes', () => {
+    for (const seq of [
+      '\u001b\u007f',
+      '\u001b\b',
+      '\u001b\u007f\u001b\u007f',
+      '\u001b[127;3u',
+      '\u001b[8;5u',
+      '\u001b[3;3~',
+      '\u001b[57349;3u',
+    ]) {
+      expect(isWordDeleteSeq(seq), JSON.stringify(seq)).toBe(true)
+    }
+    for (const seq of [
+      '',
+      '\u007f',
+      '\b',
+      '\u001b[127u',
+      '\u001b[127;1u',
+      '\u001b[127;3:3u',
+      '\u001b[3~',
+      '\u001b[A',
+      'a',
+    ]) {
+      expect(isWordDeleteSeq(seq), JSON.stringify(seq)).toBe(false)
     }
   })
 

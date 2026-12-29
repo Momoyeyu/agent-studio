@@ -275,6 +275,25 @@ export const isForwardDeleteSeq = (data: string): boolean => {
   )
 }
 
+const META_BACKSPACE_RE = new RegExp(`^(?:${ESC}[${BS}${DEL}])+$`, 'u')
+
+// Word/line deletes (macOS Option+Backspace sends ESC DEL; Kitty adds a modifier param) remove an
+// unknown span, so draft tracking must re-sync against the rendered composer rather than counting.
+export const isWordDeleteSeq = (data: string): boolean => {
+  if (!data) return false
+  if (META_BACKSPACE_RE.test(data)) return true
+  const seqs = parseKeySeqList(data)
+  return (
+    seqs?.every(
+      (seq) =>
+        seq.event !== 3 &&
+        effectiveMods(seq.mods) !== 0 &&
+        ((seq.kind === 'csi-u' && (seq.key === 127 || seq.key === 8 || seq.key === 57349)) ||
+          (seq.kind === 'tilde' && seq.key === 3))
+    ) ?? false
+  )
+}
+
 const isControlCodePoint = (ch: string): boolean => {
   const code = ch.codePointAt(0) ?? 0
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f)

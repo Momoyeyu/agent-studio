@@ -23,6 +23,9 @@ const PROMPT_TOKEN_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
 const PROMPT_CHAR_RE = /^[>❯›]$/
 const COMPOSER_FRAME_CHAR_RE = /^[╭│]$/
 const PROMPT_PLACEHOLDER_RE = /^(?:Ask anything|Type your message)$/i
+// Claude shows this hint inside its own composer while messages sit in its queue, dim except for
+// the block cursor (inverse) on the first letter, which would otherwise read as a pasted chip.
+const QUEUED_EDIT_PLACEHOLDER_RE = /^press\s+up\s+to\s+edit(?:\s+queued\s+messages?)?$/i
 const QUEUED_HINT_RE =
   /^\s*(?:[│┃]\s*)?(?:[1-9]\d*\s+(?:messages?|prompts?)\s+queued(?:\s*[(·].*)?|queued (?:messages?|prompts?):?|(?:press\s+)?ctrl[+-]x to edit|ctrl[+-]s to (?:queue|send))\s*(?:[│┃]\s*)?$/i
 // Canonical-mode PTYs (ECHOCTL) echo control keys such as Esc/Ctrl+C as literal caret pairs
@@ -247,8 +250,10 @@ export const probeComposerDraft = (
   for (let i = window.start; i <= window.end; i += 1) {
     const line = lineAt(i)
     const text = nonEmpty[i] ?? ''
-    if (composerOnly && i === window.promptIndex && PROMPT_PLACEHOLDER_RE.test(promptText(text))) {
-      continue
+    if (i === window.promptIndex) {
+      const placeholder = promptText(text)
+      if (QUEUED_EDIT_PLACEHOLDER_RE.test(placeholder)) continue
+      if (composerOnly && PROMPT_PLACEHOLDER_RE.test(placeholder)) continue
     }
     const promptCol = i === window.promptIndex ? promptStartCol(line, text, screen.cols) : 0
     const boxed = window.rightCol > window.leftCol && window.leftCol >= 0

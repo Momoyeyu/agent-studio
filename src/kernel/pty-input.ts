@@ -5,10 +5,10 @@ import {
   isTerminalProtocolReply,
 } from '../shared/terminal.ts'
 import { probeComposerDraft } from './composer-draft-probe.ts'
-import { DeferredPromptQueue } from './deferred-prompts.ts'
+import { classifySubmitFailure, DeferredPromptQueue } from './deferred-prompts.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessViewportText } from './headless-text.ts'
-import { NodeInputWriter, PromptWaitPreemptedError } from './input-writer.ts'
+import { NodeInputWriter } from './input-writer.ts'
 import {
   interruptLiveNode,
   pastedBeforeBlockerError,
@@ -23,7 +23,6 @@ import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import { type SendKeysInput, sendLiveNodeKeys } from './pty-send-keys.ts'
 import {
   clearTimer,
-  FLUSH_AFTER_SUBMIT_MS,
   hasProtectedInput,
   INTERRUPT_RECHECK_MS,
   isCurrentLiveNode,
@@ -32,7 +31,7 @@ import {
   QUIET_SETTLE_MS,
   syncComposingWatchdog,
 } from './pty-types.ts'
-import { readRpcErrorFields, userTypingError } from './rpc-error.ts'
+import { interactionBlockedError, readRpcErrorFields, userTypingError } from './rpc-error.ts'
 import type { SessionBindingArbiter } from './session-binding.ts'
 import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
@@ -241,13 +240,16 @@ export class PtyInputController {
     const defer = (reason: QueuedReason, delay: number | null) =>
       this.deferred.defer(liveNode, text, submitOptions, reason, delay)
 
+    // A human Chat send never waits behind agent traffic: preempt any agent send or deferred flush
+    // polling waitForPrompt (it re-queues via PromptWaitPreemptedError); strictReady waits opt out.
+    if (submitOptions.direct) writer.preemptWaits()
     return writer.enqueue(async (queuedEpoch) => {
       if (!isActive()) throw new Error('Agent is not running; start it first')
       const isProtected = hasProtectedInput(liveNode)
       if (isProtected && submitOptions.direct) throw userTypingError()
-      if (isProtected || liveNode.deferredPrompts.length || liveNode.flushingDeferred) {
-        return defer('user_typing', 80)
-      }
+      const queuedBehind =
+        !submitOptions.direct && (liveNode.deferredPrompts.length > 0 || liveNode.flushingDeferred)
+      if (isProtected || queuedBehind) return defer('user_typing', 80)
 
       const deadline = Date.now() + (submitOptions.readyTimeoutMs ?? 8000)
       const maxAttempts = submitOptions.verifySubmit ? 3 : 1
@@ -260,7 +262,7 @@ export class PtyInputController {
               timeoutMs: Math.max(1000, deadline - Date.now()),
               strictReady: submitOptions.strictReady,
               settleMs: submitOptions.settleMs,
-              preemptible: true,
+              preemptible: !submitOptions.strictReady,
               queuedEpoch,
               onBlockerChange: submitOptions.onBlockerChange,
             })
@@ -294,6 +296,7 @@ export class PtyInputController {
             if (submitOptions.direct) throw userTypingError()
             return defer('user_typing', null)
           }
+          if (submitOptions.direct) throw interactionBlockedError(result.blockedBy)
           if (!submitOptions.strictReady) return defer('interaction_blocked', 500)
           submitOptions.onBlockerChange?.(result.blockedBy)
           if (attempt === maxAttempts - 1) throw new Error(result.blockedBy)
@@ -301,11 +304,8 @@ export class PtyInputController {
         throw new Error('等待终端就绪超时')
       } catch (error) {
         if (partialPaste || !isActive() || isUserTypingError(error)) throw error
-        if (error instanceof PromptWaitPreemptedError)
-          return defer('preempted', FLUSH_AFTER_SUBMIT_MS)
-        if (!submitOptions.strictReady && writer.currentBlocker()) {
-          return defer('interaction_blocked', 500)
-        }
+        const retry = classifySubmitFailure(error, writer.currentBlocker(), submitOptions)
+        if (retry) return defer(retry.reason, retry.delay)
         throw error
       }
     })
