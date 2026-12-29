@@ -238,7 +238,7 @@ const attachViewportResizeSync = (
   refs: TerminalRefs
 ) => {
   const report = createResizeReporter(current)
-  const { resizeSync, syncHandle } = createSessionResizeSync(
+  const { resizeSync, syncHandle: syncViewport } = createSessionResizeSync(
     current,
     container,
     isActive,
@@ -251,16 +251,29 @@ const attachViewportResizeSync = (
     resizeSync.invalidate()
     resizeSync.run()
   })
+  // Chat needs a live grid for PTY sizing and replay, but no GPU renderer until
+  // the first reveal. Keep the same context on subsequent Chat/Terminal switches.
+  let rendererRequested = false
+  const activateRenderer = () => {
+    if (rendererRequested || !isVisible() || !isActive()) return
+    rendererRequested = true
+    void attachWebgl(current, current.nodeId, refs, () => {
+      // WebGL rounds cell metrics differently. Report the actual grid after a swap.
+      if (!isActive()) return
+      resizeSync.invalidate()
+      resizeSync.schedule(true)
+    })
+  }
+  const syncHandle = () => {
+    if (!isActive()) return
+    activateRenderer()
+    syncViewport()
+  }
   refs.syncActiveSizeRef.current = syncHandle
   if (current.hydrated) resizeSync.run()
   else
     reportEarlySize(current, container, report, settle.isSettled(), () => resizeSync.invalidate())
-  // WebGL floors cell width * dpr while the DOM renderer keeps fractions; re-fit and re-report
-  // PTY cols on every renderer swap (WebGL attached or final fallback to DOM).
-  void attachWebgl(current, current.nodeId, refs, () => {
-    resizeSync.invalidate()
-    resizeSync.schedule(true)
-  })
+  activateRenderer()
   const cancelFrame = scheduleViewportRestore(current, container, isActive, isVisible, resizeSync)
   const disconnectObserver = observeTerminalLayout(container, () => {
     settle.notifyLayout()
@@ -269,7 +282,6 @@ const attachViewportResizeSync = (
   })
   return {
     resizeSync,
-    syncHandle,
     dispose: () => {
       settle.dispose()
       resizeSync.dispose()

@@ -311,6 +311,31 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     view.detach()
   })
 
+  it('keeps the live terminal grid in Chat but defers GPU setup to the first reveal', () => {
+    const view = mountHarness(false)
+    harness.finishHydration()
+    view.refs.syncActiveSizeRef.current?.()
+    harness.triggerLayout()
+    harness.flushFrames()
+    expect(harness.attachWebgl).not.toHaveBeenCalled()
+    view.setVisible(true)
+    expect(harness.attachWebgl).toHaveBeenCalledOnce()
+    view.setVisible(false)
+    view.setVisible(true)
+    harness.flushFrames()
+    expect(harness.attachWebgl).toHaveBeenCalledOnce()
+    view.detach()
+  })
+
+  it('does not initialize GPU resources from a stale hidden viewport callback', () => {
+    const view = mountHarness(false)
+    const stale = view.refs.syncActiveSizeRef.current
+    view.detach()
+    view.setVisible(true)
+    stale?.()
+    expect(harness.attachWebgl).not.toHaveBeenCalled()
+  })
+
   it('skips resize safely under display:none and syncs once layout is measurable', () => {
     harness.stage.width = 0
     harness.stage.height = 0
