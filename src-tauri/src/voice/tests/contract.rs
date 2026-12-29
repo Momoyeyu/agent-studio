@@ -1,7 +1,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::voice::capture::{normalize_rms, MAX_RECORDING_SAMPLES};
+use crate::voice::capture::{
+    measure_speech_activity, normalize_rms, rms_dbfs, MAX_RECORDING_SAMPLES, MIN_SPEECH_DYNAMIC_DB,
+    MIN_SPEECH_FRAME_DBFS,
+};
 use crate::voice::types::resolve_model_dir;
 use crate::voice::{
     samples_to_ms, CaptureBuffer, VoiceError, VoiceErrorCode, VoiceModelConfig, VoiceStartResult,
@@ -93,6 +96,41 @@ fn capture_buffer_enforces_120_second_cap_and_normalizes_level() {
     assert_eq!(normalize_rms(&[1.0; 128]), 1.0);
     let speech = normalize_rms(&[0.1; 128]);
     assert!((0.6..0.7).contains(&speech), "unexpected level: {speech}");
+}
+
+#[test]
+fn speech_activity_reports_dbfs_levels_and_rejects_flat_buffers() {
+    assert!((rms_dbfs(&[0.1; 1_600]) + 20.0).abs() < 1e-3);
+    assert!(rms_dbfs(&[]) <= -179.0);
+    assert!(rms_dbfs(&[0.0; 1_600]) <= -179.0);
+
+    let empty = measure_speech_activity(&[]);
+    assert!(!empty.is_speech);
+    assert_eq!(empty.dynamic_db(), 0.0);
+
+    let silence = measure_speech_activity(&vec![0.0_f32; 16_000]);
+    assert!(!silence.is_speech);
+    assert_eq!(silence.dynamic_db(), 0.0);
+
+    // Loud but perfectly flat (0 dB dynamic range): steady tone, not speech.
+    let flat = measure_speech_activity(&vec![0.1_f32; 16_000]);
+    assert!(!flat.is_speech);
+    assert!((flat.rms_dbfs + 20.0).abs() < 1e-3);
+    assert!(flat.dynamic_db().abs() < 1e-3);
+
+    // 10 x 100 ms frames, 7 quiet (-50 dBFS) + 3 loud (-15 dBFS): p50 = -50, p95 = -15 -> speech.
+    let bursty: Vec<f32> = (0..10)
+        .flat_map(|i| {
+            let amp = if i % 3 == 2 { 0.1778_f32 } else { 0.003_162_3 };
+            std::iter::repeat_n(amp, 1_600)
+        })
+        .collect();
+    let speech = measure_speech_activity(&bursty);
+    assert!(speech.is_speech);
+    assert!((speech.frame_p50_dbfs + 50.0).abs() < 0.1);
+    assert!((speech.frame_p95_dbfs + 15.0).abs() < 0.1);
+    assert!(speech.frame_p95_dbfs >= MIN_SPEECH_FRAME_DBFS);
+    assert!(speech.dynamic_db() >= MIN_SPEECH_DYNAMIC_DB);
 }
 
 #[test]

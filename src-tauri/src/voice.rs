@@ -20,7 +20,7 @@ pub use types::{
     VoiceTranscript, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV,
 };
 
-use capture::{lock_buffer, normalize_rms, MIN_SPEECH_LEVEL};
+use capture::{lock_buffer, measure_speech_activity};
 use session::{millis, new_session_id, ActiveRecording, Detached, Phase};
 
 pub const VOICE_STATE_EVENT: &str = "host://voice-state";
@@ -142,7 +142,17 @@ impl VoiceManager {
             level: 0.0,
             error: None,
         });
-        if samples.len() < MIN_TRANSCRIBE_SAMPLES || normalize_rms(&samples) < MIN_SPEECH_LEVEL {
+        let activity = measure_speech_activity(&samples);
+        eprintln!(
+            "[voice] stop samples={} duration_ms={duration_ms} rms_dbfs={:.1} frame_p50_dbfs={:.1} frame_p95_dbfs={:.1} dynamic_db={:.1} speech={}",
+            samples.len(),
+            activity.rms_dbfs,
+            activity.frame_p50_dbfs,
+            activity.frame_p95_dbfs,
+            activity.dynamic_db(),
+            activity.is_speech,
+        );
+        if samples.len() < MIN_TRANSCRIBE_SAMPLES || !activity.is_speech {
             return self.finish_transcript(
                 session_id,
                 generation,
@@ -152,7 +162,10 @@ impl VoiceManager {
             );
         }
         let decode_started = Instant::now();
-        let result = self.engine.transcribe(&model_config, &samples);
+        let result = self
+            .engine
+            .transcribe(&model_config, &samples)
+            .map(drop_punctuation_only);
         let elapsed_ms = millis(decode_started.elapsed());
         self.finish_transcript(session_id, generation, result, duration_ms, elapsed_ms)
     }
@@ -357,4 +370,16 @@ impl VoiceManager {
             _ => Detached::Pending,
         }
     }
+}
+
+// Noise that slips past the speech gate can decode to bare punctuation (".", "。"): a transcript
+// with no letter or digit (Latin, CJK, Hangul, etc.) carries no speech and never reaches the composer.
+fn drop_punctuation_only(text: String) -> String {
+    if text.chars().any(char::is_alphanumeric) {
+        return text;
+    }
+    if !text.is_empty() {
+        eprintln!("[voice] dropped punctuation-only transcript: {text:?}");
+    }
+    String::new()
 }

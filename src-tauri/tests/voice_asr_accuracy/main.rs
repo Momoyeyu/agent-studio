@@ -2,7 +2,7 @@
 // `VoiceManager` through a file-fed `AudioCapture`), so NO audio input or output device is ever
 // opened. Acoustic playback testing is forbidden — this harness is the accuracy gate.
 //
-// Opt-in: skips cleanly (passes) unless both `AGENT_STUDIO_VOICE_MODEL_DIR` and
+// Opt-in: model-backed tests skip cleanly (pass) unless both `AGENT_STUDIO_VOICE_MODEL_DIR` and
 // `AGENT_STUDIO_VOICE_FIXTURE_DIR` point at populated directories, keeping `--locked` CI fast.
 //
 // Fixture provenance (downloaded into git-ignored `.voice-fixtures/`, never committed):
@@ -19,19 +19,21 @@
 //             case concatenates `zh.wav` + 300 ms silence + `en.wav` in memory — concatenated
 //             bilingual audio, NOT naturally code-switched speech.
 
+mod synth;
 mod wav;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use agent_studio_lib::voice::capture::{normalize_rms, MIN_SPEECH_LEVEL};
+use agent_studio_lib::voice::capture::{measure_speech_activity, SpeechActivity};
 use agent_studio_lib::voice::types::{VoiceModelConfig, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV};
 use agent_studio_lib::voice::{
     AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine, VoiceError,
     VoiceManager,
 };
+use synth::{attenuate, pink_noise, room_noise_cases, swelling_pink_noise};
 use wav::load_fixture_16k;
 
 const FIXTURE_DIR_ENV: &str = "AGENT_STUDIO_VOICE_FIXTURE_DIR";
@@ -43,6 +45,7 @@ const FIXTURE_DIR_ENV: &str = "AGENT_STUDIO_VOICE_FIXTURE_DIR";
 //   - `mixed(zh+300ms+en)`: decoding both languages in one 13 s window drifts slightly from the
 //     monolingual passes ("早9点" vs "早上9点", "5 pieces of good" vs "50 pieces of code"), while
 //     still recognizing both languages in a single pass.
+// Clean attenuation by -20 / -25 dB leaves the monolingual transcripts unchanged.
 const ZH_EXPECTED: &str = "开饭时间早上9点至下午5点。";
 const EN_EXPECTED: &str =
     "The tribal chieftain called for the boy and presented him with 50 pieces of code.";
@@ -60,25 +63,17 @@ fn normalize_for_compare(text: &str) -> String {
         .collect()
 }
 
-fn is_gated_as_silence(samples: &[f32]) -> bool {
-    samples.len() < 4_000 || normalize_rms(samples) < MIN_SPEECH_LEVEL
-}
-
-fn amplitude_for_dbfs(dbfs: f32) -> f32 {
-    10.0_f32.powf(dbfs / 20.0)
-}
-
-// Deterministic uniform noise scaled so its RMS sits at `dbfs` (uniform [-A, A] has RMS A/sqrt(3)).
-fn noise_floor(samples: usize, dbfs: f32) -> Vec<f32> {
-    let amplitude = amplitude_for_dbfs(dbfs) * 3.0_f32.sqrt();
-    let mut seed = 0x2545_F491_u32;
-    (0..samples)
-        .map(|_| {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let unit = (seed >> 8) as f32 / f32::from(u16::MAX) / 256.0;
-            (unit * 2.0 - 1.0) * amplitude
-        })
-        .collect()
+fn print_stats(name: &str, samples: &[f32], stats: &SpeechActivity) {
+    println!(
+        "[{name}] samples={} duration_ms={} rms_dbfs={:.1} frame_p50_dbfs={:.1} frame_p95_dbfs={:.1} dynamic_db={:.1} speech={}",
+        samples.len(),
+        samples.len() * 1_000 / DEFAULT_SAMPLE_RATE as usize,
+        stats.rms_dbfs,
+        stats.frame_p50_dbfs,
+        stats.frame_p95_dbfs,
+        stats.dynamic_db(),
+        stats.is_speech,
+    );
 }
 
 struct StubModelDir(PathBuf);
@@ -127,65 +122,89 @@ impl AudioCapture for BufferCapture {
     }
 }
 
-#[derive(Default)]
-struct CountingEngine {
+struct StubEngine {
+    text: String,
     calls: AtomicUsize,
 }
 
-impl VoiceEngine for CountingEngine {
+impl StubEngine {
+    fn returning(text: &str) -> Arc<Self> {
+        Arc::new(Self {
+            text: text.to_string(),
+            calls: AtomicUsize::new(0),
+        })
+    }
+}
+
+impl VoiceEngine for StubEngine {
     fn transcribe(
         &self,
         _config: &VoiceModelConfig,
         _samples: &[f32],
     ) -> Result<String, VoiceError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok("decoded".to_string())
+        Ok(self.text.clone())
     }
 }
 
-fn stop_through_manager(samples: Vec<f32>) -> (String, u64, usize) {
+fn stop_through_manager(samples: Vec<f32>, engine: Arc<dyn VoiceEngine>) -> (String, u64) {
     let stub = StubModelDir::new();
-    let engine = Arc::new(CountingEngine::default());
     let manager = Arc::new(VoiceManager::new(
         Arc::new(BufferCapture { samples }),
-        Arc::clone(&engine) as Arc<dyn VoiceEngine>,
+        engine,
     ));
     manager.set_resource_dir(Some(stub.0.clone()));
     let started = manager.start().expect("start");
     let transcript = manager.stop(&started.session_id).expect("stop");
-    (
-        transcript.text,
-        transcript.elapsed_ms,
-        engine.calls.load(Ordering::SeqCst),
-    )
+    (transcript.text, transcript.elapsed_ms)
+}
+
+// 3 s of 100 ms frames in a 2 quiet (-50 dBFS) : 1 loud (-20 dBFS) pattern: speech-like dynamics.
+fn speech_like_buffer() -> Vec<f32> {
+    const FRAME: usize = 1_600;
+    (0..30)
+        .flat_map(|i| {
+            let amplitude = if i % 3 == 2 { 0.1_f32 } else { 0.003_162_3 };
+            std::iter::repeat_n(amplitude, FRAME)
+        })
+        .collect()
 }
 
 #[test]
-fn silence_gate_blocks_quiet_buffers_before_reaching_the_engine() {
-    let digital_silence = vec![0.0_f32; 51_200]; // 3.2 s, the QA hallucination repro length
-    assert!(is_gated_as_silence(&digital_silence));
-    let (text, elapsed_ms, calls) = stop_through_manager(digital_silence);
-    assert_eq!(text, "");
-    assert_eq!(elapsed_ms, 0);
-    assert_eq!(calls, 0, "digital silence must never invoke the engine");
+fn speech_gate_blocks_room_noise_before_reaching_the_engine() {
+    for (name, samples) in room_noise_cases() {
+        let stats = measure_speech_activity(&samples);
+        print_stats(&name, &samples, &stats);
+        assert!(!stats.is_speech, "{name} must be gated as non-speech");
+        let engine = StubEngine::returning("decoded");
+        let (text, elapsed_ms) =
+            stop_through_manager(samples, Arc::clone(&engine) as Arc<dyn VoiceEngine>);
+        assert_eq!(text, "", "{name}");
+        assert_eq!(elapsed_ms, 0, "{name}");
+        assert_eq!(engine.calls.load(Ordering::SeqCst), 0, "{name}");
+    }
 
-    let room_noise = noise_floor(51_200, -55.0);
-    assert!(is_gated_as_silence(&room_noise));
-    let (text, elapsed_ms, calls) = stop_through_manager(room_noise);
-    assert_eq!(text, "");
-    assert_eq!(elapsed_ms, 0);
-    assert_eq!(calls, 0, "-55 dBFS room noise must never invoke the engine");
-
-    // Speech-level signal (-28 dBFS RMS sine) clears the gate and reaches the engine.
-    let amplitude = amplitude_for_dbfs(-25.0);
-    let step = 2.0 * std::f32::consts::PI * 440.0 / DEFAULT_SAMPLE_RATE as f32;
-    let speech: Vec<f32> = (0..16_000)
-        .map(|i| amplitude * (step * i as f32).sin())
-        .collect();
-    assert!(!is_gated_as_silence(&speech));
-    let (text, _elapsed_ms, calls) = stop_through_manager(speech);
+    let speech = speech_like_buffer();
+    let stats = measure_speech_activity(&speech);
+    print_stats("speech-like bursts", &speech, &stats);
+    assert!(stats.is_speech);
+    let engine = StubEngine::returning("decoded");
+    let (text, _elapsed_ms) =
+        stop_through_manager(speech, Arc::clone(&engine) as Arc<dyn VoiceEngine>);
     assert_eq!(text, "decoded");
-    assert_eq!(calls, 1);
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn punctuation_only_engine_output_is_dropped() {
+    for raw in [".", "。", " ,?! "] {
+        let (text, _elapsed_ms) =
+            stop_through_manager(speech_like_buffer(), StubEngine::returning(raw));
+        assert_eq!(text, "", "punctuation-only {raw:?} must be dropped");
+    }
+    let (text, _elapsed_ms) =
+        stop_through_manager(speech_like_buffer(), StubEngine::returning("嗯。"));
+    assert_eq!(text, "嗯。");
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -212,44 +231,107 @@ fn resolve_harness_env() -> Option<(VoiceModelConfig, PathBuf)> {
     fixture_dir.map(|dir| (config, dir))
 }
 
-#[test]
-fn sensevoice_transcribes_reference_clips_accurately() {
-    let Some((config, fixture_dir)) = resolve_harness_env() else {
-        return;
-    };
-    let zh = load_fixture_16k(&fixture_dir, "zh.wav");
-    let en = load_fixture_16k(&fixture_dir, "en.wav");
+fn load_reference_clips(fixture_dir: &Path) -> Vec<(String, Vec<f32>, &'static str)> {
+    let zh = load_fixture_16k(fixture_dir, "zh.wav");
+    let en = load_fixture_16k(fixture_dir, "en.wav");
     let mut mixed = Vec::with_capacity(zh.len() + en.len() + 4_800);
     mixed.extend_from_slice(&zh);
     mixed.extend_from_slice(&[0.0_f32; 4_800]); // 300 ms pause at 16 kHz
     mixed.extend_from_slice(&en);
 
+    let mut clips = vec![
+        ("zh.wav".to_string(), zh.clone(), ZH_EXPECTED),
+        ("en.wav".to_string(), en.clone(), EN_EXPECTED),
+        ("mixed(zh+300ms+en)".to_string(), mixed, MIXED_EXPECTED),
+    ];
+    for db in [20.0_f32, 25.0] {
+        clips.push((
+            format!("zh.wav -{db:.0}dB"),
+            attenuate(&zh, db),
+            ZH_EXPECTED,
+        ));
+        clips.push((
+            format!("en.wav -{db:.0}dB"),
+            attenuate(&en, db),
+            EN_EXPECTED,
+        ));
+    }
+    clips
+}
+
+#[test]
+fn sensevoice_transcribes_reference_and_attenuated_clips_accurately() {
+    let Some((config, fixture_dir)) = resolve_harness_env() else {
+        return;
+    };
     // One engine instance so the ~300 ms cold model load is paid once, on the first clip.
     let engine = SenseVoiceEngine::default();
-    for (name, samples, expected) in [
-        ("zh.wav", &zh, ZH_EXPECTED),
-        ("en.wav", &en, EN_EXPECTED),
-        ("mixed(zh+300ms+en)", &mixed, MIXED_EXPECTED),
-    ] {
-        let level = normalize_rms(samples);
-        assert!(
-            !is_gated_as_silence(samples),
-            "{name} was rejected by the silence gate (level {level:.3})"
-        );
+    for (name, samples, expected) in load_reference_clips(&fixture_dir) {
+        let stats = measure_speech_activity(&samples);
+        print_stats(&name, &samples, &stats);
+        assert!(stats.is_speech, "{name} was rejected by the speech gate");
         let started = Instant::now();
         let actual = engine
-            .transcribe(&config, samples)
+            .transcribe(&config, &samples)
             .unwrap_or_else(|e| panic!("{name} decode failed: {e}"));
         let decode_ms = started.elapsed().as_millis();
-        println!(
-            "[{name}] samples={} duration_ms={} level={level:.3} decode_ms={decode_ms}\n  expected: {expected}\n  actual:   {actual}",
-            samples.len(),
-            samples.len() * 1_000 / DEFAULT_SAMPLE_RATE as usize,
-        );
+        println!("  decode_ms={decode_ms}\n  expected: {expected}\n  actual:   {actual}");
         assert_eq!(
             normalize_for_compare(&actual),
             normalize_for_compare(expected),
             "{name} transcript mismatch"
         );
     }
+
+    // Quiet speaker (-25 dB) padded with 2 s of -45 dBFS room tone on both sides: must clear the
+    // gate and still produce a non-empty transcript (exact wording drifts slightly under noise).
+    let zh_quiet = attenuate(&load_fixture_16k(&fixture_dir, "zh.wav"), 25.0);
+    let mut padded = pink_noise(32_000, -45.0);
+    padded.extend_from_slice(&zh_quiet);
+    padded.extend_from_slice(&pink_noise(32_000, -45.0));
+    let stats = measure_speech_activity(&padded);
+    print_stats("zh.wav -25dB padded 2s pink -45dBFS", &padded, &stats);
+    assert!(
+        stats.is_speech,
+        "quiet speech in room tone must pass the gate"
+    );
+    let actual = engine.transcribe(&config, &padded).expect("padded decode");
+    println!("  actual:   {actual}");
+    assert!(!normalize_for_compare(&actual).is_empty());
+}
+
+#[test]
+fn sensevoice_returns_empty_for_room_noise_through_voice_manager() {
+    if resolve_harness_env().is_none() {
+        return;
+    }
+    // `VoiceManager::new` resolves `AGENT_STUDIO_VOICE_MODEL_DIR`; one shared engine loads once.
+    let engine = Arc::new(SenseVoiceEngine::default());
+    let stop_real = |samples: Vec<f32>| -> String {
+        let manager = Arc::new(VoiceManager::new(
+            Arc::new(BufferCapture { samples }),
+            Arc::clone(&engine) as Arc<dyn VoiceEngine>,
+        ));
+        let started = manager.start().expect("start");
+        manager.stop(&started.session_id).expect("stop").text
+    };
+
+    for (name, samples) in room_noise_cases() {
+        let text = stop_real(samples);
+        println!("[{name}] transcript={text:?}");
+        assert_eq!(text, "", "{name} must leave the composer empty");
+    }
+
+    // A 14 s +/-4 dB pink swell clears the speech gate (dynamic_db ~4.1 dB) and SenseVoice decodes
+    // it to "." — the punctuation-only filter must still leave the composer empty.
+    let swell = swelling_pink_noise(14 * DEFAULT_SAMPLE_RATE as usize, -35.0, 4.0);
+    let stats = measure_speech_activity(&swell);
+    print_stats("swell -35dBFS +/-4dB 14s", &swell, &stats);
+    assert!(
+        stats.is_speech,
+        "swell must reach the engine for this to test the punctuation filter"
+    );
+    let text = stop_real(swell);
+    println!("[swell -35dBFS +/-4dB 14s] transcript={text:?}");
+    assert_eq!(text, "", "punctuation-only decode must be dropped");
 }
