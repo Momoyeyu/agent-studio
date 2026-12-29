@@ -182,6 +182,24 @@ describe('probeComposerDraft', () => {
     expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
   })
 
+  it('ignores the queued-messages placeholder under the block cursor', async () => {
+    // Claude draws its queued-messages hint dim with the block cursor (inverse) on the first
+    // letter; the inverse cell must not turn the CLI's own placeholder into an attachment chip.
+    const rule = '─'.repeat(COLS)
+    const hint = '❯ \x1b[7mP\x1b[27m\x1b[2mress up to edit queued messages\x1b[22m'
+    const term = await render(`✽ Galloping… (11s)\r\n${rule}\r\n${hint}\r\n${rule}\r\n`)
+    expect(probeComposerDraft(term, { composerOnly: true })).toEqual({ hasDraft: false })
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+
+    const typed = await render(
+      `✽ Galloping… (11s)\r\n${rule}\r\n❯ real draft\x1b[7m \x1b[27m\r\n${rule}\r\n`
+    )
+    expect(probeComposerDraft(typed, { composerOnly: true })).toEqual({
+      hasDraft: true,
+      reason: 'text',
+    })
+  })
+
   describe('prompt-relative dimming', () => {
     const unfocusedKimi = (lines: string[]) => {
       const rule = '─'.repeat(COLS - 2)
