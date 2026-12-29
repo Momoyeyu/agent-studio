@@ -8,6 +8,7 @@ import {
 import { isKittyKeyReleaseSeq, isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { PresetCapabilities } from '../shared/types.ts'
 import { analyzeInputScreen } from './interaction-prompt.ts'
+import { unrecognizedModalBlocker } from './modal-guard.ts'
 
 export type { InteractivePromptMatch } from './interaction-labels.ts'
 export {
@@ -416,7 +417,12 @@ export class NodeInputWriter {
     const screen = guardBlocker
       ? await this.guardedScreenState()
       : this.hookScreen(options.beforePaste)
-    const preBlocker = screen?.blocker ?? (screen ? options.beforePaste?.(screen) : null)
+    const preBlocker =
+      screen?.blocker ??
+      (screen
+        ? (options.beforePaste?.(screen) ??
+          unrecognizedModalBlocker(screen.viewport, screen.promptRegion))
+        : null)
     if (preBlocker) return { blockedBy: preBlocker, pasted: false }
 
     const clean = text.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '')
