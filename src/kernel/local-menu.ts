@@ -22,9 +22,16 @@ import {
 } from './screen-activity.ts'
 
 const LOCAL_SETTINGS_TITLE_RE =
-  /^\s*(?:[│┃]\s*)?(?:(?:select|choose|switch|manage|configure|change|set|search)\b[^?？]{0,32}?\b(?:models?|themes?|output[- ]styles?|editing[- ]modes?|editor[- ]modes?|vim(?:\s+mode)?|permissions?|settings?|config(?:uration)?|reasoning(?:\s+effort)?|effort|commands?|shortcuts?|keybindings?|mcp(?:\s+servers?)?)\b[^?？]*|(?:help|commands?|keyboard[- ]shortcuts?|shortcuts?|settings?|config(?:uration)?|permissions?(?:\s+settings?)?|allow rules|ask rules|deny rules|themes?|output[- ]style|vim(?:\s+mode)?|editing[- ]mode|models?|reasoning effort)\s*:?)\s*(?:[│┃]\s*)?$/i
+  /^\s*(?:[│┃]\s*)?(?:(?:select|choose|switch|manage|configure|change|set|search)\b[^?？]{0,32}?\b(?:models?|themes?|text[- ]styles?|output[- ]styles?|editing[- ]modes?|editor[- ]modes?|vim(?:\s+mode)?|permissions?|settings?|config(?:uration)?|reasoning(?:\s+effort)?|effort|commands?|shortcuts?|keybindings?|mcp(?:\s+servers?)?|features?)\b[^?？]*|(?:help|commands?|keyboard[- ]shortcuts?|shortcuts?|settings?|config(?:uration)?|permissions?(?:\s+settings?)?|allow rules|ask rules|deny rules|themes?|output[- ]style|vim(?:\s+mode)?|editing[- ]mode|models?|reasoning effort|experimental(?:\s+features?)?|features?)\s*:?)\s*(?:[│┃]\s*)?$/i
+// Tabbed full-screen panels (Claude /config, /permissions, /status, /help) put a Title-Case tab
+// bar directly under an upper-block rule instead of a "Select …" heading.
+export const PANEL_TOP_RULE_RE = /^\s*[▔─━]{4,}\s*$/
+export const PANEL_TAB_BAR_RE =
+  /^\s*(?:[│┃]\s*)?(?:Settings|Permissions|Config|Status|Usage|Stats|Help|Theme|Model|Agents|Hooks|Memory|Shortcuts|Keybindings)(?:\s{2,}[A-Z][\w -]*)+\s*(?:[│┃]\s*)?$/
+// Menu descriptions ("everything else needs your approval first") are not prompts, so the veto
+// uses only unambiguous request phrasings; `PERMISSION_BLOCKER_RE` keeps the broader approval cue.
 const PERMISSION_REQUEST_RE =
-  /Do you want to (?:proceed|allow|run|execute|make this edit|create|delete|write|modify|update|install)|Would you like to (?:run|execute|allow|proceed|apply|grant)|Allow (?:command|execution of|tool use|once|always)|Yes,\s*(?:and\s*)?(?:don'?t ask again|allow all)|Approval required|Permission required|Requesting permission|needs? your approval|requires? approval/i
+  /Do you want to (?:proceed|allow|run|execute|make this edit|create|delete|write|modify|update|install)|Would you like to (?:run|execute|allow|proceed|apply|grant)|(?:Run|Allow|Approve|Execute) this (?:command|tool|action)\b|Allow (?:command|execution of|tool use|once|always)|Yes,\s*(?:and\s*)?(?:don'?t ask again|allow all)|Approval required|Permission required|Requesting permission/i
 const LOGIN_MENU_CUE_RE =
   /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|device code|Authenticate with|Authentication required|Login required)\b/i
 const DECISION_MENU_CUE_RE = new RegExp(
@@ -47,7 +54,7 @@ const COMPOSER_AUTOCOMPLETE_DRAFT_RE =
 
 const isMenuBoundary = (line: string): boolean =>
   BOX_TOP_BORDER_RE.test(line) ||
-  HORIZONTAL_RULE_RE.test(line) ||
+  PANEL_TOP_RULE_RE.test(line) ||
   ASSISTANT_PROSE_LINE_RE.test(line) ||
   INTERRUPTED_BOUNDARY_RE.test(line) ||
   BARE_INPUT_PROMPT_RE.test(line) ||
@@ -92,8 +99,11 @@ export const isLocalSettingsMenu = (lines: string[]): boolean => {
   if (body.some((l) => YES_NO_OPTION_RE.test(l))) return false
   const numbered = body.filter((l) => NUMBERED_OPTION_ROW_RE.test(l)).length
   const slash = body.filter((l) => SLASH_COMMAND_ROW_RE.test(l)).length
-  if (numbered < 2 && slash < 2 && body.length < 2) return false
-  return slash >= 2 || header.some((l) => LOCAL_SETTINGS_TITLE_RE.test(l))
+  const hasSettingsTitle = header.some(
+    (l) => LOCAL_SETTINGS_TITLE_RE.test(l) || PANEL_TAB_BAR_RE.test(l)
+  )
+  if (numbered < 2 && slash < 2 && body.length < (hasSettingsTitle ? 1 : 2)) return false
+  return slash >= 2 || hasSettingsTitle
 }
 
 export const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): boolean => {
@@ -102,6 +112,9 @@ export const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): bool
   if (end < 1) return false
   let start = Math.max(0, end - 40)
   let sawBoxBottom = BOX_BOTTOM_BORDER_RE.test(nonEmpty[end] ?? '')
+  // Rule-framed menus (Kimi) draw a plain ─── bottom rule above the status bar; step over that one
+  // rule so the scan reaches the menu's own top rule instead of truncating to the status bar.
+  let sawRuleBottom = false
   for (let i = end; i > start; i -= 1) {
     const line = nonEmpty[i] ?? ''
     if (sawBoxBottom && BOX_TOP_BORDER_RE.test(line)) {
@@ -109,6 +122,10 @@ export const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): bool
       break
     }
     if (BOX_BOTTOM_BORDER_RE.test(line)) sawBoxBottom = true
+    if (!sawRuleBottom && HORIZONTAL_RULE_RE.test(line)) {
+      sawRuleBottom = true
+      continue
+    }
     if (
       ACTIVE_SPINNER_RE.test(line) ||
       ESC_INTERRUPT_RE.test(line) ||

@@ -53,11 +53,12 @@ export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
 const COMMAND_ECHO_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?>\s*\/\S/
 const DECISION_OPTION_ROW_RE =
-  /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?(?:\d+[.)]\s+)?(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Skip\b|Trust\b|Update\b|Type something|Sign in\b|Log in\b)/i
+  /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?(?:\d+[.)]\s+)?(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Approve\b|Reject\b|Deny\b|Skip\b|Trust\b|Update\b|Type something|Sign in\b|Log in\b)/i
 
 const hasExplicitInteractiveCue = (line: string): boolean =>
   HORIZONTAL_BOX_BORDER_RE.test(line) ||
   PRIMARY_OPTION_CURSOR_RE.test(line) ||
+  NUMBERED_CURSOR_RE.test(line) ||
   PICKER_BLOCKER_RE.test(line) ||
   QUESTION_STRONG_RE.test(line)
 
@@ -187,6 +188,7 @@ const matchDialogPrompt = (
     considerPrompt(scan, 'question', 3.5, i)
   }
   if (
+    scan.best?.kind !== 'permission' && // banner "API Usage Billing" must not beat permission
     (hasMenuContext || (depth <= 6 && scan.sawSiblingOption)) &&
     LOGIN_BLOCKER_RE.test(line) &&
     (hasMenuContext || !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line))
@@ -230,7 +232,7 @@ const matchDialogPrompt = (
 }
 
 const noteOptionLine = (line: string, i: number, scan: DialogScan): void => {
-  if (NUMBERED_CURSOR_RE.test(line)) {
+  if (NUMBERED_CURSOR_RE.test(line) && !TOOL_ACTIVITY_LINE_RE.test(line)) {
     scan.sawDialogCue = true
     scan.sawStrongDialogCue = true
     scan.sawPickerCue = true
