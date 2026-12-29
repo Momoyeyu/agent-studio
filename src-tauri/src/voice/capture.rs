@@ -43,9 +43,10 @@ impl CaptureBuffer {
         std::mem::take(&mut self.samples)
     }
 
-    // Copy for off-callback readers (live partial decode) so the audio callback never waits on ASR.
-    pub fn snapshot(&self) -> Vec<f32> {
-        self.samples.clone()
+    // A partial decoder owns one append-only mirror for this recording. Reserve
+    // outside the callback lock and copy only the range observed by this poll.
+    pub(super) fn copy_since(&self, dest: &mut Vec<f32>, end: usize) {
+        dest.extend_from_slice(&self.samples[dest.len()..end]);
     }
 
     pub fn sample_count(&self) -> usize {
@@ -123,24 +124,48 @@ pub fn rms_dbfs(samples: &[f32]) -> f32 {
 // at least `MIN_SPEECH_DYNAMIC_DB` above the median frame (p95 resists isolated clicks).
 pub fn measure_speech_activity(samples: &[f32]) -> SpeechActivity {
     let mut frames: Vec<f32> = samples.chunks(SPEECH_FRAME_SAMPLES).map(rms_dbfs).collect();
-    if frames.is_empty() {
-        return SpeechActivity {
-            rms_dbfs: SILENCE_DBFS,
-            frame_p50_dbfs: SILENCE_DBFS,
-            frame_p95_dbfs: SILENCE_DBFS,
-            is_speech: false,
-        };
-    }
-    frames.sort_by(f32::total_cmp);
-    let percentile = |q: f32| frames[((frames.len() - 1) as f32 * q).round() as usize];
-    let frame_p50_dbfs = percentile(0.50);
-    let frame_p95_dbfs = percentile(0.95);
+    let (frame_p50_dbfs, frame_p95_dbfs) = percentiles(&mut frames);
     SpeechActivity {
         rms_dbfs: rms_dbfs(samples),
         frame_p50_dbfs,
         frame_p95_dbfs,
-        is_speech: frame_p95_dbfs >= MIN_SPEECH_FRAME_DBFS
-            && frame_p95_dbfs - frame_p50_dbfs >= MIN_SPEECH_DYNAMIC_DB,
+        is_speech: passes_gate(frame_p50_dbfs, frame_p95_dbfs),
+    }
+}
+
+fn percentiles(frames: &mut [f32]) -> (f32, f32) {
+    if frames.is_empty() {
+        return (SILENCE_DBFS, SILENCE_DBFS);
+    }
+    frames.sort_unstable_by(f32::total_cmp);
+    let percentile = |q: f32| frames[((frames.len() - 1) as f32 * q).round() as usize];
+    (percentile(0.50), percentile(0.95))
+}
+
+fn passes_gate(median: f32, loud: f32) -> bool {
+    loud >= MIN_SPEECH_FRAME_DBFS && loud - median >= MIN_SPEECH_DYNAMIC_DB
+}
+
+/// One per partial worker. Only whole 100 ms frames are immutable. The tail
+/// must be recomputed as it grows, including on a non-aligned audio callback.
+#[derive(Default)]
+pub(super) struct LiveSpeechGate {
+    complete: Vec<f32>,
+    ordered: Vec<f32>,
+}
+
+impl LiveSpeechGate {
+    pub(super) fn detect(&mut self, samples: &[f32]) -> bool {
+        let start = self.complete.len() * SPEECH_FRAME_SAMPLES;
+        let (frames, tail) = samples[start..].as_chunks::<SPEECH_FRAME_SAMPLES>();
+        self.complete
+            .extend(frames.iter().map(|frame| rms_dbfs(frame)));
+        self.ordered.clone_from(&self.complete);
+        if !tail.is_empty() {
+            self.ordered.push(rms_dbfs(tail));
+        }
+        let (median, loud) = percentiles(&mut self.ordered);
+        passes_gate(median, loud)
     }
 }
 

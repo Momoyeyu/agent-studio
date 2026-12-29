@@ -58,6 +58,9 @@ impl ActiveRecording {
     // before the samples are drained.
     pub(super) fn release(&mut self) -> Vec<f32> {
         self.worker_stop.store(true, Ordering::SeqCst);
+        for worker in &self.workers {
+            worker.thread().unpark();
+        }
         drop(self.stream.take());
         let current = std::thread::current().id();
         for worker in self.workers.drain(..) {
@@ -79,20 +82,18 @@ impl Drop for ActiveRecording {
     }
 }
 
-// Sleeps up to `duration` in 10 ms steps so releasing a recording joins workers promptly.
-// Returns `false` as soon as `stop` is set.
+// Release wakes both workers directly. A wake racing with park_timeout
+// leaves a token, and a spurious wake must not accelerate the audio polls.
 pub(super) fn sleep_unless_stopped(stop: &AtomicBool, duration: Duration) -> bool {
-    const STEP: Duration = Duration::from_millis(10);
-    let mut remaining = duration;
-    while !remaining.is_zero() {
-        if stop.load(Ordering::Relaxed) {
-            return false;
+    let deadline = Instant::now() + duration;
+    while !stop.load(Ordering::Acquire) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return true;
         }
-        let step = remaining.min(STEP);
-        std::thread::sleep(step);
-        remaining -= step;
+        std::thread::park_timeout(remaining);
     }
-    !stop.load(Ordering::Relaxed)
+    false
 }
 
 pub fn samples_to_ms(sample_count: usize) -> u64 {

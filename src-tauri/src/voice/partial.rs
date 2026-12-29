@@ -1,9 +1,9 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::capture::{lock_buffer, measure_speech_activity, CaptureBuffer};
+use super::capture::{lock_buffer, CaptureBuffer, LiveSpeechGate};
 use super::cleanup::postprocess_asr_text;
 use super::session::{sleep_unless_stopped, Phase};
 use super::{
@@ -17,8 +17,8 @@ use super::{
 //   - Until speech is detected, poll every 200 ms (speech gate costs ~1 ms at 5 s, ~14 ms at 60 s)
 //     so the first partial lands quickly without spinning the decoder on room silence.
 //   - After each decode, wait `clamp(2 * decode, 700 ms, 5 s)`: re-decoding the full buffer keeps
-//     earlier words intact (unlike a tail-window cap) while bounding decode duty to <= ~35% at any
-//     recording length on any CPU.
+//     earlier words intact (unlike a tail-window cap) while limiting decode duty to ~33% until the
+//     5 s cap. Slow devices and long recordings can exceed that share.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const MIN_PARTIAL_INTERVAL: Duration = Duration::from_millis(700);
 const MAX_PARTIAL_INTERVAL: Duration = Duration::from_secs(5);
@@ -49,14 +49,13 @@ pub(super) fn spawn(
     let manager = Arc::clone(manager);
     std::thread::spawn(move || {
         let mut wait = POLL_INTERVAL;
-        let mut last_decoded = 0_usize;
+        let mut audio = PartialAudio::default();
         while sleep_unless_stopped(&stop, wait) {
-            match run_once(&manager, generation, &buffer, &config, last_decoded) {
+            match run_once(&manager, generation, &buffer, &config, &mut audio, &stop) {
                 Step::Stop => return,
                 Step::PollSoon => wait = POLL_INTERVAL,
                 Step::Backoff => wait = MIN_PARTIAL_INTERVAL,
-                Step::Decoded { samples, decode } => {
-                    last_decoded = samples;
+                Step::Decoded(decode) => {
                     wait = next_interval(decode);
                 }
             }
@@ -70,7 +69,14 @@ enum Step {
     PollSoon,
     // Nothing new since the last decode, or a transient decode error: wait a full interval.
     Backoff,
-    Decoded { samples: usize, decode: Duration },
+    Decoded(Duration),
+}
+
+#[derive(Default)]
+struct PartialAudio {
+    samples: Vec<f32>,
+    gate: LiveSpeechGate,
+    last_decoded: usize,
 }
 
 fn run_once(
@@ -78,20 +84,30 @@ fn run_once(
     generation: u64,
     buffer: &Arc<Mutex<CaptureBuffer>>,
     config: &VoiceModelConfig,
-    last_decoded: usize,
+    audio: &mut PartialAudio,
+    stop: &AtomicBool,
 ) -> Step {
-    let samples = lock_buffer(buffer).snapshot();
-    if samples.len() < MIN_TRANSCRIBE_SAMPLES {
+    let end = lock_buffer(buffer).sample_count();
+    if end < MIN_TRANSCRIBE_SAMPLES {
         return Step::PollSoon;
     }
-    if samples.len() < last_decoded.saturating_add(MIN_NEW_SAMPLES) {
+    if end < audio.last_decoded + MIN_NEW_SAMPLES {
         return Step::Backoff;
     }
-    if !measure_speech_activity(&samples).is_speech {
+    // The stream only appends. release() drains it after this worker exits.
+    // Busy engines may need to retry the same audio, without a new allocation.
+    if audio.samples.len() < end {
+        audio.samples.reserve(end - audio.samples.len());
+        lock_buffer(buffer).copy_since(&mut audio.samples, end);
+    }
+    if !audio.gate.detect(&audio.samples) {
         return Step::PollSoon;
     }
+    if stop.load(Ordering::Acquire) {
+        return Step::Stop;
+    }
     let started = Instant::now();
-    let text = match manager.engine.try_transcribe(config, &samples) {
+    let text = match manager.engine.try_transcribe(config, &audio.samples) {
         Ok(Some(text)) => postprocess_asr_text(&text),
         Ok(None) => return Step::PollSoon,
         Err(_) => return Step::Backoff,
@@ -100,10 +116,8 @@ fn run_once(
     if !publish(manager, generation, buffer, text) {
         return Step::Stop;
     }
-    Step::Decoded {
-        samples: samples.len(),
-        decode,
-    }
+    audio.last_decoded = end;
+    Step::Decoded(decode)
 }
 
 // Stores and emits a changed partial only while this generation still owns `Recording`, so stale
@@ -138,4 +152,54 @@ pub(super) fn publish(
     };
     manager.emit(event);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voice::capture::measure_speech_activity;
+
+    #[test]
+    fn incremental_audio_matches_the_whole_recording_across_frame_boundaries() {
+        let mut buffer = CaptureBuffer::default();
+        let mut audio = PartialAudio::default();
+        let mut reference = Vec::new();
+        let mut heard = false;
+        for (i, length) in [
+            1599, 1, 2, 3199, 432, 9801, 640, 1120, 1600, 37, 0, 10000, 1,
+        ]
+        .into_iter()
+        .cycle()
+        .take(117)
+        .enumerate()
+        {
+            let level = if i % 7 == 2 { 0.19 } else { 0.001 };
+            let chunk = vec![level; length];
+            reference.extend_from_slice(&chunk);
+            buffer.push_samples(&chunk);
+            let end = buffer.sample_count();
+            buffer.copy_since(&mut audio.samples, end);
+            buffer.copy_since(&mut audio.samples, end);
+            assert_eq!(reference, audio.samples);
+            let expected = measure_speech_activity(&reference).is_speech;
+            assert_eq!(audio.gate.detect(&audio.samples), expected);
+            assert_eq!(audio.gate.detect(&audio.samples), expected);
+            heard |= expected;
+        }
+        assert!(heard);
+        assert_eq!(buffer.take_samples(), reference);
+    }
+
+    #[test]
+    fn late_samples_stay_out_of_the_current_poll() {
+        let mut buffer = CaptureBuffer::default();
+        buffer.push_samples(&[1.0, 2.0]);
+        let end = buffer.sample_count();
+        buffer.push_samples(&[3.0]);
+        let mut mirror = Vec::new();
+        buffer.copy_since(&mut mirror, end);
+        assert_eq!(mirror, [1.0, 2.0]);
+        buffer.copy_since(&mut mirror, buffer.sample_count());
+        assert_eq!(mirror, [1.0, 2.0, 3.0]);
+    }
 }
