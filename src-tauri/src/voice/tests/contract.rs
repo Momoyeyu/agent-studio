@@ -26,7 +26,28 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
             "status": "idle",
             "elapsedMs": 1_250,
             "level": 0.0,
+            "partialText": "",
             "error": { "code": "permission-denied", "message": "denied" },
+        })
+    );
+    let recording = serde_json::to_value(VoiceStateEvent {
+        session_id: Some("voice-1".into()),
+        status: crate::voice::VoiceStatus::Recording,
+        elapsed_ms: 900,
+        level: 0.5,
+        partial_text: "你好".into(),
+        error: None,
+    })
+    .expect("json");
+    assert_eq!(
+        recording,
+        serde_json::json!({
+            "sessionId": "voice-1",
+            "status": "recording",
+            "elapsedMs": 900,
+            "level": 0.5,
+            "partialText": "你好",
+            "error": null,
         })
     );
     let start = serde_json::to_value(VoiceStartResult {

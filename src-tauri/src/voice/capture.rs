@@ -43,6 +43,11 @@ impl CaptureBuffer {
         std::mem::take(&mut self.samples)
     }
 
+    // Copy for off-callback readers (live partial decode) so the audio callback never waits on ASR.
+    pub fn snapshot(&self) -> Vec<f32> {
+        self.samples.clone()
+    }
+
     pub fn sample_count(&self) -> usize {
         self.samples.len()
     }

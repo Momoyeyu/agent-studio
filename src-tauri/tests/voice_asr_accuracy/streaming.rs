@@ -1,0 +1,261 @@
+// Live partial transcription against the real bundled SenseVoiceSmall-int8 model. Feeds fixtures
+// and synthetic room noise into `VoiceManager` in 100 ms chunks; opens zero audio devices.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use agent_studio_lib::voice::capture::measure_speech_activity;
+use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
+use agent_studio_lib::voice::{
+    AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine, VoiceError,
+    VoiceManager, VoiceStateEvent, VoiceStatus,
+};
+
+use super::synth::{pink_noise, room_noise_cases};
+use super::wav::load_fixture_16k;
+use super::{normalize_for_compare, resolve_harness_env, EN_EXPECTED, ZH_EXPECTED};
+
+const CHUNK_SAMPLES: usize = DEFAULT_SAMPLE_RATE as usize / 10; // 100 ms
+
+// Pushes `samples` into `CaptureBuffer` in 100 ms chunks from a feeder thread, pausing `pace`
+// between chunks (100 ms = real time) and stopping when the stream handle is dropped.
+struct ChunkedCapture {
+    samples: Vec<f32>,
+    pace: Duration,
+    pushed: Arc<AtomicUsize>,
+}
+
+struct FeederStream {
+    stop: Arc<AtomicBool>,
+    feeder: Option<JoinHandle<()>>,
+}
+
+impl CaptureStream for FeederStream {}
+
+impl Drop for FeederStream {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(feeder) = self.feeder.take() {
+            let _ = feeder.join();
+        }
+    }
+}
+
+impl AudioCapture for ChunkedCapture {
+    fn start(
+        &self,
+        buffer: Arc<Mutex<CaptureBuffer>>,
+    ) -> Result<Box<dyn CaptureStream>, VoiceError> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let feeder_stop = Arc::clone(&stop);
+        let pushed = Arc::clone(&self.pushed);
+        let samples = self.samples.clone();
+        let pace = self.pace;
+        let feeder = std::thread::spawn(move || {
+            for chunk in samples.chunks(CHUNK_SAMPLES) {
+                if feeder_stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                buffer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push_samples(chunk);
+                pushed.fetch_add(chunk.len(), Ordering::SeqCst);
+                if !pace.is_zero() {
+                    std::thread::sleep(pace);
+                }
+            }
+        });
+        Ok(Box::new(FeederStream {
+            stop,
+            feeder: Some(feeder),
+        }))
+    }
+}
+
+struct LiveRun {
+    partials: Vec<(u64, String)>,
+    final_text: String,
+}
+
+fn run_live(engine: Arc<SenseVoiceEngine>, samples: Vec<f32>, pace: Duration) -> LiveRun {
+    let total = samples.len();
+    let pushed = Arc::new(AtomicUsize::new(0));
+    let manager = Arc::new(VoiceManager::new(
+        Arc::new(ChunkedCapture {
+            samples,
+            pace,
+            pushed: Arc::clone(&pushed),
+        }),
+        engine,
+    ));
+    let started_at = Instant::now();
+    let partials = Arc::new(Mutex::new(Vec::new()));
+    let sink_partials = Arc::clone(&partials);
+    manager.set_event_sink(Arc::new(move |event: VoiceStateEvent| {
+        if event.status != VoiceStatus::Recording || event.partial_text.is_empty() {
+            return;
+        }
+        let mut seen = sink_partials.lock().expect("partials");
+        let unchanged = seen
+            .last()
+            .is_some_and(|(_, text)| text == &event.partial_text);
+        if !unchanged {
+            let at_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+            seen.push((at_ms, event.partial_text));
+        }
+    }));
+
+    let started = manager.start().expect("start");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while pushed.load(Ordering::SeqCst) < total && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Let at least three 200 ms partial polls observe the fully fed buffer before stopping.
+    std::thread::sleep(Duration::from_millis(700));
+    let final_text = manager.stop(&started.session_id).expect("stop").text;
+    let partials = partials.lock().expect("partials").clone();
+    LiveRun {
+        partials,
+        final_text,
+    }
+}
+
+#[test]
+fn sensevoice_streams_live_partials_before_stop() {
+    let Some((_config, fixture_dir)) = resolve_harness_env() else {
+        return;
+    };
+    // One cold engine for zh (exercises background pre-warm), then reuse it warm for en.
+    let engine = Arc::new(SenseVoiceEngine::default());
+    for (name, expected) in [("zh.wav", ZH_EXPECTED), ("en.wav", EN_EXPECTED)] {
+        let clip = load_fixture_16k(&fixture_dir, name);
+        let clip_ms = (clip.len() * 1_000 / DEFAULT_SAMPLE_RATE as usize) as u64;
+        let run = run_live(Arc::clone(&engine), clip, Duration::from_millis(100));
+        println!("[{name}] live partials (clip {clip_ms} ms):");
+        for (at_ms, text) in &run.partials {
+            println!("  t={at_ms}ms {text:?}");
+        }
+        println!("  final: {:?}", run.final_text);
+        assert!(
+            run.partials.len() >= 2,
+            "{name}: expected live partials while recording, got {:?}",
+            run.partials
+        );
+        assert!(
+            run.partials[0].0 < clip_ms,
+            "{name}: first partial arrived only after the clip ended"
+        );
+        assert_eq!(
+            normalize_for_compare(&run.final_text),
+            normalize_for_compare(expected),
+            "{name}: final transcript regressed"
+        );
+    }
+
+    // Leading and trailing -45 dBFS room tone around quiet (-20 dB) speech, fed at 4x real time:
+    // the room tone must not emit partials, and speech must still stream and finish non-empty.
+    let mut padded = pink_noise(32_000, -45.0);
+    let zh_quiet: Vec<f32> = load_fixture_16k(&fixture_dir, "zh.wav")
+        .into_iter()
+        .map(|s| s * 0.1)
+        .collect();
+    padded.extend_from_slice(&zh_quiet);
+    padded.extend_from_slice(&pink_noise(32_000, -45.0));
+    let run = run_live(Arc::clone(&engine), padded, Duration::from_millis(25));
+    println!("[zh -20dB + 2s pink -45dBFS each side] live partials:");
+    for (at_ms, text) in &run.partials {
+        println!("  t={at_ms}ms {text:?}");
+    }
+    println!("  final: {:?}", run.final_text);
+    assert!(
+        !run.partials.is_empty(),
+        "quiet speech in room tone must stream"
+    );
+    assert!(!normalize_for_compare(&run.final_text).is_empty());
+}
+
+#[test]
+fn sensevoice_streams_zero_partials_for_room_noise() {
+    if resolve_harness_env().is_none() {
+        return;
+    }
+    let engine = Arc::new(SenseVoiceEngine::default());
+    // Silence plus the loudest white/pink/hum cases over both QA repro durations (3 s and 14 s).
+    let cases: Vec<(String, Vec<f32>)> = room_noise_cases()
+        .into_iter()
+        .filter(|(name, _)| {
+            name.contains("silence") || name.contains("-40") || name.contains("-30")
+        })
+        .collect();
+    assert_eq!(cases.len(), 14);
+    for (name, samples) in cases {
+        let run = run_live(Arc::clone(&engine), samples, Duration::ZERO);
+        println!(
+            "[{name}] partials={} final={:?}",
+            run.partials.len(),
+            run.final_text
+        );
+        assert!(
+            run.partials.is_empty(),
+            "{name}: room noise must stream zero partials, got {:?}",
+            run.partials
+        );
+        assert_eq!(run.final_text, "", "{name}: composer must stay empty");
+    }
+}
+
+#[test]
+fn partial_decode_latency_scales_with_buffer_length() {
+    let Some((config, fixture_dir)) = resolve_harness_env() else {
+        return;
+    };
+    let rate = DEFAULT_SAMPLE_RATE as usize;
+    let mut speech = load_fixture_16k(&fixture_dir, "zh.wav");
+    speech.extend_from_slice(&[0.0_f32; 4_800]);
+    speech.extend_from_slice(&load_fixture_16k(&fixture_dir, "en.wav"));
+    speech.extend_from_slice(&[0.0_f32; 4_800]);
+
+    // Time-to-first-partial cost with and without `start()`'s background pre-warm.
+    let cold = SenseVoiceEngine::default();
+    let t0 = Instant::now();
+    cold.try_transcribe(&config, &speech[..rate])
+        .expect("cold try_transcribe")
+        .expect("not busy");
+    let cold_ms = t0.elapsed().as_millis();
+    let t1 = Instant::now();
+    cold.try_transcribe(&config, &speech[..rate])
+        .expect("warm try_transcribe")
+        .expect("not busy");
+    let warm_ms = t1.elapsed().as_millis();
+    println!("[first-partial] without_prewarm_1s_ms={cold_ms} with_prewarm_1s_ms={warm_ms}");
+
+    for seconds in [5_usize, 15, 30, 60] {
+        let len = seconds * rate;
+        let mut clip = Vec::with_capacity(len);
+        while clip.len() < len {
+            let take = (len - clip.len()).min(speech.len());
+            clip.extend_from_slice(&speech[..take]);
+        }
+        assert!(measure_speech_activity(&clip).is_speech);
+        let started = Instant::now();
+        let text = cold
+            .try_transcribe(&config, &clip)
+            .expect("try_transcribe")
+            .expect("not busy");
+        let decode_ms = started.elapsed().as_millis() as u64;
+        // Mirrors `voice::partial::next_interval`: clamp(2 * decode, 700 ms, 5 s).
+        let interval_ms = (decode_ms * 2).clamp(700, 5_000);
+        let duty_pct = decode_ms * 100 / (decode_ms + interval_ms).max(1);
+        println!(
+            "[latency] buffer={seconds}s decode_ms={decode_ms} next_interval_ms={interval_ms} duty={duty_pct}% chars={}",
+            text.chars().count()
+        );
+        assert!(
+            decode_ms < (seconds as u64) * 1_000,
+            "{seconds}s decode must stay faster than real time"
+        );
+    }
+}

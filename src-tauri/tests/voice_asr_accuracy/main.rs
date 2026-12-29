@@ -19,6 +19,7 @@
 //             case concatenates `zh.wav` + 300 ms silence + `en.wav` in memory — concatenated
 //             bilingual audio, NOT naturally code-switched speech.
 
+mod streaming;
 mod synth;
 mod wav;
 

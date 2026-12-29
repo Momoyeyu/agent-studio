@@ -1,18 +1,17 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::capture::{lock_buffer, CaptureBuffer};
-use super::session::Phase;
+use super::session::{sleep_unless_stopped, Phase};
 use super::{VoiceError, VoiceManager, VoiceStateEvent, VoiceStatus};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
-const TICK_POLL_STEPS: u32 = 10;
 const MAX_RECORDING_MESSAGE: &str = "录音已达 120 秒上限";
 
 // Emits `recording` progress at ~10 Hz and owns off-RT-thread failure handling (stream errors and
-// the 120 s cap). Polls `stop` every 10 ms so releasing a recording joins promptly.
+// the 120 s cap).
 pub(super) fn spawn(
     manager: &Arc<VoiceManager>,
     generation: u64,
@@ -20,22 +19,18 @@ pub(super) fn spawn(
     stop: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
     let manager = Arc::clone(manager);
-    std::thread::spawn(move || loop {
-        for _ in 0..TICK_POLL_STEPS {
-            if stop.load(Ordering::Relaxed) {
+    std::thread::spawn(move || {
+        while sleep_unless_stopped(&stop, TICK_INTERVAL) {
+            if !tick(&manager, generation, &buffer) {
                 return;
             }
-            std::thread::sleep(TICK_INTERVAL / TICK_POLL_STEPS);
-        }
-        if !tick(&manager, generation, &buffer) {
-            return;
         }
     })
 }
 
 // One 100 ms progress tick. Returns `false` once the session left `Recording`.
 fn tick(manager: &VoiceManager, generation: u64, buffer: &Arc<Mutex<CaptureBuffer>>) -> bool {
-    let (session_id, elapsed_ms) = {
+    let (session_id, elapsed_ms, partial_text) = {
         let inner = manager.lock_inner();
         let Phase::Recording(recording) = &inner.phase else {
             return false;
@@ -43,7 +38,11 @@ fn tick(manager: &VoiceManager, generation: u64, buffer: &Arc<Mutex<CaptureBuffe
         if recording.generation != generation {
             return false;
         }
-        (recording.session_id.clone(), recording.elapsed_ms())
+        (
+            recording.session_id.clone(),
+            recording.elapsed_ms(),
+            recording.partial_text.clone(),
+        )
     };
     let (level, cap_reached, stream_error) = {
         let mut guard = lock_buffer(buffer);
@@ -60,6 +59,7 @@ fn tick(manager: &VoiceManager, generation: u64, buffer: &Arc<Mutex<CaptureBuffe
         status: VoiceStatus::Recording,
         elapsed_ms,
         level,
+        partial_text,
         error: None,
     });
     true
