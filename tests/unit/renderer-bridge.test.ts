@@ -129,6 +129,13 @@ const FROZEN_BRIDGE_MEMBERS = [
   'voiceStop',
   'voiceCancel',
   'onVoiceState',
+  'getLlmConfig',
+  'updateLlmConfig',
+  'testLlmConnection',
+  'getVoiceSettings',
+  'updateVoiceSettings',
+  'polishVoiceTranscript',
+  'cancelVoicePolish',
 ] as const
 
 const ON_MEMBERS = ['onNotificationNavigate', 'onOpenSettings', 'onEvent', 'onVoiceState'] as const
@@ -189,10 +196,10 @@ const createMinimalHostBridge = (
   },
 })
 
-describe('bridge 89-member parity & api.ts surface', () => {
-  it('exposes the exact 89-member AgentStudioBridge surface through StudioHostBridge', () => {
+describe('bridge 96-member parity & api.ts surface', () => {
+  it('exposes the exact 96-member AgentStudioBridge surface through StudioHostBridge', () => {
     expect(BRIDGE_TYPE_KEY_PARITY).toBe(true)
-    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(89)
+    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(96)
     const { bridgeApi } = createFakeBridgeApi('darwin')
     const bridge = createMinimalHostBridge(bridgeApi, 'darwin')
     expect(bridge.platform).toBe('darwin')
@@ -201,7 +208,7 @@ describe('bridge 89-member parity & api.ts surface', () => {
     expect(Object.keys(bridge.api).sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
   })
 
-  it('composes the real bootstrapTauriBridge api (67 RPC + 4 WS + 18 host) to the exact 89 keys', async () => {
+  it('composes the real bootstrapTauriBridge api (74 RPC + 4 WS + 18 host) to the exact 96 keys', async () => {
     const host = createTauriHost(
       (async (command: string) =>
         command === 'host_get_kernel_info'

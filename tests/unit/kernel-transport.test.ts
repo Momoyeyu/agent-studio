@@ -107,7 +107,7 @@ const createHarness = (
   return { transport, requests, fetchFn, timers, runNextTimer }
 }
 
-describe('kernel HTTP RPC mapping (67 methods)', () => {
+describe('kernel HTTP RPC mapping (74 methods)', () => {
   it('maps every HTTP member to its exact Kernel route and payload keys', async () => {
     const { transport, requests } = createHarness({ responder: () => ({ ok: true }) })
     const api = transport.api
@@ -385,8 +385,40 @@ describe('kernel HTTP RPC mapping (67 methods)', () => {
       ['listReports', () => api.listReports('t1'), 'report.list', { taskId: 't1' }],
       ['deleteReport', () => api.deleteReport('r1'), 'report.delete', { reportId: 'r1' }],
       ['markReportsRead', () => api.markReportsRead('t1'), 'report.markRead', { taskId: 't1' }],
+      ['getLlmConfig', () => api.getLlmConfig(), 'llm.getConfig', {}],
+      [
+        'updateLlmConfig',
+        () => api.updateLlmConfig({ base_url: 'http://127.0.0.1:11434/v1', api_key: null }),
+        'llm.updateConfig',
+        { base_url: 'http://127.0.0.1:11434/v1', api_key: null },
+      ],
+      [
+        'testLlmConnection',
+        () => api.testLlmConnection({ model: 'gpt-4o-mini' }),
+        'llm.testConnection',
+        { model: 'gpt-4o-mini' },
+      ],
+      ['getVoiceSettings', () => api.getVoiceSettings(), 'voice.getSettings', {}],
+      [
+        'updateVoiceSettings',
+        () => api.updateVoiceSettings({ polish_enabled: true }),
+        'voice.updateSettings',
+        { polish_enabled: true },
+      ],
+      [
+        'polishVoiceTranscript',
+        () => api.polishVoiceTranscript({ request_id: 'req-1', text: '嗯你好' }),
+        'voice.polish',
+        { request_id: 'req-1', text: '嗯你好' },
+      ],
+      [
+        'cancelVoicePolish',
+        () => api.cancelVoicePolish('req-1'),
+        'voice.cancelPolish',
+        { request_id: 'req-1' },
+      ],
     ]
-    expect(cases).toHaveLength(67)
+    expect(cases).toHaveLength(74)
     for (const [label, invoke, route, body] of cases) {
       requests.length = 0
       await invoke()
@@ -406,6 +438,13 @@ describe('kernel HTTP RPC mapping (67 methods)', () => {
       method: 'report.markRead',
       body: { taskId: 't1', readAt: 234 },
     })
+    requests.length = 0
+    const abort = new AbortController()
+    await api.polishVoiceTranscript({ request_id: 'req-2', text: '嗯你好' }, abort.signal)
+    expect(requests[0]?.init.signal).toBe(abort.signal)
+    requests.length = 0
+    await api.polishVoiceTranscript({ request_id: 'req-3', text: '嗯你好' })
+    expect(requests[0]?.init.signal).toBeUndefined()
   })
 
   it('preserves delivery and interrupt results including pasted_before_blocker', async () => {
@@ -682,7 +721,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 18 host members into the exact 89-member AgentStudioBridge surface', () => {
+  it('composes with the 18 host members into the exact 96-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -725,7 +764,7 @@ describe('kernel WebSocket client', () => {
       onVoiceState: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(89)
+    expect(Object.keys(composed)).toHaveLength(96)
     transport.dispose()
   })
 })

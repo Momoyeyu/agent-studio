@@ -16,6 +16,10 @@ import type {
   HandoffNodeResult,
   HandoffReturnInput,
   HandoffReturnResult,
+  LlmConfigPatch,
+  LlmConfigView,
+  LlmTestInput,
+  LlmTestResult,
   MessageDeliveryResult,
   MoveTaskInput,
   NativeCatalog,
@@ -51,6 +55,10 @@ import type {
   UpdateNodeSettingsInput,
   UpdateProjectInput,
   UserReport,
+  VoicePolishInput,
+  VoicePolishResult,
+  VoiceSettingsPatch,
+  VoiceSettingsView,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
 import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
@@ -167,6 +175,16 @@ export interface AgentStudioBridge {
   updateUiSettings: (settings: Partial<UiSettings>) => Promise<UiSettings>
   getNodeViews: () => Promise<NodeViewMap>
   setNodeView: (node_id: string, view: NodeViewKind | null) => Promise<NodeViewMap>
+  getLlmConfig: () => Promise<LlmConfigView>
+  updateLlmConfig: (patch: LlmConfigPatch) => Promise<LlmConfigView>
+  testLlmConnection: (input?: LlmTestInput) => Promise<LlmTestResult>
+  getVoiceSettings: () => Promise<VoiceSettingsView>
+  updateVoiceSettings: (patch: VoiceSettingsPatch) => Promise<VoiceSettingsView>
+  polishVoiceTranscript: (
+    input: VoicePolishInput,
+    signal?: AbortSignal
+  ) => Promise<VoicePolishResult>
+  cancelVoicePolish: (requestId: string) => Promise<{ cancelled: boolean }>
   subscribeChat: (node_id: string) => Promise<ChatSubscribeResult>
   unsubscribeChat: (node_id: string) => Promise<{ ok: boolean }>
   getChatHistory: (node_id: string, before_seq?: number, limit?: number) => Promise<ChatHistoryPage>

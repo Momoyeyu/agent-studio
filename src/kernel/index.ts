@@ -102,6 +102,7 @@ const createShutdown = (input: {
       input.recovery.stop()
       const disposingInstalls = input.service.cliInstaller?.dispose()
       disposeInspectionServices(input.service)
+      input.service.voicePolish.dispose()
       // Stop accepting new RPC/WS connections before tearing down PTYs.
       const closingServer = input.server.close()
       await input.pty.stopAll({ graceful: true, permanent: true })

@@ -13,6 +13,10 @@ import type {
   HandoffNodeResult,
   HandoffReturnInput,
   HandoffReturnResult,
+  LlmConfigPatch,
+  LlmConfigView,
+  LlmTestInput,
+  LlmTestResult,
   MessageDeliveryResult,
   MoveTaskInput,
   NativeCatalog,
@@ -46,10 +50,18 @@ import type {
   UpdateNodeSettingsInput,
   UpdateProjectInput,
   UserReport,
+  VoicePolishInput,
+  VoicePolishResult,
+  VoiceSettingsPatch,
+  VoiceSettingsView,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
 
-export type KernelRpcCall = <T>(method: string, body?: Record<string, unknown>) => Promise<T>
+export type KernelRpcCall = <T>(
+  method: string,
+  body?: Record<string, unknown>,
+  options?: { signal?: AbortSignal }
+) => Promise<T>
 
 /** Only these 3 validated recovery fields reach Kernel via `settings.update`. */
 export const pickRecoverySettings = (
@@ -211,8 +223,22 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
     call<void>('report.markRead', readAt === undefined ? { taskId } : { taskId, readAt }),
 })
 
+const createLlmVoiceApi = (call: KernelRpcCall) => ({
+  getLlmConfig: () => call<LlmConfigView>('llm.getConfig', {}),
+  updateLlmConfig: (patch: LlmConfigPatch) => call<LlmConfigView>('llm.updateConfig', { ...patch }),
+  testLlmConnection: (input?: LlmTestInput) =>
+    call<LlmTestResult>('llm.testConnection', { ...input }),
+  getVoiceSettings: () => call<VoiceSettingsView>('voice.getSettings', {}),
+  updateVoiceSettings: (patch: VoiceSettingsPatch) =>
+    call<VoiceSettingsView>('voice.updateSettings', { ...patch }),
+  polishVoiceTranscript: (input: VoicePolishInput, signal?: AbortSignal) =>
+    call<VoicePolishResult>('voice.polish', { ...input }, signal ? { signal } : undefined),
+  cancelVoicePolish: (requestId: string) =>
+    call<{ cancelled: boolean }>('voice.cancelPolish', { request_id: requestId }),
+})
+
 /**
- * The 67 Kernel HTTP RPC members of `AgentStudioBridge` (66 pass-through routes + whitelisted
+ * The 74 Kernel HTTP RPC members of `AgentStudioBridge` (73 pass-through routes + whitelisted
  * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
  * Kernel control RPC contract exactly; reports keep camelCase keys.
  */
@@ -223,4 +249,5 @@ export const createKernelHttpApi = (deps: KernelHttpApiDeps) => ({
   ...createSettingsApi(deps),
   ...createChatDiffApi(deps.call),
   ...createRecoveryReportApi(deps.call),
+  ...createLlmVoiceApi(deps.call),
 })

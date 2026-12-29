@@ -78,6 +78,7 @@ import {
   MAX_USER_REPORT_TITLE_LENGTH,
   markReportsRead,
 } from './user-reports.ts'
+import { VoicePolishService } from './voice-polish/voice-polish-service.ts'
 import type { WakeDelivery } from './wake-delivery.ts'
 import { cleanupManagedWorktrees } from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
@@ -91,6 +92,7 @@ export class StudioService {
   private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
   private fallbackHandoffs: HandoffCoordinator | null = null
+  private fallbackVoicePolish: VoicePolishService | null = null
   private readonly removals: TaskRemoval
 
   constructor(
@@ -134,6 +136,13 @@ export class StudioService {
 
   private get wakeDelivery(): WakeDelivery {
     return this.pty.wakes
+  }
+
+  get voicePolish(): VoicePolishService {
+    if (!this.fallbackVoicePolish) {
+      this.fallbackVoicePolish = new VoicePolishService({ db: this.db })
+    }
+    return this.fallbackVoicePolish
   }
 
   private get handoffCoordinator(): HandoffCoordinator {
