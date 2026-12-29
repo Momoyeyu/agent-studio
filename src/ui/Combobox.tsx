@@ -30,9 +30,9 @@ export const Combobox = ({
   placeholder,
   disabled = false,
   allowCustom = true,
-  customTag = 'custom',
-  emptyMessage = 'No matches',
-  countLabel = 'options',
+  customTag = '自定义',
+  emptyMessage = '没有匹配项',
+  countLabel = '项',
   'aria-label': ariaLabel,
   className,
   ref,
@@ -99,7 +99,7 @@ export const Combobox = ({
       <button
         type="button"
         tabIndex={-1}
-        aria-label="Toggle suggestions"
+        aria-label={ariaLabel ? `展开或收起${ariaLabel}选项` : '展开或收起选项'}
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
         onClick={ctrl.handleToggleClick}

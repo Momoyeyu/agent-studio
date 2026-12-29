@@ -263,8 +263,7 @@ export const ModelCombobox = ({
         options={options}
         disabled={disabled}
         allowCustom
-        customTag="custom"
-        countLabel="models"
+        countLabel="个模型"
         emptyMessage="输入自定义模型 ID"
       />
       <ModelMismatchWarning message={mismatchWarning} className="mt-1.5" />

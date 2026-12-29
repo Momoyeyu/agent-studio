@@ -36,7 +36,7 @@ const useRenameDraft = () => {
 const focusRenameInput = (tree: HTMLDivElement | null, nodeId: string) => {
   requestAnimationFrame(() => {
     const input = tree?.querySelector<HTMLInputElement>(
-      `[data-node-id="${nodeId}"] input[aria-label="Rename"]`
+      `[data-node-id="${nodeId}"] input[data-tree-rename]`
     )
     input?.focus({ preventScroll: true })
     input?.select()

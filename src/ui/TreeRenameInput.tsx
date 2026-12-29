@@ -62,7 +62,8 @@ export const TreeRenameInput = ({ value, onChange, onCommit, onCancel }: TreeRen
       // biome-ignore lint/a11y/noAutofocus: inline tree rename requires immediate focus
       autoFocus
       draggable={false}
-      aria-label="Rename"
+      aria-label="重命名"
+      data-tree-rename=""
       value={value}
       onChange={(e) => onChange?.(e.target.value)}
       onPointerDown={(e) => e.stopPropagation()}

@@ -141,7 +141,7 @@ export const ComboboxListbox = ({
     <div
       id={listId}
       role="listbox"
-      aria-label={ariaLabel ? `${ariaLabel} suggestions` : 'Suggestions'}
+      aria-label={ariaLabel ? `${ariaLabel}选项` : '可选项'}
       className={cn(
         'absolute right-0 left-0 z-[80] flex max-h-[300px] flex-col overflow-hidden rounded-[var(--as-radius-md)] border border-line bg-elevated shadow-popover motion-safe:animate-fade-in',
         dropUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
@@ -168,7 +168,7 @@ export const ComboboxListbox = ({
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-panel/60 px-3 py-2 text-[12px] text-faint select-none">
         <span className="truncate">
           {isFiltering ? `${matchedCount} / ${optionsCount}` : optionsCount} {countLabel}
-          {allowCustom ? ' · type any custom ID' : ''}
+          {allowCustom ? ' · 可自定义' : ''}
         </span>
         <span aria-hidden="true" className="shrink-0 text-[11px] text-faint">
           ↑↓ · ↵

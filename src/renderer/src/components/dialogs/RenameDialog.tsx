@@ -40,6 +40,7 @@ export const RenameDialog = ({
   return (
     <Modal
       open
+      focusFormOnOpen
       onOpenChange={(v) => !v && onClose()}
       title={title}
       footer={
@@ -57,7 +58,6 @@ export const RenameDialog = ({
         <Field label="名称" htmlFor={inputId} error={error}>
           <Input
             id={inputId}
-            autoFocus
             placeholder="名称"
             value={value}
             onFocus={(e) => e.currentTarget.select()}

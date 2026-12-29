@@ -77,8 +77,7 @@ export const NativeLaunchFields = ({
             options={(known?.values ?? []).map((value) => ({ value, tag: sourceTag }))}
             disabled={disabled}
             allowCustom
-            customTag="custom"
-            countLabel="levels"
+            countLabel="个等级"
             emptyMessage="输入推理强度，提交时校验"
           />
         </Field>
