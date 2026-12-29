@@ -27,8 +27,10 @@ import {
   rotateBackups,
   sha256File,
   shouldCreateBackup,
+  tightenBackupDirPermissions,
   writeBackupRecord,
 } from './db-backup.ts'
+import { chmodBestEffortSync } from './file-permissions.ts'
 import { renameWithRetrySync } from './paths.ts'
 
 export type GuardianErrorCode = 'backup_failed' | 'db_corrupt'
@@ -198,13 +200,17 @@ const restoreFromBackup = (
   try {
     // Stage the replacement copy first so a copy failure leaves the corrupt scene untouched.
     copyFileSync(backup.path, staged)
-    mkdirSync(backupsDir, { recursive: true })
+    chmodBestEffortSync(staged, 0o600)
+    mkdirSync(backupsDir, { recursive: true, mode: 0o700 })
     corruptBase = nextCorruptBase(backupsDir, now)
     renameWithRetrySync(dbFile, corruptBase)
     for (const suffix of ['-wal', '-shm']) {
       if (!existsSync(`${dbFile}${suffix}`)) continue
       renameWithRetrySync(`${dbFile}${suffix}`, `${corruptBase}${suffix}`)
       movedSidecars.push(suffix)
+    }
+    for (const suffix of ['', '-wal', '-shm']) {
+      chmodBestEffortSync(`${corruptBase}${suffix}`, 0o600)
     }
     renameWithRetrySync(staged, dbFile)
     isInstalled = true
@@ -235,12 +241,14 @@ const createOnlineBackup = (
   const tmpName = `.tmp-${process.pid}-${randomBytes(4).toString('hex')}.db`
   let finalName: string | null = null
   try {
-    mkdirSync(backupsDir, { recursive: true })
+    mkdirSync(backupsDir, { recursive: true, mode: 0o700 })
     const previous = readLastBackupRecord(backupsDir)
     const schemaVersion = readSchemaVersion(sourceDb)
     const fileName = nextBackupFileName(backupsDir, now, previous?.app_version, version.appVersion)
     const tmpPath = join(backupsDir, tmpName)
     sourceDb.prepare('VACUUM INTO ?').run(tmpPath)
+    // Tighten before rename so the published backup .db is never visible as 0644.
+    chmodBestEffortSync(tmpPath, 0o600)
     let counts = { tasks: 0, nodes: 0, messages: 0, reports: 0 }
     let checkDb: DatabaseSync | null = null
     try {
@@ -303,6 +311,7 @@ export const guardDatabaseBeforeOpen = (dbPath: string): GuardianResult => {
   if (existingDbSize(dbPath) <= 0) return {}
   const dbFile = resolve(dbPath)
   const backupsDir = join(dirname(dbFile), 'backups')
+  tightenBackupDirPermissions(backupsDir)
   const now = Date.now()
 
   let scratch: { dir: string; db: DatabaseSync } | null = null
