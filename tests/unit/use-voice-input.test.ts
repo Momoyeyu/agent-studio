@@ -64,7 +64,15 @@ vi.mock('../../src/renderer/src/components/chat/voice-input-controller.ts', asyn
   }
 })
 
-import { useVoiceInput } from '../../src/renderer/src/components/chat/use-voice-input.ts'
+// Non-literal specifier: `tsconfig.node.json` has no `@/ui` alias, so TS must not resolve it.
+const useVoiceInputSpecifier = '../../src/renderer/src/components/chat/use-voice-input.ts'
+const { useVoiceInput } = (await import(useVoiceInputSpecifier)) as {
+  useVoiceInput: (options: {
+    nodeId: string
+    disabled: boolean
+    composerRef: { current: null }
+  }) => unknown
+}
 
 type KeyListener = (event: unknown) => void
 
