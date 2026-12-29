@@ -1,13 +1,17 @@
-import type {
-  VoiceError,
-  VoiceErrorCode,
-  VoiceStateEvent,
-  VoiceStatus,
-} from '../../../../shared/voice.ts'
+import type { VoiceStateEvent, VoiceStatus } from '../../../../shared/voice.ts'
 import type { AgentStudioBridge } from '../../bridge/host-bridge.ts'
 import { parseVoiceError } from '../../bridge/tauri-host.ts'
 import { type ImeKeyEventLike, isImeComposingKey } from '../ime-guard.ts'
+import {
+  createVoiceSessionState,
+  reportVoiceError,
+  type VoiceSessionState,
+  type VoiceStartAttempt,
+  type VoiceToastSink,
+} from './voice-input-lifetime.ts'
 import { runVoicePolish, type VoicePolishRunnerDeps } from './voice-polish-runner.ts'
+
+export { type VoiceToastSink, voiceErrorToast } from './voice-input-lifetime.ts'
 
 /** Local UI phase: `starting` covers the async gap before `host_voice_start` resolves. */
 export type VoiceInputPhase = VoiceStatus | 'starting' | 'polishing'
@@ -24,11 +28,6 @@ export type VoiceBridge = Pick<
   AgentStudioBridge,
   'voiceGetState' | 'voiceStart' | 'voiceStop' | 'voiceCancel' | 'onVoiceState'
 >
-
-export interface VoiceToastSink {
-  info: (message: string) => unknown
-  error: (message: string) => unknown
-}
 
 export interface VoiceInputDeps<TRange> {
   bridge: VoiceBridge
@@ -52,31 +51,7 @@ export interface VoiceEscapeEvent extends ImeKeyEventLike {
 
 const IDLE_SNAPSHOT: VoiceInputSnapshot = { phase: 'idle', elapsedMs: 0, level: 0, partialText: '' }
 
-const GENERIC_ENGINE_FAILURE = '语音识别失败，请重试'
-
-const VOICE_ERROR_COPY: Record<Exclude<VoiceErrorCode, 'busy' | 'engine-failed'>, string> = {
-  'permission-denied': '麦克风权限未开启，请在系统设置中允许访问麦克风',
-  'no-input-device': '未检测到可用的麦克风',
-  'model-missing': '语音模型缺失，请重新安装或更新应用',
-}
-
-// Placeholder strings produced by `parseVoiceError` when the host sent no user-facing text.
-const INTERNAL_ERROR_MESSAGES = new Set(['engine-failed', 'Voice input failed'])
-
 export const EMPTY_TRANSCRIPT_TOAST = '没有识别到语音内容'
-
-/** Concise Chinese toast copy for a frozen `VoiceError`; `engine-failed` prefers a host message. */
-export const voiceErrorToast = (
-  error: VoiceError
-): { variant: 'info' | 'error'; message: string } => {
-  if (error.code === 'busy') return { variant: 'info', message: '正在录音中' }
-  if (error.code === 'engine-failed') {
-    const hostMessage = error.message.trim()
-    const useFallback = !hostMessage || INTERNAL_ERROR_MESSAGES.has(hostMessage)
-    return { variant: 'error', message: useFallback ? GENERIC_ENGINE_FAILURE : hostMessage }
-  }
-  return { variant: 'error', message: VOICE_ERROR_COPY[error.code] }
-}
 
 /** Compact `m:ss` elapsed label for the recording pill. */
 export const formatVoiceElapsed = (elapsedMs: number): string => {
@@ -106,16 +81,6 @@ export const shouldSkipPolishOnEscape = (
   !context.overlayOpen &&
   isEscapeKey(event) &&
   !(event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)
-
-interface VoiceSessionState<TRange> {
-  caret: TRange | null
-  starting: boolean
-  cancelOnStart: boolean
-  stopping: boolean
-  disposed: boolean
-  generation: number
-  skipPolish: (() => void) | null
-}
 
 const createVoiceStore = () => {
   let snapshot: VoiceInputSnapshot = IDLE_SNAPSHOT
@@ -172,6 +137,11 @@ const resetVoice = <TRange>(
   store: VoiceStore,
   session: VoiceSessionState<TRange>
 ) => {
+  session.revision += 1
+  session.lastEndedId = store.getSessionId() ?? session.lastEndedId
+  store.setSessionId(null)
+  session.startAttempt = null
+  session.stopping = false
   clearPartial(deps)
   session.caret = null
   store.emit(IDLE_SNAPSHOT)
@@ -181,12 +151,6 @@ const resetVoice = <TRange>(
 // long dictation) so the composer never blanks, and finalize replaces the span at its DOM position.
 const emitPendingPhase = (store: VoiceStore, phase: 'transcribing' | 'polishing') => {
   store.emit({ ...store.getSnapshot(), phase, level: 0, partialText: '' })
-}
-
-const reportVoiceError = (toast: VoiceToastSink, error: VoiceError) => {
-  const { variant, message } = voiceErrorToast(error)
-  if (variant === 'info') toast.info(message)
-  else toast.error(message)
 }
 
 const cancelHostSession = (bridge: VoiceBridge, id: string) => {
@@ -199,68 +163,39 @@ const applyHostState = <TRange>(
   session: VoiceSessionState<TRange>,
   event: VoiceStateEvent
 ) => {
-  if (session.disposed || session.cancelOnStart) return
+  // A local stop owns both the final transcript and its error. The native
+  // idle event is emitted before the command settles, sometimes by seconds.
+  if (session.disposed || session.stopping) return
   const activeId = store.getSessionId()
-  if (activeId && event.sessionId && event.sessionId !== activeId) return
-  if (event.error) {
-    clearPartial(deps)
-    reportVoiceError(deps.toast, event.error)
-  }
-  if (session.stopping) return
-  if (event.status === 'recording') {
-    store.setSessionId(event.sessionId ?? activeId)
-    syncPartial(deps, store, session, event.partialText)
-    store.emit({
-      phase: 'recording',
-      elapsedMs: event.elapsedMs,
-      level: event.level,
-      partialText: event.partialText,
-    })
+  const attempt = session.startAttempt
+  if (!activeId && !attempt) {
+    // Only mount hydration can adopt a recording without a local Start.
+    if (event.status === 'idle') session.revision += 1
     return
   }
+  if (activeId && event.sessionId && event.sessionId !== activeId) return
+  if (!activeId && event.sessionId && event.sessionId === session.lastEndedId) return
+  if (attempt && event.sessionId) {
+    attempt.sessionId = event.sessionId
+    store.setSessionId(event.sessionId)
+  }
+  if (event.status === 'idle' || event.error) {
+    resetVoice(deps, store, session)
+    if (event.error) reportVoiceError(deps.toast, event.error)
+    return
+  }
+  if (attempt?.stopRequested) return
   if (event.status === 'transcribing') {
     emitPendingPhase(store, 'transcribing')
     return
   }
-  if (session.starting) return
-  store.setSessionId(null)
-  resetVoice(deps, store, session)
-}
-
-const runVoiceStart = async <TRange>(
-  deps: VoiceInputDeps<TRange>,
-  store: VoiceStore,
-  session: VoiceSessionState<TRange>
-) => {
-  const busy = session.starting || session.stopping || store.getSessionId()
-  if (session.disposed || busy || store.getSnapshot().phase !== 'idle' || deps.isDisabled()) return
-  session.starting = true
-  session.cancelOnStart = false
-  session.caret = deps.captureCaret()
-  store.emit({ phase: 'starting', elapsedMs: 0, level: 0, partialText: '' })
-  try {
-    const { sessionId } = await deps.bridge.voiceStart()
-    session.starting = false
-    if (session.disposed || session.cancelOnStart) {
-      session.cancelOnStart = false
-      cancelHostSession(deps.bridge, sessionId)
-      return
-    }
-    const priorId = store.getSessionId()
-    store.setSessionId(sessionId)
-    if (priorId && priorId !== sessionId) {
-      clearPartial(deps)
-      store.emit({ phase: 'recording', elapsedMs: 0, level: 0, partialText: '' })
-      return
-    }
-    store.emit({ ...store.getSnapshot(), phase: 'recording', elapsedMs: 0, level: 0 })
-  } catch (err) {
-    session.starting = false
-    session.cancelOnStart = false
-    if (session.disposed) return
-    resetVoice(deps, store, session)
-    reportVoiceError(deps.toast, parseVoiceError(err))
-  }
+  syncPartial(deps, store, session, event.partialText)
+  store.emit({
+    phase: 'recording',
+    elapsedMs: event.elapsedMs,
+    level: event.level,
+    partialText: event.partialText,
+  })
 }
 
 const runVoiceStop = async <TRange>(
@@ -269,14 +204,13 @@ const runVoiceStop = async <TRange>(
   session: VoiceSessionState<TRange>
 ) => {
   const activeId = store.getSessionId()
-  const { generation } = session
+  const { revision } = session
   if (session.disposed || session.stopping || !activeId) return
-  if (store.getSnapshot().phase !== 'recording') return
   session.stopping = true
   emitPendingPhase(store, 'transcribing')
   try {
     const transcript = await deps.bridge.voiceStop(activeId)
-    if (session.disposed || session.generation !== generation) return
+    if (session.disposed || session.revision !== revision) return
     if (!transcript.text.trim()) {
       deps.toast.info(EMPTY_TRANSCRIPT_TOAST)
       return
@@ -288,18 +222,49 @@ const runVoiceStop = async <TRange>(
       session.skipPolish = handle.skip
       text = await handle.promise
       if (session.skipPolish === handle.skip) session.skipPolish = null
-      if (session.disposed || session.generation !== generation) return
+      if (session.disposed || session.revision !== revision) return
     }
     deps.insertTranscript(text, session.caret)
   } catch (err) {
-    if (session.disposed || session.generation !== generation) return
+    if (session.disposed || session.revision !== revision) return
     reportVoiceError(deps.toast, parseVoiceError(err))
   } finally {
-    if (session.generation === generation) {
-      session.stopping = false
-      store.setSessionId(null)
-      if (!session.disposed) resetVoice(deps, store, session)
+    if (session.revision === revision) resetVoice(deps, store, session)
+  }
+}
+
+const runVoiceStart = async <TRange>(
+  deps: VoiceInputDeps<TRange>,
+  store: VoiceStore,
+  session: VoiceSessionState<TRange>
+) => {
+  if (session.disposed || store.getSnapshot().phase !== 'idle' || deps.isDisabled()) return
+  const attempt: VoiceStartAttempt = { sessionId: null, stopRequested: false }
+  session.startAttempt = attempt
+  session.revision += 1
+  session.caret = deps.captureCaret()
+  store.emit({ ...IDLE_SNAPSHOT, phase: 'starting' })
+  try {
+    const { sessionId } = await deps.bridge.voiceStart()
+    if (session.startAttempt !== attempt) {
+      // A known id was already cancelled or ended. A newly revealed id still needs releasing.
+      if (attempt.sessionId !== sessionId) cancelHostSession(deps.bridge, sessionId)
+      return
     }
+    session.startAttempt = null
+    store.setSessionId(sessionId)
+    if (attempt.stopRequested) {
+      void runVoiceStop(deps, store, session)
+      return
+    }
+    if (attempt.sessionId !== sessionId) {
+      if (attempt.sessionId) clearPartial(deps)
+      store.emit({ ...IDLE_SNAPSHOT, phase: 'recording' })
+    }
+  } catch (err) {
+    if (session.startAttempt !== attempt) return
+    resetVoice(deps, store, session)
+    reportVoiceError(deps.toast, parseVoiceError(err))
   }
 }
 
@@ -308,17 +273,11 @@ const cancelVoiceSession = <TRange>(
   store: VoiceStore,
   session: VoiceSessionState<TRange>
 ) => {
-  if (session.disposed) return
-  if (session.starting) {
-    session.cancelOnStart = true
-    resetVoice(deps, store, session)
-    return
-  }
+  if (session.disposed || session.stopping) return
   const activeId = store.getSessionId()
-  if (!activeId || session.stopping) return
-  store.setSessionId(null)
-  cancelHostSession(deps.bridge, activeId)
+  if (!activeId && !session.startAttempt) return
   resetVoice(deps, store, session)
+  if (activeId) cancelHostSession(deps.bridge, activeId)
 }
 
 const hydrateVoiceState = async <TRange>(
@@ -326,20 +285,15 @@ const hydrateVoiceState = async <TRange>(
   store: VoiceStore,
   session: VoiceSessionState<TRange>
 ) => {
+  const { revision } = session
   try {
     const state = await deps.bridge.voiceGetState()
-    const busy = session.starting || session.stopping || store.getSessionId()
-    if (session.disposed || busy || state.status === 'idle') return
-    const partialText = state.status === 'recording' ? state.partialText : ''
+    if (session.disposed || session.revision !== revision) return
+    if (state.status === 'idle' || !state.sessionId || state.sessionId === session.lastEndedId)
+      return
+    if (session.startAttempt || store.getSessionId()) return
     store.setSessionId(state.sessionId)
-    if (partialText) deps.setPartialText(partialText, session.caret)
-    store.emit({
-      phase: state.status,
-      elapsedMs: state.elapsedMs,
-      level: state.level,
-      partialText,
-    })
-    if (state.error) reportVoiceError(deps.toast, state.error)
+    applyHostState(deps, store, session, state)
   } catch {
     // Host voice commands are unavailable (e.g. non-Tauri preview); stay idle.
   }
@@ -352,15 +306,7 @@ const hydrateVoiceState = async <TRange>(
  */
 export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>) => {
   const store = createVoiceStore()
-  const session: VoiceSessionState<TRange> = {
-    caret: null,
-    starting: false,
-    cancelOnStart: false,
-    stopping: false,
-    disposed: false,
-    generation: 0,
-    skipPolish: null,
-  }
+  const session = createVoiceSessionState<TRange>()
   let unsubscribe: (() => void) | null = null
 
   return {
@@ -373,22 +319,25 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
     },
     dispose: () => {
       session.disposed = true
-      session.generation += 1
-      session.stopping = false
       session.skipPolish?.()
       session.skipPolish = null
       unsubscribe?.()
       unsubscribe = null
-      if (session.starting) session.cancelOnStart = true
       const activeId = store.getSessionId()
-      store.setSessionId(null)
       if (activeId) cancelHostSession(deps.bridge, activeId)
       resetVoice(deps, store, session)
     },
     toggle: () => {
       const { phase } = store.getSnapshot()
-      if (phase === 'recording') void runVoiceStop(deps, store, session)
-      else if (phase === 'idle') void runVoiceStart(deps, store, session)
+      if (phase === 'idle') return void runVoiceStart(deps, store, session)
+      if (phase !== 'recording') return
+      // An early recording event does not mean the device can be stopped yet.
+      if (session.startAttempt) {
+        session.startAttempt.stopRequested = true
+        emitPendingPhase(store, 'transcribing')
+        return
+      }
+      void runVoiceStop(deps, store, session)
     },
     cancel: () => cancelVoiceSession(deps, store, session),
     skipPolish: () => session.skipPolish?.(),
