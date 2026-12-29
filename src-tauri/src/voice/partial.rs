@@ -4,10 +4,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::capture::{lock_buffer, measure_speech_activity, CaptureBuffer};
+use super::cleanup::postprocess_asr_text;
 use super::session::{sleep_unless_stopped, Phase};
 use super::{
-    drop_punctuation_only, VoiceEngine, VoiceManager, VoiceModelConfig, VoiceStateEvent,
-    VoiceStatus, MIN_TRANSCRIBE_SAMPLES,
+    VoiceEngine, VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
+    MIN_TRANSCRIBE_SAMPLES,
 };
 
 // Live partial cadence, measured by `tests/voice_asr_accuracy` against the bundled
@@ -91,7 +92,7 @@ fn run_once(
     }
     let started = Instant::now();
     let text = match manager.engine.try_transcribe(config, &samples) {
-        Ok(Some(text)) => drop_punctuation_only(text),
+        Ok(Some(text)) => postprocess_asr_text(&text),
         Ok(None) => return Step::PollSoon,
         Err(_) => return Step::Backoff,
     };

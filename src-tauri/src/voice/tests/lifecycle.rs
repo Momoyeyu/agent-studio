@@ -256,7 +256,7 @@ fn speech_gate_enforces_frame_level_and_dynamic_range() {
 #[test]
 fn punctuation_only_transcripts_are_dropped() {
     let speech = two_level_buffer(-50.0, -20.0);
-    for raw in [".", "。", " ,?!… ", ""] {
+    for raw in [".", "。", " ,?!… ", "嗯，。", ""] {
         let (transcript, calls) = stop_with_engine(&speech, FakeEngine::ok(raw));
         assert_eq!(calls, 1);
         assert_eq!(
@@ -264,7 +264,7 @@ fn punctuation_only_transcripts_are_dropped() {
             "punctuation-only {raw:?} must be empty"
         );
     }
-    for raw in ["嗯。", "OK", "50"] {
+    for raw in ["好的。", "嗯", "OK", "50"] {
         let (transcript, calls) = stop_with_engine(&speech, FakeEngine::ok(raw));
         assert_eq!(calls, 1);
         assert_eq!(transcript.text, raw);
