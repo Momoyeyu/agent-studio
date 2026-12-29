@@ -24,6 +24,25 @@ const IDLE_STATE: VoiceStateEvent = {
   error: null,
 }
 
+const PARTIAL_TEXT_CASES: readonly (readonly [VoiceStateEvent['status'], unknown, string])[] = [
+  ['recording', '你好世界', '你好世界'],
+  ['recording', '  你好 世界  ', '  你好 世界  '],
+  ['recording', '', ''],
+  ['transcribing', '你好世界', ''],
+  ['idle', 'stale partial', ''],
+  ['recording', 42, ''],
+  ['recording', null, ''],
+  ['recording', undefined, ''],
+  ['recording', {}, ''],
+  ['recording', ['a'], ''],
+  ['recording', true, ''],
+]
+
+const partialPayload = (status: VoiceStateEvent['status'], partialText: unknown) => {
+  const base = { sessionId: 's-p', status, elapsedMs: 250, level: 0.3, error: null }
+  return partialText === undefined ? base : { ...base, partialText }
+}
+
 const createCommands = (
   responder: (command: string, args?: Record<string, unknown>) => unknown = () => undefined
 ) => {
@@ -170,6 +189,13 @@ describe('createVoiceCommands', () => {
     }
     const failing = createCommands(() => Promise.reject({ code: 'engine-failed', message: 'down' }))
     expect(await failing.commands.voiceGetState()).toEqual(IDLE_STATE)
+  })
+
+  it('voiceGetState keeps partialText verbatim only while recording', async () => {
+    for (const [status, partialText, expected] of PARTIAL_TEXT_CASES) {
+      const { commands } = createCommands(() => partialPayload(status, partialText))
+      expect(await commands.voiceGetState()).toMatchObject({ status, partialText: expected })
+    }
   })
 
   it('voiceStart invokes host_voice_start and returns { sessionId }', async () => {
@@ -337,6 +363,18 @@ describe('listenVoiceState', () => {
       partialText: '',
       error: { code: 'engine-failed', message: 'engine crashed' },
     })
+  })
+
+  it('forwards partialText verbatim only while recording', async () => {
+    const { listen, listeners } = createListener()
+    const handler = vi.fn<(event: VoiceStateEvent) => void>()
+    await listenVoiceState(listen)(handler)
+    const emit = listeners.get('host://voice-state')
+    for (const [status, partialText, expected] of PARTIAL_TEXT_CASES) {
+      emit?.({ payload: partialPayload(status, partialText) })
+      expect(handler.mock.lastCall?.[0]).toMatchObject({ status, partialText: expected })
+    }
+    expect(handler).toHaveBeenCalledTimes(PARTIAL_TEXT_CASES.length)
   })
 
   it('drops malformed payloads without calling the handler', async () => {

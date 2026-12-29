@@ -60,6 +60,7 @@ const createHarness = (options: { disabled?: boolean; caret?: FakeCaret | null }
     }),
   }
   const inserted: Array<{ text: string; caret: FakeCaret | null }> = []
+  const partials: Array<{ text: string; caret: FakeCaret | null }> = []
   const toast = { info: vi.fn(), error: vi.fn() }
   const send = vi.fn()
   const caret = options.caret === undefined ? { id: 'caret-1' } : options.caret
@@ -68,12 +69,14 @@ const createHarness = (options: { disabled?: boolean; caret?: FakeCaret | null }
     isDisabled: () => Boolean(options.disabled),
     captureCaret: () => caret,
     insertTranscript: (text, saved) => inserted.push({ text, caret: saved }),
+    setPartialText: (text, saved) => partials.push({ text, caret: saved }),
     toast,
   })
   return {
     bridge,
     controller,
     inserted,
+    partials,
     toast,
     send,
     unsubscribe,
@@ -98,7 +101,12 @@ describe('voice input controller', () => {
     expect(h.controller.getSnapshot().phase).toBe('recording')
 
     h.emit(idleState({ sessionId: 'vs-1', status: 'recording', elapsedMs: 7000, level: 0.6 }))
-    expect(h.controller.getSnapshot()).toEqual({ phase: 'recording', elapsedMs: 7000, level: 0.6 })
+    expect(h.controller.getSnapshot()).toEqual({
+      phase: 'recording',
+      elapsedMs: 7000,
+      level: 0.6,
+      partialText: '',
+    })
 
     h.controller.toggle()
     expect(h.controller.getSnapshot().phase).toBe('transcribing')
@@ -257,10 +265,191 @@ describe('voice input controller', () => {
       phase: 'recording',
       elapsedMs: 3000,
       level: 0.2,
+      partialText: '',
     })
     scoped.controller.toggle()
     await flush()
     expect(scoped.inserted).toEqual([{ text: '你好世界', caret: null }])
+  })
+})
+
+describe('voice input provisional partialText', () => {
+  let h: ReturnType<typeof createHarness>
+
+  const startRecording = async (target: ReturnType<typeof createHarness>) => {
+    target.controller.toggle()
+    await flush()
+    expect(target.controller.getSnapshot().phase).toBe('recording')
+  }
+
+  const recording = (partialText: string, overrides: Partial<VoiceStateEvent> = {}) =>
+    idleState({
+      sessionId: 'vs-1',
+      status: 'recording',
+      elapsedMs: 500,
+      level: 0.3,
+      partialText,
+      ...overrides,
+    })
+
+  beforeEach(() => {
+    h = createHarness()
+    h.controller.mount()
+  })
+
+  it('pushes partialText to snapshot and provisional span with the saved caret while recording', async () => {
+    await startRecording(h)
+    const listener = vi.fn()
+    h.controller.subscribe(listener)
+
+    h.emit(recording('你好'))
+    expect(h.controller.getSnapshot().partialText).toBe('你好')
+    expect(h.partials).toEqual([{ text: '你好', caret: h.caret }])
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    // Identical partial on the next 10 Hz tick: no extra DOM write and no snapshot notification.
+    h.emit(recording('你好', { elapsedMs: 500, level: 0.3 }))
+    expect(h.partials).toHaveLength(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    // Same partial with a newer tick updates elapsed/level without touching the provisional span.
+    h.emit(recording('你好', { elapsedMs: 600, level: 0.4 }))
+    expect(h.partials).toHaveLength(1)
+    expect(h.controller.getSnapshot().elapsedMs).toBe(600)
+
+    h.emit(recording('你好世界', { elapsedMs: 700 }))
+    expect(h.partials).toEqual([
+      { text: '你好', caret: h.caret },
+      { text: '你好世界', caret: h.caret },
+    ])
+    expect(h.send).not.toHaveBeenCalled()
+  })
+
+  it('clears the partial on stop/transcribing before inserting the authoritative transcript', async () => {
+    await startRecording(h)
+    h.emit(recording('临时文本'))
+    h.controller.toggle()
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: 'transcribing', partialText: '' })
+    expect(h.partials.at(-1)).toEqual({ text: '', caret: null })
+    // Late recording ticks during transcribing cannot resurrect a partial span.
+    h.emit(recording('迟到片段', { elapsedMs: 900 }))
+    expect(h.controller.getSnapshot().partialText).toBe('')
+    expect(h.partials).toHaveLength(2)
+    await flush()
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+    expect(h.controller.getSnapshot()).toEqual({
+      phase: 'idle',
+      elapsedMs: 0,
+      level: 0,
+      partialText: '',
+    })
+  })
+
+  it('clears the partial on host transcribing and idle events', async () => {
+    await startRecording(h)
+    h.emit(recording('片段'))
+    h.emit(idleState({ sessionId: 'vs-1', status: 'transcribing', elapsedMs: 800 }))
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: 'transcribing', partialText: '' })
+    expect(h.partials.at(-1)).toEqual({ text: '', caret: null })
+
+    h.emit(idleState({ sessionId: 'vs-1', status: 'idle' }))
+    expect(h.controller.getSnapshot().phase).toBe('idle')
+    expect(h.controller.getSnapshot().partialText).toBe('')
+    expect(h.partials).toHaveLength(2)
+  })
+
+  it('clears the partial on host error, cancel, empty final transcript, and dispose', async () => {
+    // Host error event.
+    await startRecording(h)
+    h.emit(recording('出错前'))
+    h.emit(idleState({ status: 'idle', error: { code: 'engine-failed', message: '引擎崩了' } }))
+    expect(h.toast.error).toHaveBeenCalledWith('引擎崩了')
+    expect(h.controller.getSnapshot().partialText).toBe('')
+    expect(h.partials.at(-1)).toEqual({ text: '', caret: null })
+
+    // Cancel.
+    const cancelled = createHarness()
+    cancelled.controller.mount()
+    await startRecording(cancelled)
+    cancelled.emit(recording('取消前'))
+    cancelled.controller.cancel()
+    expect(cancelled.controller.getSnapshot().partialText).toBe('')
+    expect(cancelled.partials.at(-1)).toEqual({ text: '', caret: null })
+    expect(cancelled.inserted).toEqual([])
+
+    // Empty final transcript keeps the existing silence toast and leaves no partial behind.
+    const silent = createHarness()
+    silent.controller.mount()
+    silent.bridge.voiceStop.mockResolvedValueOnce({
+      sessionId: 'vs-1',
+      text: '  ',
+      durationMs: 400,
+      elapsedMs: 10,
+    })
+    await startRecording(silent)
+    silent.emit(recording('没听清'))
+    silent.controller.toggle()
+    await flush()
+    expect(silent.toast.info).toHaveBeenCalledWith(EMPTY_TRANSCRIPT_TOAST)
+    expect(silent.partials.at(-1)).toEqual({ text: '', caret: null })
+    expect(silent.inserted).toEqual([])
+
+    // Dispose (node/view switch).
+    const switched = createHarness()
+    switched.controller.mount()
+    await startRecording(switched)
+    switched.emit(recording('切换前'))
+    switched.controller.dispose()
+    expect(switched.controller.getSnapshot()).toEqual({
+      phase: 'idle',
+      elapsedMs: 0,
+      level: 0,
+      partialText: '',
+    })
+    expect(switched.partials.at(-1)).toEqual({ text: '', caret: null })
+    switched.emit(recording('切换后'))
+    expect(switched.partials).toHaveLength(2)
+  })
+
+  it('ignores stale-session events once a session id is active', async () => {
+    await startRecording(h)
+    h.emit(recording('当前'))
+    h.emit(recording('旧会话', { sessionId: 'vs-old', elapsedMs: 999 }))
+    h.emit(idleState({ sessionId: 'vs-old', status: 'idle' }))
+    h.emit(
+      idleState({
+        sessionId: 'vs-old',
+        status: 'idle',
+        error: { code: 'engine-failed', message: '旧错误' },
+      })
+    )
+    expect(h.controller.getSnapshot()).toMatchObject({
+      phase: 'recording',
+      elapsedMs: 500,
+      partialText: '当前',
+    })
+    expect(h.partials).toEqual([{ text: '当前', caret: h.caret }])
+    expect(h.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('hydrates an in-progress host partial on mount with no saved caret', async () => {
+    const scoped = createHarness({ caret: null })
+    scoped.bridge.voiceGetState.mockResolvedValueOnce(
+      idleState({
+        sessionId: 'vs-live',
+        status: 'recording',
+        elapsedMs: 1500,
+        level: 0.2,
+        partialText: '恢复片段',
+      })
+    )
+    scoped.controller.mount()
+    await flush()
+    expect(scoped.controller.getSnapshot()).toMatchObject({
+      phase: 'recording',
+      partialText: '恢复片段',
+    })
+    expect(scoped.partials).toEqual([{ text: '恢复片段', caret: null }])
   })
 })
 

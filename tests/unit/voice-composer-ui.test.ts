@@ -303,6 +303,16 @@ const createComposerHost = () => {
         insertSegments as never
       )
     },
+    setVoicePartial: vi.fn(),
+    commitVoicePartial: (text, targetRange) => {
+      insertTextAtSavedCaret(
+        host as unknown as HTMLElement,
+        text,
+        targetRange,
+        insertSegments as never
+      )
+    },
+    clearVoicePartial: vi.fn(),
   }
   return { host, before, chip, after, selection, handle }
 }
@@ -511,6 +521,43 @@ describe('composer voice input UX', () => {
     expect(composer.after.data).toBe(' world')
     expect(harness.api.voiceStop).not.toHaveBeenCalled()
     expect(render()).toContain('data-voice-state="idle"')
+  })
+
+  it('routes live partialText to the provisional span while recording and clears it on stop', async () => {
+    composer.selection.addRange(createRange(composer.after, 2))
+    render()
+    harness.clicks.get('composer-voice-action')?.()
+    await flush()
+
+    const setPartial = vi.mocked(composer.handle.setVoicePartial)
+    harness.voiceListener?.({
+      sessionId: 'vs-1',
+      status: 'recording',
+      elapsedMs: 900,
+      level: 0.4,
+      partialText: '实时',
+      error: null,
+    })
+    expect(setPartial).toHaveBeenCalledTimes(1)
+    expect(setPartial.mock.calls[0]?.[0]).toBe('实时')
+    expect(render()).toContain('data-voice-state="recording"')
+
+    // Duplicate identical partial on the next tick does not re-trigger DOM work.
+    harness.voiceListener?.({
+      sessionId: 'vs-1',
+      status: 'recording',
+      elapsedMs: 1_000,
+      level: 0.4,
+      partialText: '实时',
+      error: null,
+    })
+    expect(setPartial).toHaveBeenCalledTimes(1)
+
+    harness.clicks.get('composer-voice-action')?.()
+    expect(setPartial).toHaveBeenLastCalledWith('', null)
+    await flush()
+    expect(composer.after.data).toBe(' w语音内容orld')
+    expect(harness.api.sendMessage).not.toHaveBeenCalled()
   })
 
   it('unmounting mid-recording cancels the session so the mic is never left open', async () => {

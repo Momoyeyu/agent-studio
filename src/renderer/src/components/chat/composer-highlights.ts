@@ -5,6 +5,7 @@ import {
   splitComposerLines,
   tokenizeComposerInline,
 } from './composer-markdown.ts'
+import { VOICE_PARTIAL_ATTR } from './voice-provisional-span.ts'
 
 export type ComposerHighlightName =
   | 'as-md-marker'
@@ -58,12 +59,14 @@ export const supportsCustomHighlights = (): boolean =>
   Boolean(CSS.highlights) &&
   typeof Highlight !== 'undefined'
 
-const isInsideChip = (node: Node, host: HTMLElement): boolean => {
+/** Reference chips and provisional voice spans are not draft Markdown; keep highlights off them. */
+const isInsideNonDraftIsland = (node: Node, host: HTMLElement): boolean => {
   let current: Node | null = node.parentNode
   while (current && current !== host) {
     if (
       current.nodeType === Node.ELEMENT_NODE &&
-      (current as HTMLElement).hasAttribute(REF_DATA_ATTR)
+      ((current as HTMLElement).hasAttribute(REF_DATA_ATTR) ||
+        (current as HTMLElement).hasAttribute(VOICE_PARTIAL_ATTR))
     )
       return true
     current = current.parentNode
@@ -71,7 +74,7 @@ const isInsideChip = (node: Node, host: HTMLElement): boolean => {
   return false
 }
 
-/** Groups the host's live text nodes into logical lines, skipping reference chips. */
+/** Groups the host's live text nodes into logical lines, skipping chips and voice partials. */
 export const collectTextLines = (host: HTMLElement): { text: string; pieces: TextPiece[] }[] => {
   const lines: { text: string; pieces: TextPiece[] }[] = [{ text: '', pieces: [] }]
   const walker = host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_TEXT)
@@ -79,7 +82,7 @@ export const collectTextLines = (host: HTMLElement): { text: string; pieces: Tex
   while (current) {
     const node = current as Text
     current = walker.nextNode()
-    if (isInsideChip(node, host)) continue
+    if (isInsideNonDraftIsland(node, host)) continue
     const parts = node.data.split('\n')
     let offset = 0
     parts.forEach((part, index) => {

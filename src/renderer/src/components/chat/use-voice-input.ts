@@ -43,7 +43,9 @@ export const useVoiceInput = ({
         captureCaret: () =>
           captureComposerCaret(latest.current.composerRef.current?.getElement() ?? null),
         insertTranscript: (text, caret) =>
-          latest.current.composerRef.current?.insertText(text, caret),
+          latest.current.composerRef.current?.commitVoicePartial(text, caret),
+        setPartialText: (text, caret) =>
+          latest.current.composerRef.current?.setVoicePartial(text, caret),
         toast: {
           info: (message) => latest.current.toast.info(message),
           error: (message) => latest.current.toast.error(message),

@@ -11,10 +11,12 @@ import {
 import { CUSHION, isCushionText, stripCushions } from './composer-chip-guard.ts'
 import { type ComposerSegment, normalizeSegments } from './composer-doc.ts'
 import { findMentionTrigger, type MentionTrigger } from './mention-search.ts'
+import { isVoicePartialElement, VOICE_PARTIAL_ATTR } from './voice-provisional-span.ts'
 
 export const REF_LABEL_ATTR = 'data-as-ref-label'
 const SENTINEL_ATTR = 'data-as-sentinel'
 const CHIP_SELECTOR = '[data-as-ref]'
+const CUSHIONED_ISLAND_SELECTOR = `${CHIP_SELECTOR}, [${VOICE_PARTIAL_ATTR}]`
 
 export interface ChipContext {
   createChip: (target: ReferenceTarget) => HTMLSpanElement
@@ -92,7 +94,7 @@ const readLooseElement = (element: Node, out: ComposerSegment[]): void => {
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue
     const el = child as HTMLElement
-    if (isSentinel(el)) continue
+    if (isSentinel(el) || isVoicePartialElement(el)) continue
     if (el.tagName === 'BR') {
       out.push({ type: 'text', text: '\n' })
       seenContent = true
@@ -127,7 +129,7 @@ const isCushionNode = (node: Node): boolean =>
 
 const isEmptyHostDom = (host: HTMLElement): boolean => {
   const nodes = Array.from(host.childNodes).filter(
-    (node) => !isSentinel(node) && !isCushionNode(node)
+    (node) => !isSentinel(node) && !isCushionNode(node) && !isVoicePartialElement(node)
   )
   if (nodes.length === 0) return true
   if (nodes.length !== 1) return false
@@ -167,13 +169,14 @@ const isNonEmptyText = (node: Node | null): node is Text =>
   Boolean(node && node.nodeType === Node.TEXT_NODE && (node as Text).data.length > 0)
 
 /**
- * Guarantees a non-empty text node on both sides of every chip so WebKit's `VisiblePosition`
- * canonicalization always has a caret stop outside the chip. Insert-only by design: removing
- * leftover cushions with raw DOM calls detaches nodes referenced by WebKit's native undo stack.
+ * Guarantees a non-empty text node on both sides of every chip (and live voice-partial span) so
+ * WebKit's `VisiblePosition` canonicalization always has a caret stop outside the island.
+ * Insert-only by design: removing leftover cushions with raw DOM calls detaches nodes referenced
+ * by WebKit's native undo stack.
  */
 export const syncChipCushions = (host: HTMLElement): void => {
   const doc = host.ownerDocument
-  for (const chip of Array.from(host.querySelectorAll<HTMLElement>(CHIP_SELECTOR))) {
+  for (const chip of Array.from(host.querySelectorAll<HTMLElement>(CUSHIONED_ISLAND_SELECTOR))) {
     const parent = chip.parentNode
     if (!parent) continue
     if (!isNonEmptyText(chip.previousSibling)) {
