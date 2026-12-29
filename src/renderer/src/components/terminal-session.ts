@@ -96,6 +96,12 @@ export const readTerminalTheme = (): ITheme => {
   }
 }
 
+export const observeTerminalTheme = (apply: (palette: ITheme) => void) => {
+  const observer = new MutationObserver(() => apply(readTerminalTheme()))
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  return () => observer.disconnect()
+}
+
 const registerKittyParserHandlers = (session: TerminalSession) => {
   const { term, kitty } = session
   const isAlt = () => term.buffer.active.type === 'alternate'

@@ -6,8 +6,9 @@ import type { NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { canFocusWorkspaceElement, hasOpenWorkspacePopup } from '../../view-focus.ts'
 import { TERMINAL_FONT_FAMILY } from '../terminal-font.ts'
-import { readTerminalTheme } from '../terminal-session.ts'
+import { observeTerminalTheme, readTerminalTheme } from '../terminal-session.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
+import { createTakeoverOutput, followTakeoverOutput } from './takeover-mirror.ts'
 
 const keyEventToPtyData = (event: React.KeyboardEvent<HTMLDivElement>): string | null => {
   const ctrl = event.ctrlKey && !event.metaKey && !event.altKey
@@ -53,10 +54,9 @@ const useTakeoverMirror = (
 ) => {
   useEffect(() => {
     const host = hostRef.current
-    if (!active || !host) return
+    const scroller = scrollRef.current
+    if (!active || !host || !scroller) return
     let disposed = false
-    let hydrated = false
-    const buffered: string[] = []
     const term = new XTerm({
       cols: 80,
       rows: 24,
@@ -68,43 +68,31 @@ const useTakeoverMirror = (
       theme: readTerminalTheme(),
     })
     term.open(host)
-    const scrollToBottom = () => {
-      const scroller = scrollRef.current
-      if (scroller) scroller.scrollTop = scroller.scrollHeight
-    }
-    const unsubscribe = api.onEvent((event) => {
-      if (event.type !== 'terminal' || event.node_id !== nodeId) return
-      if (!hydrated) {
-        buffered.push(event.data)
-        return
-      }
-      term.write(event.data, scrollToBottom)
+    const stopTheme = observeTerminalTheme((theme) => {
+      term.options.theme = theme
     })
-    void api
-      .terminalHistory(nodeId)
-      .then((snapshot) => {
+    const stopFollowing = followTakeoverOutput(term, scroller)
+    const output = createTakeoverOutput((text) => term.write(text))
+    const unsubscribe = api.onEvent((event) => {
+      if (event.type === 'terminal' && event.node_id === nodeId) output.append(event)
+    })
+    void api.terminalHistory(nodeId).then(
+      (snapshot) => {
         if (disposed) return
-        const cols = snapshot.cols && snapshot.cols >= 2 ? snapshot.cols : 80
-        const rows = snapshot.rows && snapshot.rows >= 2 ? snapshot.rows : 24
-        term.resize(cols, rows)
-        const initial =
-          typeof snapshot.serialized === 'string' && snapshot.serialized
-            ? snapshot.serialized
-            : (snapshot.data ?? '')
-        term.write(initial, () => {
-          if (disposed) return
-          hydrated = true
-          for (const chunk of buffered) term.write(chunk)
-          buffered.length = 0
-          scrollToBottom()
-        })
-      })
-      .catch(() => {
-        hydrated = true
-      })
+        if (snapshot.cols && snapshot.rows && snapshot.cols >= 2 && snapshot.rows >= 2) {
+          term.resize(snapshot.cols, snapshot.rows)
+        }
+        output.hydrate(snapshot)
+      },
+      () => {
+        if (!disposed) output.hydrate()
+      }
+    )
     return () => {
       disposed = true
       unsubscribe()
+      stopFollowing()
+      stopTheme()
       term.dispose()
     }
   }, [active, hostRef, nodeId, scrollRef])

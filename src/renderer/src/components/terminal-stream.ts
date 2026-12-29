@@ -5,6 +5,7 @@ import { onKernelReconnect } from '../bridge/runtime.ts'
 import {
   disposeSession,
   enqueueTerminalWrite,
+  observeTerminalTheme,
   readTerminalTheme,
   resetForRehydrate,
   syncSessionBoot,
@@ -138,18 +139,10 @@ export const useNodeLifecycleSync = (
 
 export const useTerminalTheme = (sessionsRef: RefObject<Map<string, TerminalSession>>) => {
   useEffect(() => {
-    const applyPalette = () => {
-      const palette = readTerminalTheme()
-      for (const session of sessionsRef.current.values()) {
-        session.term.options.theme = palette
-      }
+    const applyPalette = (palette: ReturnType<typeof readTerminalTheme>) => {
+      for (const session of sessionsRef.current.values()) session.term.options.theme = palette
     }
-    applyPalette()
-    const observer = new MutationObserver(applyPalette)
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme'],
-    })
-    return () => observer.disconnect()
+    applyPalette(readTerminalTheme())
+    return observeTerminalTheme(applyPalette)
   }, [sessionsRef])
 }
