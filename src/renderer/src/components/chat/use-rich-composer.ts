@@ -44,6 +44,7 @@ import {
   ensureSelectionInHost,
   runExecCommand,
 } from './rich-composer-handlers.ts'
+import { useComposerIme } from './use-composer-ime.ts'
 import { useMentionPicker } from './use-mention-picker.ts'
 import { useVoicePartialHandle } from './use-voice-partial-handle.ts'
 
@@ -274,21 +275,8 @@ const useComposerHandle = (
 export const useRichComposer = (options: UseRichComposerOptions) => {
   const { hostRef, disabled, readOnly, nativeFieldSizing, canSend, onPasteImage, onSend } = options
   const editable = !disabled && !readOnly
-  const composingRef = useRef(false)
-  const composingEnterSeenRef = useRef(false)
-  const confirmEnterPendingRef = useRef(false)
-  const lastCompositionEndAtRef = useRef<number | null>(null)
-  const resetComposition = useCallback(() => {
-    composingRef.current = false
-    composingEnterSeenRef.current = false
-    confirmEnterPendingRef.current = false
-    lastCompositionEndAtRef.current = null
-  }, [])
-  // An approval prompt or session fault flips contentEditable off mid-composition, and browsers do
-  // not reliably emit `compositionend` then; without this reset Enter would stay swallowed.
-  useEffect(() => {
-    if (!editable) resetComposition()
-  }, [editable, resetComposition])
+  const ime = useComposerIme(editable)
+  const { composingRef, resetComposition } = ime
   const [triggerQuery, setTriggerQuery] = useState<string | null>(null)
   const [hovered, setHovered] = useState<HoveredChip | null>(null)
   const resetOverlays = useCallback(() => {
@@ -346,7 +334,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
         updateTrigger()
       },
     })
-  }, [hostRef, syncFromDom, syncHeight, updateTrigger])
+  }, [composingRef, hostRef, syncFromDom, syncHeight, updateTrigger])
 
   const hostHandlers = buildRichComposerHandlers({
     hostRef,
@@ -357,9 +345,9 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     hasVoicePartial: voice.isPartialVisible,
     onVoiceBlocked: options.onVoiceBlocked,
     composingRef,
-    composingEnterSeenRef,
-    confirmEnterPendingRef,
-    lastCompositionEndAtRef,
+    composingEnterSeenRef: ime.composingEnterSeenRef,
+    confirmEnterPendingRef: ime.confirmEnterPendingRef,
+    lastCompositionEndAtRef: ime.lastCompositionEndAtRef,
     resetComposition,
     pickerOpen: picker.open,
     items: picker.items,

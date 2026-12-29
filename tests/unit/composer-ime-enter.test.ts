@@ -132,8 +132,8 @@ describe('composer Enter right after compositionend', () => {
     vi.mocked(h.deps.setDismissed).mockClear()
 
     h.advance(10)
-    const escape = h.press('Escape', { keyCode: 27 })
-    expect(escape.preventDefault).not.toHaveBeenCalled()
+    const escapePress = h.press('Escape', { keyCode: 27 })
+    expect(escapePress.preventDefault).not.toHaveBeenCalled()
     expect(h.deps.setDismissed).not.toHaveBeenCalled()
   })
 

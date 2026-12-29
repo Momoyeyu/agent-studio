@@ -125,20 +125,15 @@ export const ChatComposer = memo(function ChatComposer({
   // Provisional speech is not in the draft yet; gate every send path so it is never dropped, and
   // say why instead of letting Enter or the Send button look broken.
   const notifyVoiceBlocked = () => toast.info('语音转写中，完成后再发送')
-  const handleSend = () => {
+  const guardedSend = (dispatch: () => Promise<void>) => {
     if (composerRef?.current?.hasVoicePartial()) {
       notifyVoiceBlocked()
       return
     }
-    void send()
+    void dispatch()
   }
-  const handleSendNow = () => {
-    if (composerRef?.current?.hasVoicePartial()) {
-      notifyVoiceBlocked()
-      return
-    }
-    void sendNow()
-  }
+  const handleSend = () => guardedSend(send)
+  const handleSendNow = () => guardedSend(sendNow)
 
   return (
     <div className={CHAT_COLUMN_CLASS}>

@@ -1,6 +1,7 @@
 import { createElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { patchChatNode } from '../../src/renderer/src/chat-store-state.ts'
 import {
   type ComposerActionInput,
   isSendNowShortcut,
@@ -20,7 +21,6 @@ import {
   isPtyDraftBlocked,
   PTY_DRAFT_BLOCKED_MESSAGE,
 } from '../../src/renderer/src/message-delivery.ts'
-import { patchChatNode } from '../../src/renderer/src/chat-store-state.ts'
 import { getChatDraft, getNodeChatState, setChatDraft } from '../../src/renderer/src/store-chat.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 import type { CommandPreset, MessageDeliveryResult } from '../../src/shared/types.ts'
