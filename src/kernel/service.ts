@@ -408,6 +408,7 @@ export class StudioService {
   private async stopRemovedNode(nodeId: string): Promise<void> {
     this.wakeDelivery.cancel(nodeId)
     await this.pty.stop(nodeId)
+    await this.pty.flushPendingLogs(nodeId)
     this.fallbackHandoffs?.forget(nodeId)
     this.staticModelProbed.delete(nodeId)
     this.interactions.clear(nodeId)

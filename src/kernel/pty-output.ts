@@ -136,7 +136,7 @@ export class PtyOutputPipeline {
     this.onTerminal(liveNode.nodeId, data, liveNode.totalCharOffset)
   }
 
-  queueLogWrite(liveNode: LiveNode, data: string): void {
+  queueLogWrite(liveNode: Pick<LiveNode, 'nodeId' | 'logPath'>, data: string): void {
     this.logs.queue(liveNode.nodeId, liveNode.logPath, data)
   }
 

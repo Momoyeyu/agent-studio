@@ -246,6 +246,33 @@ describe('project metadata and task storage', () => {
     expect(db.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 
+  it.each([
+    'task',
+    'project',
+  ])('drains final PTY writes before removing %s storage', async (scope) => {
+    const { service, pty } = createHarness()
+    const project = service.createProject({ name: 'pending-log' })
+    const { task, root } = await service.createTask({
+      project_id: project.id,
+      name: 'pending-log',
+      preset_id: 'claude',
+    })
+    const logPath = pty.output.logPathFor(root)
+    const warn = vi.spyOn(console, 'warn')
+    const flush = vi.spyOn(pty, 'flushPendingLogs')
+    vi.mocked(pty.stop).mockImplementationOnce(async () => {
+      pty.output.queueLogWrite({ nodeId: root.id, logPath }, 'final output')
+    })
+    if (scope === 'task') await service.deleteTask(task.id)
+    else await service.deleteProject(project.id, true)
+    // Force any missed batch to settle now rather than relying on the flush timer.
+    await pty.output.flushPendingLogs(root.id)
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining(`log write failed for ${root.id}`)
+    )
+    expect(flush).toHaveBeenCalledExactlyOnceWith(root.id)
+  })
+
   it('prevents a concurrent move from silently losing a task during explicit project deletion', async () => {
     const { service, pty, db } = createHarness()
     const project = service.createProject({ name: 'delete' })
