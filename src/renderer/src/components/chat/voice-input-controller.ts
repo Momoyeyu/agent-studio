@@ -7,9 +7,10 @@ import type {
 import type { AgentStudioBridge } from '../../bridge/host-bridge.ts'
 import { parseVoiceError } from '../../bridge/tauri-host.ts'
 import { type ImeKeyEventLike, isImeComposingKey } from '../ime-guard.ts'
+import { runVoicePolish, type VoicePolishRunnerDeps } from './voice-polish-runner.ts'
 
 /** Local UI phase: `starting` covers the async gap before `host_voice_start` resolves. */
-export type VoiceInputPhase = VoiceStatus | 'starting'
+export type VoiceInputPhase = VoiceStatus | 'starting' | 'polishing'
 
 export interface VoiceInputSnapshot {
   readonly phase: VoiceInputPhase
@@ -37,10 +38,16 @@ export interface VoiceInputDeps<TRange> {
   /** Pushes provisional transcript updates (`''` clears) to the composer's provisional span. */
   setPartialText: (text: string, caret: TRange | null) => void
   toast: VoiceToastSink
+  /** Optional post-stop LLM polish; omitted commits raw ASR with no `polishing` phase. */
+  polish?: VoicePolishRunnerDeps
 }
 
 export interface VoiceEscapeEvent extends ImeKeyEventLike {
   defaultPrevented?: boolean
+  shiftKey?: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
+  altKey?: boolean
 }
 
 const IDLE_SNAPSHOT: VoiceInputSnapshot = { phase: 'idle', elapsedMs: 0, level: 0, partialText: '' }
@@ -78,15 +85,27 @@ export const formatVoiceElapsed = (elapsedMs: number): string => {
   return `${minutes}:${String(totalSeconds % 60).padStart(2, '0')}`
 }
 
+const isEscapeKey = (event: VoiceEscapeEvent): boolean =>
+  event.key === 'Escape' && !isImeComposingKey(event) && !event.defaultPrevented
+
 /** Escape cancels an active/starting recording unless IME or an overlay (e.g. `@` picker) owns it. */
 export const shouldCancelRecordingOnEscape = (
   event: VoiceEscapeEvent,
   context: { readonly phase: VoiceInputPhase; readonly overlayOpen: boolean }
-): boolean => {
-  if (context.phase !== 'recording' && context.phase !== 'starting') return false
-  if (event.key !== 'Escape' || isImeComposingKey(event) || event.defaultPrevented) return false
-  return !context.overlayOpen
-}
+): boolean =>
+  (context.phase === 'recording' || context.phase === 'starting') &&
+  !context.overlayOpen &&
+  isEscapeKey(event)
+
+/** Escape skips an in-flight polish (committing raw ASR) unless modified, IME, or overlay-owned. */
+export const shouldSkipPolishOnEscape = (
+  event: VoiceEscapeEvent,
+  context: { readonly phase: VoiceInputPhase; readonly overlayOpen: boolean }
+): boolean =>
+  context.phase === 'polishing' &&
+  !context.overlayOpen &&
+  isEscapeKey(event) &&
+  !(event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)
 
 interface VoiceSessionState<TRange> {
   caret: TRange | null
@@ -94,6 +113,8 @@ interface VoiceSessionState<TRange> {
   cancelOnStart: boolean
   stopping: boolean
   disposed: boolean
+  generation: number
+  skipPolish: (() => void) | null
 }
 
 const createVoiceStore = () => {
@@ -156,10 +177,10 @@ const resetVoice = <TRange>(
   store.emit(IDLE_SNAPSHOT)
 }
 
-// Keeps the provisional span visible during the final decode (up to seconds on long dictation)
-// so the composer never blanks, and lets finalize replace the span at its live DOM position.
-const emitTranscribing = (store: VoiceStore) => {
-  store.emit({ ...store.getSnapshot(), phase: 'transcribing', level: 0, partialText: '' })
+// Keeps the provisional span visible during the final decode and optional polish (up to seconds on
+// long dictation) so the composer never blanks, and finalize replaces the span at its DOM position.
+const emitPendingPhase = (store: VoiceStore, phase: 'transcribing' | 'polishing') => {
+  store.emit({ ...store.getSnapshot(), phase, level: 0, partialText: '' })
 }
 
 const reportVoiceError = (toast: VoiceToastSink, error: VoiceError) => {
@@ -198,7 +219,7 @@ const applyHostState = <TRange>(
     return
   }
   if (event.status === 'transcribing') {
-    emitTranscribing(store)
+    emitPendingPhase(store, 'transcribing')
     return
   }
   if (session.starting) return
@@ -248,24 +269,37 @@ const runVoiceStop = async <TRange>(
   session: VoiceSessionState<TRange>
 ) => {
   const activeId = store.getSessionId()
+  const { generation } = session
   if (session.disposed || session.stopping || !activeId) return
   if (store.getSnapshot().phase !== 'recording') return
   session.stopping = true
-  emitTranscribing(store)
+  emitPendingPhase(store, 'transcribing')
   try {
     const transcript = await deps.bridge.voiceStop(activeId)
-    if (session.disposed) return
+    if (session.disposed || session.generation !== generation) return
     if (!transcript.text.trim()) {
       deps.toast.info(EMPTY_TRANSCRIPT_TOAST)
       return
     }
-    deps.insertTranscript(transcript.text, session.caret)
+    let text = transcript.text
+    if (deps.polish) {
+      emitPendingPhase(store, 'polishing')
+      const handle = runVoicePolish(text, deps.polish)
+      session.skipPolish = handle.skip
+      text = await handle.promise
+      if (session.skipPolish === handle.skip) session.skipPolish = null
+      if (session.disposed || session.generation !== generation) return
+    }
+    deps.insertTranscript(text, session.caret)
   } catch (err) {
-    if (!session.disposed) reportVoiceError(deps.toast, parseVoiceError(err))
+    if (session.disposed || session.generation !== generation) return
+    reportVoiceError(deps.toast, parseVoiceError(err))
   } finally {
-    session.stopping = false
-    store.setSessionId(null)
-    if (!session.disposed) resetVoice(deps, store, session)
+    if (session.generation === generation) {
+      session.stopping = false
+      store.setSessionId(null)
+      if (!session.disposed) resetVoice(deps, store, session)
+    }
   }
 }
 
@@ -324,6 +358,8 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
     cancelOnStart: false,
     stopping: false,
     disposed: false,
+    generation: 0,
+    skipPolish: null,
   }
   let unsubscribe: (() => void) | null = null
 
@@ -337,6 +373,10 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
     },
     dispose: () => {
       session.disposed = true
+      session.generation += 1
+      session.stopping = false
+      session.skipPolish?.()
+      session.skipPolish = null
       unsubscribe?.()
       unsubscribe = null
       if (session.starting) session.cancelOnStart = true
@@ -351,5 +391,6 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
       else if (phase === 'idle') void runVoiceStart(deps, store, session)
     },
     cancel: () => cancelVoiceSession(deps, store, session),
+    skipPolish: () => session.skipPolish?.(),
   }
 }

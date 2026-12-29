@@ -5,9 +5,13 @@ import {
   EMPTY_TRANSCRIPT_TOAST,
   formatVoiceElapsed,
   shouldCancelRecordingOnEscape,
+  shouldSkipPolishOnEscape,
+  type VoiceInputPhase,
   voiceErrorToast,
 } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
-import type { VoiceErrorCode, VoiceStateEvent } from '../../src/shared/voice.ts'
+import type { VoicePolishRunnerDeps } from '../../src/renderer/src/components/chat/voice-polish-runner.ts'
+import type { VoiceErrorCode, VoiceStateEvent, VoiceTranscript } from '../../src/shared/voice.ts'
+import type { VoicePolishResult } from '../../src/shared/voice-polish.ts'
 
 interface FakeCaret {
   id: string
@@ -39,7 +43,9 @@ const createDeferred = <T>() => {
   return { promise, resolve, reject }
 }
 
-const createHarness = (options: { disabled?: boolean; caret?: FakeCaret | null } = {}) => {
+const createHarness = (
+  options: { disabled?: boolean; caret?: FakeCaret | null; polish?: VoicePolishRunnerDeps } = {}
+) => {
   let listener: ((event: VoiceStateEvent) => void) | null = null
   const unsubscribe = vi.fn(() => {
     listener = null
@@ -65,6 +71,7 @@ const createHarness = (options: { disabled?: boolean; caret?: FakeCaret | null }
   const toast = { info: vi.fn(), error: vi.fn() }
   const send = vi.fn()
   const caret = options.caret === undefined ? { id: 'caret-1' } : options.caret
+  const phases: VoiceInputPhase[] = []
   const controller = createVoiceInputController<FakeCaret>({
     bridge,
     isDisabled: () => Boolean(options.disabled),
@@ -78,12 +85,18 @@ const createHarness = (options: { disabled?: boolean; caret?: FakeCaret | null }
       order.push(text ? `partial:${text}` : 'clear')
     },
     toast,
+    ...(options.polish ? { polish: options.polish } : {}),
+  })
+  controller.subscribe(() => {
+    const { phase } = controller.getSnapshot()
+    if (phases.at(-1) !== phase) phases.push(phase)
   })
   return {
     bridge,
     controller,
     inserted,
     partials,
+    phases,
     order,
     toast,
     send,
@@ -587,5 +600,357 @@ describe('voice input helpers', () => {
     expect(
       shouldCancelRecordingOnEscape({ key: 'Enter' }, { phase: 'recording', overlayOpen: false })
     ).toBe(false)
+  })
+})
+
+describe('shouldSkipPolishOnEscape', () => {
+  const phases: VoiceInputPhase[] = ['idle', 'starting', 'recording', 'transcribing', 'polishing']
+
+  it('is true only for unmodified Escape while polishing with no overlay open', () => {
+    for (const phase of phases) {
+      for (const overlayOpen of [false, true]) {
+        expect(shouldSkipPolishOnEscape({ key: 'Escape' }, { phase, overlayOpen })).toBe(
+          phase === 'polishing' && !overlayOpen
+        )
+      }
+    }
+    expect(
+      shouldSkipPolishOnEscape(
+        { key: 'Escape', shiftKey: false, ctrlKey: false, metaKey: false, altKey: false },
+        { phase: 'polishing', overlayOpen: false }
+      )
+    ).toBe(true)
+  })
+
+  it.each([
+    ['shiftKey', { key: 'Escape', shiftKey: true }],
+    ['ctrlKey', { key: 'Escape', ctrlKey: true }],
+    ['metaKey', { key: 'Escape', metaKey: true }],
+    ['altKey', { key: 'Escape', altKey: true }],
+    ['IME composing', { key: 'Escape', isComposing: true }],
+    ['IME keyCode 229', { key: 'Escape', keyCode: 229 }],
+    ['IME Process key', { key: 'Process' }],
+    ['already handled', { key: 'Escape', defaultPrevented: true }],
+    ['non-Escape key', { key: 'Enter' }],
+  ])('returns false for %s', (_label, event) => {
+    expect(shouldSkipPolishOnEscape(event, { phase: 'polishing', overlayOpen: false })).toBe(false)
+  })
+})
+
+describe('voice polish integration', () => {
+  const polished = (text: string, requestId = 'req-1'): VoicePolishResult => ({
+    request_id: requestId,
+    text,
+    polished: true,
+    reason: null,
+    elapsed_ms: 90,
+  })
+
+  const createPolishDeps = (overrides: Partial<VoicePolishRunnerDeps> = {}) => ({
+    isPolishActive: vi.fn(async () => true),
+    polish: vi.fn(async () => polished('润色后的文本。')),
+    cancelPolish: vi.fn(async () => undefined),
+    createRequestId: () => 'req-1',
+    ...overrides,
+  })
+
+  // The polish chain (`polish().catch` → `Promise.race` → `handle.promise` → `runVoiceStop`)
+  // needs a few more microtask ticks than the 3-tick `flush` above.
+  const flushPolish = async () => {
+    for (let tick = 0; tick < 8; tick += 1) await Promise.resolve()
+  }
+
+  const startAndStop = async (h: ReturnType<typeof createHarness>, partial = '临时') => {
+    h.controller.toggle()
+    await flush()
+    h.emit(
+      idleState({
+        sessionId: 'vs-1',
+        status: 'recording',
+        elapsedMs: 900,
+        level: 0.5,
+        partialText: partial,
+      })
+    )
+    h.controller.toggle()
+    expect(h.controller.getSnapshot().phase).toBe('transcribing')
+  }
+
+  const reachPolishing = async (h: ReturnType<typeof createHarness>) => {
+    await startAndStop(h)
+    await flush()
+    expect(h.controller.getSnapshot().phase).toBe('polishing')
+  }
+
+  it('orders recording → transcribing → polishing → idle, holds the span, and inserts polished text once', async () => {
+    const pending = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({ polish: vi.fn(() => pending.promise) })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await reachPolishing(h)
+
+    expect(h.controller.getSnapshot()).toEqual({
+      phase: 'polishing',
+      elapsedMs: 900,
+      level: 0,
+      partialText: '',
+    })
+    // Span stays live (no `clear` yet), so `hasVoicePartial()` keeps blocking Enter and Send.
+    expect(h.order).toEqual(['partial:临时'])
+    expect(h.inserted).toEqual([])
+
+    pending.resolve(polished('润色后的文本。'))
+    await flushPolish()
+    expect(h.phases).toEqual(['starting', 'recording', 'transcribing', 'polishing', 'idle'])
+    expect(h.order).toEqual(['partial:临时', 'insert:润色后的文本。', 'clear'])
+    expect(h.inserted).toEqual([{ text: '润色后的文本。', caret: h.caret }])
+    expect(polish.polish).toHaveBeenCalledWith(
+      { request_id: 'req-1', text: '你好世界' },
+      expect.any(AbortSignal)
+    )
+    expect(polish.cancelPolish).not.toHaveBeenCalled()
+    expect(h.toast.info).not.toHaveBeenCalled()
+    expect(h.toast.error).not.toHaveBeenCalled()
+    expect(h.send).not.toHaveBeenCalled()
+  })
+
+  it('commits raw ASR once when polish is inactive, with zero polish/cancelPolish calls', async () => {
+    const polish = createPolishDeps({ isPolishActive: vi.fn(async () => false) })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await startAndStop(h)
+    await flushPolish()
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+    expect(polish.polish).not.toHaveBeenCalled()
+    expect(polish.cancelPolish).not.toHaveBeenCalled()
+    // `polishing` is entered before the settings read resolves (§5.2); pinned as intentional.
+    expect(h.phases).toEqual(['starting', 'recording', 'transcribing', 'polishing', 'idle'])
+    expect(h.controller.getSnapshot().phase).toBe('idle')
+  })
+
+  it('commits raw ASR once with no toast when isPolishActive rejects', async () => {
+    const polish = createPolishDeps({
+      isPolishActive: vi.fn(async () => {
+        throw new Error('settings unavailable')
+      }),
+    })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await startAndStop(h)
+    await flushPolish()
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+    expect(polish.polish).not.toHaveBeenCalled()
+    expect(polish.cancelPolish).not.toHaveBeenCalled()
+    expect(h.toast.info).not.toHaveBeenCalled()
+    expect(h.toast.error).not.toHaveBeenCalled()
+    expect(h.controller.getSnapshot().phase).toBe('idle')
+  })
+
+  it.each([
+    [
+      'rejects',
+      () =>
+        vi.fn(async () => {
+          throw new Error('provider down')
+        }),
+    ],
+    ['returns empty text', () => vi.fn(async () => polished(''))],
+  ])('silently commits raw ASR with no toast when polish %s', async (_label, makePolish) => {
+    const polish = createPolishDeps({ polish: makePolish() })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await startAndStop(h)
+    await flushPolish()
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+    expect(h.toast.info).not.toHaveBeenCalled()
+    expect(h.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('never invokes polish for an empty final transcript', async () => {
+    const polish = createPolishDeps()
+    const h = createHarness({ polish })
+    h.bridge.voiceStop.mockResolvedValueOnce({
+      sessionId: 'vs-1',
+      text: '   ',
+      durationMs: 900,
+      elapsedMs: 60,
+    })
+    h.controller.mount()
+    h.controller.toggle()
+    await flush()
+    h.controller.toggle()
+    await flush()
+    expect(polish.isPolishActive).not.toHaveBeenCalled()
+    expect(polish.polish).not.toHaveBeenCalled()
+    expect(h.inserted).toEqual([])
+    expect(h.toast.info).toHaveBeenCalledWith(EMPTY_TRANSCRIPT_TOAST)
+  })
+
+  it('skipPolish() during polishing cancels once and commits raw text exactly once', async () => {
+    const hung = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({ polish: vi.fn(() => hung.promise) })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await reachPolishing(h)
+
+    h.controller.skipPolish()
+    h.controller.skipPolish()
+    await flushPolish()
+    expect(polish.cancelPolish).toHaveBeenCalledTimes(1)
+    expect(polish.cancelPolish).toHaveBeenCalledWith('req-1')
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+    expect(h.controller.getSnapshot().phase).toBe('idle')
+
+    // Late settle after skip and a post-idle skipPolish() must not insert again.
+    hung.resolve(polished('迟到'))
+    h.controller.skipPolish()
+    await flushPolish()
+    expect(h.inserted).toHaveLength(1)
+  })
+
+  it('skipPolish() while idle or recording is a no-op', async () => {
+    const polish = createPolishDeps()
+    const h = createHarness({ polish })
+    h.controller.mount()
+    h.controller.skipPolish()
+    h.controller.toggle()
+    await flush()
+    h.controller.skipPolish()
+    expect(h.controller.getSnapshot().phase).toBe('recording')
+    expect(polish.cancelPolish).not.toHaveBeenCalled()
+    expect(h.inserted).toEqual([])
+  })
+
+  it('dispose() during polishing cancels the request and never inserts', async () => {
+    const pending = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({ polish: vi.fn(() => pending.promise) })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await reachPolishing(h)
+
+    h.controller.dispose()
+    expect(polish.cancelPolish).toHaveBeenCalledTimes(1)
+    expect(h.controller.getSnapshot().phase).toBe('idle')
+    pending.resolve(polished('迟到'))
+    await flushPolish()
+    expect(h.inserted).toEqual([])
+  })
+
+  it('a late polish resolution from a superseded session never inserts or mutates the new session', async () => {
+    const stale = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({ polish: vi.fn(() => stale.promise) })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await reachPolishing(h)
+
+    h.controller.dispose()
+    h.controller.mount()
+    h.bridge.voiceStart.mockResolvedValueOnce({ sessionId: 'vs-2' })
+    h.controller.toggle()
+    await flush()
+    h.emit(
+      idleState({
+        sessionId: 'vs-2',
+        status: 'recording',
+        elapsedMs: 300,
+        level: 0.2,
+        partialText: '新会话',
+      })
+    )
+
+    stale.resolve(polished('旧会话润色'))
+    await flushPolish()
+    expect(h.inserted).toEqual([])
+    expect(h.controller.getSnapshot()).toMatchObject({
+      phase: 'recording',
+      elapsedMs: 300,
+      partialText: '新会话',
+    })
+  })
+
+  it('a late voiceStop settle from a superseded session never polishes, inserts, or toasts', async () => {
+    const lateStop = createDeferred<VoiceTranscript>()
+    const polish = createPolishDeps()
+    const h = createHarness({ polish })
+    h.bridge.voiceStop.mockReturnValueOnce(lateStop.promise)
+    h.controller.mount()
+    await startAndStop(h)
+
+    h.controller.dispose()
+    h.controller.mount()
+    h.bridge.voiceStart.mockResolvedValueOnce({ sessionId: 'vs-2' })
+    h.controller.toggle()
+    await flush()
+    h.emit(
+      idleState({
+        sessionId: 'vs-2',
+        status: 'recording',
+        elapsedMs: 300,
+        level: 0.2,
+        partialText: '新会话',
+      })
+    )
+
+    lateStop.resolve({ sessionId: 'vs-1', text: '旧会话原文', durationMs: 900, elapsedMs: 60 })
+    await flushPolish()
+    expect(polish.isPolishActive).not.toHaveBeenCalled()
+    expect(polish.polish).not.toHaveBeenCalled()
+    expect(h.inserted).toEqual([])
+    expect(h.toast.info).not.toHaveBeenCalled()
+    expect(h.toast.error).not.toHaveBeenCalled()
+    expect(h.controller.getSnapshot()).toMatchObject({
+      phase: 'recording',
+      elapsedMs: 300,
+      partialText: '新会话',
+    })
+  })
+
+  it('a late voiceStop rejection from a superseded session shows no toast in the new session', async () => {
+    const lateStop = createDeferred<VoiceTranscript>()
+    const h = createHarness()
+    h.bridge.voiceStop.mockReturnValueOnce(lateStop.promise)
+    h.controller.mount()
+    await startAndStop(h)
+
+    h.controller.dispose()
+    h.controller.mount()
+    lateStop.reject(new Error('engine gone'))
+    await flushPolish()
+    expect(h.inserted).toEqual([])
+    expect(h.toast.error).not.toHaveBeenCalled()
+    expect(h.controller.getSnapshot().phase).toBe('idle')
+  })
+
+  it('omitting deps.polish skips the polishing phase entirely', async () => {
+    const h = createHarness()
+    h.controller.mount()
+    h.controller.toggle()
+    await flush()
+    h.controller.toggle()
+    await flush()
+    expect(h.phases).toEqual(['starting', 'recording', 'transcribing', 'idle'])
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+  })
+
+  it('toggle() and stale host events during polishing neither restart nor clear the span', async () => {
+    const pending = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({ polish: vi.fn(() => pending.promise) })
+    const h = createHarness({ polish })
+    h.controller.mount()
+    await reachPolishing(h)
+
+    h.controller.toggle()
+    h.emit(idleState({ sessionId: 'vs-other', status: 'idle' }))
+    h.emit(idleState({ sessionId: 'vs-1', status: 'idle' }))
+    h.controller.cancel()
+    await flushPolish()
+    expect(h.bridge.voiceStart).toHaveBeenCalledTimes(1)
+    expect(h.bridge.voiceCancel).not.toHaveBeenCalled()
+    expect(h.controller.getSnapshot().phase).toBe('polishing')
+    expect(h.order).toEqual(['partial:临时'])
+
+    pending.resolve(polished('最终'))
+    await flushPolish()
+    expect(h.inserted).toEqual([{ text: '最终', caret: h.caret }])
   })
 })

@@ -10,6 +10,7 @@ const VOICE_TOOLTIP: Record<VoiceInputPhase, string> = {
   starting: '语音输入',
   recording: '停止录音',
   transcribing: '正在识别…',
+  polishing: '正在润色…',
 }
 
 const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number }) => {
@@ -50,6 +51,7 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
     composerRef,
   })
   const isRecording = phase === 'recording'
+  const isPending = phase === 'transcribing' || phase === 'polishing'
   const tooltip = VOICE_TOOLTIP[phase]
 
   return (
@@ -74,14 +76,14 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
         data-voice-state={phase}
         tooltip={tooltip}
         aria-label={tooltip}
-        disabled={disabled || phase === 'starting' || phase === 'transcribing'}
+        disabled={disabled || phase === 'starting' || isPending}
         onClick={toggle}
         className={cn(
           isRecording &&
             'bg-danger-soft text-danger hover:bg-danger-soft hover:text-danger active:bg-danger-soft'
         )}
       >
-        {phase === 'transcribing' ? <Loader2 className="motion-safe:animate-spin" /> : <Mic />}
+        {isPending ? <Loader2 className="motion-safe:animate-spin" /> : <Mic />}
       </IconButton>
     </div>
   )

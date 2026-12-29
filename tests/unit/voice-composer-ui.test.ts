@@ -573,4 +573,39 @@ describe('composer voice input UX', () => {
     expect(harness.voiceListener).toBeNull()
     expect(harness.keydownListeners.size).toBe(0)
   })
+
+  // `use-voice-input.ts` only passes `polish` once Dev-Lead wires the bridge, so stub the hook to
+  // render the `'polishing'` phase directly.
+  it('renders the polishing phase with its tooltip, a disabled mic button, and the spinner', async () => {
+    vi.resetModules()
+    vi.doMock('../../src/renderer/src/components/chat/use-voice-input.ts', () => ({
+      useVoiceInput: () => ({
+        phase: 'polishing',
+        elapsedMs: 0,
+        level: 0,
+        partialText: '',
+        toggle: vi.fn(),
+        cancel: vi.fn(),
+      }),
+    }))
+    try {
+      // Non-literal specifier: `tsconfig.node.json` has no `--jsx`, so TS must not resolve `.tsx`.
+      const specifier = '../../src/renderer/src/components/chat/ComposerVoiceAction.tsx'
+      const { ComposerVoiceAction: PolishingAction } = (await import(specifier)) as {
+        ComposerVoiceAction: typeof ComposerVoiceAction
+      }
+      harness.clicks.clear()
+      const html = renderToStaticMarkup(
+        createElement(PolishingAction, { nodeId: 'n-1', disabled: false, composerRef })
+      )
+      expect(html).toContain('data-voice-state="polishing"')
+      expect(html).toContain('aria-label="正在润色…"')
+      expect(html).toContain('disabled=""')
+      expect(html).toContain('motion-safe:animate-spin')
+      expect(harness.clicks.has('composer-voice-action')).toBe(false)
+    } finally {
+      vi.doUnmock('../../src/renderer/src/components/chat/use-voice-input.ts')
+      vi.resetModules()
+    }
+  })
 })
