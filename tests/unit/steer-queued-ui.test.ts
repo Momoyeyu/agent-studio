@@ -6,7 +6,6 @@ import { submitChatDraft } from '../../src/renderer/src/components/chat/composer
 import {
   canSteerQueuedEcho,
   describeSteerQueuedOutcome,
-  type SteerQueuedResult,
 } from '../../src/renderer/src/components/chat/steer-queued.ts'
 import { DELIVERY_REQUEST_FAILED } from '../../src/renderer/src/message-delivery.ts'
 import {
@@ -16,7 +15,7 @@ import {
   settleChatEcho,
 } from '../../src/renderer/src/store-chat.ts'
 import type { ClipboardPreviewScope } from '../../src/renderer/src/task-storage-path.ts'
-import type { MessageDeliveryResult } from '../../src/shared/types.ts'
+import type { MessageDeliveryResult, SteerQueuedResult } from '../../src/shared/types.ts'
 
 const hookRuntime = vi.hoisted(() => {
   interface Slot {

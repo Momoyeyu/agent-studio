@@ -47,6 +47,7 @@ import type {
   SetTaskArchivedInput,
   SetTaskPinnedInput,
   SkillStatus,
+  SteerQueuedResult,
   StudioEvent,
   StudioSnapshot,
   Task,
@@ -63,7 +64,6 @@ import type {
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
 import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
-import type { SteerQueuedResult } from '../components/chat/steer-queued.ts'
 
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
 

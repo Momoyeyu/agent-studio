@@ -58,6 +58,7 @@ export type {
   InterruptOutcome,
   MessageDeliveryResult,
   NodeInterruptResult,
+  SteerQueuedResult,
 } from './interrupt.ts'
 
 export interface PresetCapabilities {

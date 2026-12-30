@@ -43,6 +43,7 @@ import type {
   SetTaskArchivedInput,
   SetTaskPinnedInput,
   SkillStatus,
+  SteerQueuedResult,
   StudioSnapshot,
   Task,
   TerminalSnapshot,
@@ -57,7 +58,6 @@ import type {
   VoiceSettingsView,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
-import type { SteerQueuedResult } from '../components/chat/steer-queued.ts'
 
 export type KernelRpcCall = <T>(
   method: string,

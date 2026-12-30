@@ -1,22 +1,6 @@
-import type { InterruptOutcome, MessageDeliveryResult } from '../../../../shared/types.ts'
+import type { SteerQueuedResult } from '../../../../shared/types.ts'
 import { settleChatEcho } from '../../store-chat.ts'
 import type { LocalChatEcho } from './chat-echo.ts'
-
-/** Mirrors the Kernel's `MessageDeliveryResult.message_id` until `shared/interrupt.ts` lands it. */
-export type RendererDeliveryResult = MessageDeliveryResult & { message_id?: string }
-
-/** Unifies with `shared/interrupt.ts` at integration. */
-export type SteerQueuedStatus = 'steered' | 'already_delivering' | 'not_queued'
-
-/** Unifies with `shared/interrupt.ts` at integration. */
-export interface SteerQueuedResult {
-  message_id: string
-  node_id: string
-  status: SteerQueuedStatus
-  delivery?: 'delivered' | 'queued' | 'failed'
-  reason?: string
-  interrupt?: InterruptOutcome
-}
 
 export interface SteerQueuedToast {
   tone: 'success' | 'info' | 'error'
