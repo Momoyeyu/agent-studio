@@ -62,6 +62,7 @@ import type {
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
 import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
+import type { UnconfirmedUserMessage } from '../unconfirmed-messages.ts'
 
 /** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
@@ -149,6 +150,15 @@ export interface AgentStudioBridge {
   dismissInteraction: (node_id: string) => Promise<void>
   markNodeRead: (task_id: string, node_id: string) => Promise<void>
   sendMessage: (input: Record<string, unknown>) => Promise<MessageDeliveryResult[]>
+  /** Failed direct user prompts from the last 24h, oldest-first (silent loss + write failures). */
+  listUnconfirmedMessages: (input: {
+    nodeId?: string
+    taskId?: string
+  }) => Promise<UnconfirmedUserMessage[]>
+  /** Explicit user re-send of one failed user row; never called automatically. */
+  resendMessage: (messageId: string) => Promise<MessageDeliveryResult>
+  /** Clears a failed row's notice without claiming it was delivered. */
+  dismissMessage: (messageId: string) => Promise<{ ok: true }>
   interruptNode: (task_id: string, target: string) => Promise<NodeInterruptResult[]>
   sendModelCommand: (task_id: string, node_id: string, model: string) => Promise<void>
   terminalInput: (node_id: string, data: string) => Promise<void>
