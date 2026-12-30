@@ -29,6 +29,10 @@ export const isPendingSessionSwitch = (switchAt: number, now = Date.now()): bool
 export interface DeferredPrompt {
   text: string
   direct?: boolean
+  // Direct user prompts carry their `messages.id` so a steer promotion can claim this entry.
+  messageId?: string
+  // Claimed by a steer promotion inside the writer queue; flush must skip it silently.
+  claimed?: boolean
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number
@@ -123,6 +127,8 @@ export interface LiveNode {
   flushTimer: NodeJS.Timeout | null
   flushingDeferred: boolean
   deferredPrompts: DeferredPrompt[]
+  // The entry `flush` already shifted out and is delivering now (no longer in `deferredPrompts`).
+  activeDeferred: DeferredPrompt | null
   lastInteractionKey: string | null
   sampledInteractionKey: string | null
   activeInteraction: InteractivePromptMatch | null

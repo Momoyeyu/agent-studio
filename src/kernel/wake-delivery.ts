@@ -206,6 +206,7 @@ export class WakeDelivery {
       node_id: target.id,
       name: target.name,
       delivery,
+      message_id: messageId,
       ...(reason ? { reason } : {}),
       ...(interruptOutcome ? { interrupt: interruptOutcome } : {}),
     })
@@ -233,6 +234,7 @@ export class WakeDelivery {
       const direct = fromNode === null && kind !== 'system'
       const delivery = await pty.submitPrompt(target.id, payload, {
         direct,
+        messageId,
         verifySubmit: direct || interrupt ? undefined : 'owned',
         interrupt: interrupt === true,
         onDelivered: () => {
@@ -259,10 +261,9 @@ export class WakeDelivery {
         return result('failed', reason, interrupt ? 'blocked' : undefined)
       }
       const stillBusy = outcome?.written === true && outcome.reason === 'still_busy'
-      if (isUserPrompt && (delivery === 'delivered' || stillBusy)) {
-        db.setMessageDelivery(messageId, 'unconfirmed', stillBusy ? 'still_busy' : null)
-      } else if (delivery === 'delivered' || stillBusy) {
-        db.setMessageDelivery(messageId, 'delivered')
+      if (delivery === 'delivered' || stillBusy) {
+        const reason = isUserPrompt && stillBusy ? 'still_busy' : null
+        db.setMessageDelivery(messageId, isUserPrompt ? 'unconfirmed' : 'delivered', reason)
       }
       const interruptOutcome = interrupt ? toInterruptOutcome(delivery, outcome) : undefined
       if (delivery === 'delivered') return result('delivered', undefined, interruptOutcome)
