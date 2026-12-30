@@ -315,17 +315,17 @@ const handleStreamText = (text) => {
   if (text === '\u0003') {
     process.exit(0)
   }
-  const hex = Buffer.from(text, 'utf8').toString('hex')
-  process.stdout.write(`\r\nSTREAM_ECHO[${hex}]`)
   streamBuffer += text
-  while (streamBuffer.includes('\r') || streamBuffer.includes('\n')) {
-    const match = /[\r\n]/.exec(streamBuffer)
-    const line = streamBuffer
-      .slice(0, match.index)
+  while (true) {
+    const end = streamBuffer.search(/[\r\n]/)
+    if (end < 0) return
+    const input = streamBuffer.slice(0, end + 1)
+    streamBuffer = streamBuffer.slice(end + 1)
+    process.stdout.write(`\r\nSTREAM_ECHO[${Buffer.from(input).toString('hex')}]`)
+    const line = input
       // biome-ignore lint/suspicious/noControlCharactersInRegex: strips bracketed-paste markers
       .replace(/\u001b\[200~|\u001b\[201~/g, '')
       .trim()
-    streamBuffer = streamBuffer.slice(match.index + match[0].length)
     if (line === 'STREAM:stop') {
       stopStreaming()
       process.stdout.write('\r\nSTREAM_STOPPED\r\n❯ ')
