@@ -44,6 +44,7 @@ fn run_segmented(
             samples,
             pace: PACE_2X,
             pushed: Arc::clone(&pushed),
+            ..Default::default()
         }),
         probed,
     ));

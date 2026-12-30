@@ -25,7 +25,6 @@ const IDLE_VOICE_STATE: VoiceStateEvent = {
   level: 0,
   partialText: '',
   error: null,
-  capReached: false,
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -64,7 +63,6 @@ const normalizeVoiceState = (raw: unknown): VoiceStateEvent | null => {
     partialText:
       status === 'recording' && typeof raw.partialText === 'string' ? raw.partialText : '',
     error: raw.error == null ? null : parseVoiceError(raw.error),
-    capReached: status === 'recording' && raw.capReached === true,
   }
 }
 
@@ -97,7 +95,6 @@ export const createVoiceCommands = (invoke: TauriInvoke) => ({
         text: result.text,
         durationMs: finiteOrZero(result.durationMs),
         elapsedMs: finiteOrZero(result.elapsedMs),
-        capReached: result.capReached === true,
       }
     } catch (err) {
       throw parseVoiceError(err)

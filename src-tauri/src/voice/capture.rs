@@ -7,33 +7,26 @@ use sherpa_onnx::LinearResampler;
 
 use super::types::{VoiceError, VoiceErrorCode, DEFAULT_SAMPLE_RATE};
 
-pub const MAX_RECORDING_SECONDS: usize = 120;
-pub const MAX_RECORDING_SAMPLES: usize = MAX_RECORDING_SECONDS * DEFAULT_SAMPLE_RATE as usize;
-
 const TRANSIENT_ERROR_WINDOW: Duration = Duration::from_secs(2);
 const TRANSIENT_ERROR_LIMIT: usize = 10;
 
+/// Retains only `[dropped .. sample_count())`: once the partial worker freezes a prefix (segment
+/// commit or leading-silence trim), that PCM is discarded so recording length does not grow memory.
 #[derive(Default)]
 pub struct CaptureBuffer {
     samples: Vec<f32>,
+    dropped: usize,
     level: f32,
-    cap_reached: bool,
     error: Option<VoiceError>,
 }
 
 impl CaptureBuffer {
     pub fn push_samples(&mut self, chunk: &[f32]) {
-        if self.cap_reached || chunk.is_empty() {
+        if chunk.is_empty() {
             return;
         }
-        let remaining = MAX_RECORDING_SAMPLES.saturating_sub(self.samples.len());
-        let take = remaining.min(chunk.len());
-        let accepted = &chunk[..take];
-        self.samples.extend_from_slice(accepted);
-        self.level = normalize_rms(accepted);
-        if self.samples.len() >= MAX_RECORDING_SAMPLES {
-            self.cap_reached = true;
-        }
+        self.samples.extend_from_slice(chunk);
+        self.level = normalize_rms(chunk);
     }
 
     pub fn record_error(&mut self, error: VoiceError) {
@@ -42,24 +35,37 @@ impl CaptureBuffer {
         }
     }
 
+    /// Drops retained samples below absolute offset `end`. Never rewinds if `end` was already
+    /// dropped.
+    pub(super) fn discard_before(&mut self, end: usize) {
+        let cut = end.saturating_sub(self.dropped).min(self.samples.len());
+        self.samples.drain(..cut);
+        self.dropped += cut;
+    }
+
+    /// Takes the retained tail `[dropped .. sample_count())`.
     pub fn take_samples(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.samples)
     }
 
+    /// Copies absolute range `[start .. end)`; `start` must not precede discarded audio.
     pub(super) fn copy_range(&self, dest: &mut Vec<f32>, start: usize, end: usize) {
-        dest.extend_from_slice(&self.samples[start..end]);
+        dest.extend_from_slice(&self.samples[start - self.dropped..end - self.dropped]);
     }
 
+    /// Total samples captured since start, including discarded ones.
     pub fn sample_count(&self) -> usize {
+        self.dropped + self.samples.len()
+    }
+
+    /// Samples currently held in memory.
+    #[doc(hidden)]
+    pub fn retained_samples(&self) -> usize {
         self.samples.len()
     }
 
     pub fn level(&self) -> f32 {
         self.level
-    }
-
-    pub fn is_cap_reached(&self) -> bool {
-        self.cap_reached
     }
 
     pub(super) fn failure(&self) -> Option<VoiceError> {

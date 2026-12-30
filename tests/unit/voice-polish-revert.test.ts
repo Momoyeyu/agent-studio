@@ -12,10 +12,7 @@ import {
   type RichComposerHandlerDeps,
 } from '../../src/renderer/src/components/chat/rich-composer-handlers.ts'
 import { useVoicePartialHandle } from '../../src/renderer/src/components/chat/use-voice-partial-handle.ts'
-import {
-  CAP_REACHED_TOAST,
-  createVoiceInputController,
-} from '../../src/renderer/src/components/chat/voice-input-controller.ts'
+import { createVoiceInputController } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
 import { VOICE_PARTIAL_ATTR } from '../../src/renderer/src/components/chat/voice-provisional-span.ts'
 import {
   type ReferenceTarget,
@@ -207,14 +204,12 @@ const mountRevertComposer = (
 const mountPolishController = (
   nodeId: string,
   polishResult: VoicePolishResult | Error,
-  transcript = RAW,
-  options: { capReached?: boolean } = {}
+  transcript = RAW
 ) => {
   const { bridge, emit } = createHostOrderedVoiceBridge({
     transcript,
     durationMs: 600,
     elapsedMs: 40,
-    capReached: options.capReached ?? false,
   })
   const inserted: string[] = []
   const composer = mountRevertComposer(nodeId, [])
@@ -244,12 +239,8 @@ const mountPolishController = (
   const dictate = async () => {
     controller.toggle()
     await flush(4)
-    if (options.capReached) {
-      emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '', capReached: true }))
-    } else {
-      emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '' }))
-      controller.toggle()
-    }
+    emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '' }))
+    controller.toggle()
     await flush()
   }
   return { controller, dictate, inserted, polish }
@@ -261,15 +252,6 @@ describe('voice polish revert retention', () => {
     await h.dictate()
     expect(h.inserted).toEqual([POLISHED])
     expect(getVoicePolishRevert('n-1')).toEqual({ raw: RAW, polished: POLISHED })
-    h.controller.dispose()
-  })
-
-  it('retains the raw/polished pair when a 2-minute capped transcript is polished', async () => {
-    const h = mountPolishController('n-1', polishedResult(POLISHED), RAW, { capReached: true })
-    await h.dictate()
-    expect(h.inserted).toEqual([POLISHED])
-    expect(getVoicePolishRevert('n-1')).toEqual({ raw: RAW, polished: POLISHED })
-    expect(mocks.toast.info).toHaveBeenCalledWith(CAP_REACHED_TOAST)
     h.controller.dispose()
   })
 

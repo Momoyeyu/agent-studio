@@ -28,6 +28,11 @@ const FORCE_CUT_SAMPLES: usize = FORCE_CUT_SECONDS * DEFAULT_SAMPLE_RATE as usiz
 const FORCE_CUT_KEEP_TAIL_SAMPLES: usize =
     FORCE_CUT_KEEP_TAIL_SECONDS * DEFAULT_SAMPLE_RATE as usize;
 
+// Before speech is heard no segment can commit, so leading silence is trimmed to a short lead-in
+// to keep an open mic in a quiet room from growing the capture buffer without bound.
+const PRE_SPEECH_TRIM_SAMPLES: usize = 30 * DEFAULT_SAMPLE_RATE as usize;
+const PRE_SPEECH_KEEP_SAMPLES: usize = 5 * DEFAULT_SAMPLE_RATE as usize;
+
 pub(super) fn next_interval(last_decode: Duration) -> Duration {
     (last_decode * 2).clamp(MIN_PARTIAL_INTERVAL, MAX_PARTIAL_INTERVAL)
 }
@@ -130,6 +135,17 @@ impl PartialAudio {
         self.committed.end = cut;
         self.committed.count += 1;
     }
+
+    fn trim_leading_silence(&mut self, buffer: &Mutex<CaptureBuffer>) -> bool {
+        if self.samples.len() < PRE_SPEECH_TRIM_SAMPLES {
+            return false;
+        }
+        let cut = self.copied_end() - PRE_SPEECH_KEEP_SAMPLES;
+        self.samples.drain(..cut - self.committed.end);
+        self.committed.end = cut;
+        lock_buffer(buffer).discard_before(cut);
+        true
+    }
 }
 
 fn choose_commit_cut(
@@ -190,7 +206,7 @@ fn run_once(
 ) -> Step {
     let end = {
         let capture = lock_buffer(&handles.buffer);
-        if capture.is_cap_reached() || capture.failure().is_some() {
+        if capture.failure().is_some() {
             return Step::Stop;
         }
         capture.sample_count()
@@ -214,6 +230,10 @@ fn run_once(
         (heard, guard.take_pause_boundaries())
     };
     if !heard_speech {
+        // Publish the trimmed offset too, so Stop still derives `total_samples` from `committed.end`.
+        if audio.trim_leading_silence(&handles.buffer) {
+            *lock_committed(&handles.committed) = audio.committed.clone();
+        }
         return Step::PollSoon;
     }
     if handles.stop.load(Ordering::Acquire) {
@@ -265,6 +285,7 @@ fn commit_segment(
     audio.advance_commit(cut, &segment);
     audio.pending_cut = None;
     *lock_committed(&handles.committed) = audio.committed.clone();
+    lock_buffer(&handles.buffer).discard_before(cut);
     if handles.stop.load(Ordering::Acquire) {
         return Step::Stop;
     }
@@ -311,17 +332,13 @@ pub(super) fn publish(
             return true;
         }
         recording.partial_text = partial_text.clone();
-        let (level, cap_reached) = {
-            let guard = lock_buffer(buffer);
-            (guard.level(), guard.is_cap_reached())
-        };
+        let level = lock_buffer(buffer).level();
         VoiceStateEvent {
             session_id: Some(recording.session_id.clone()),
             status: VoiceStatus::Recording,
             elapsed_ms: recording.elapsed_ms(),
             level,
             partial_text,
-            cap_reached,
             error: None,
         }
     };
@@ -483,5 +500,30 @@ mod tests {
         assert_eq!(audio.committed.count, 2);
         assert_eq!(audio.committed.text, "第一句第二句");
         assert_eq!(audio.samples, [9.0, 10.0, 11.0]);
+    }
+
+    #[test]
+    fn pre_speech_silence_trims_both_mirror_and_capture_buffer() {
+        let buffer = Mutex::new(CaptureBuffer::default());
+        let mut audio = PartialAudio::default();
+        let lead = PRE_SPEECH_TRIM_SAMPLES - 1;
+        lock_buffer(&buffer).push_samples(&vec![0.0; lead]);
+        lock_buffer(&buffer).copy_range(&mut audio.samples, 0, lead);
+        assert!(!audio.trim_leading_silence(&buffer));
+        assert_eq!(audio.committed.end, 0, "below threshold keeps the lead-in");
+
+        let total = PRE_SPEECH_TRIM_SAMPLES + DEFAULT_SAMPLE_RATE as usize;
+        lock_buffer(&buffer).push_samples(&vec![0.0; total - lead]);
+        lock_buffer(&buffer).copy_range(&mut audio.samples, lead, total);
+        assert!(audio.trim_leading_silence(&buffer));
+
+        let expected_end = total - PRE_SPEECH_KEEP_SAMPLES;
+        assert_eq!(audio.committed.end, expected_end);
+        assert_eq!(audio.committed.count, 0);
+        assert_eq!(audio.samples.len(), PRE_SPEECH_KEEP_SAMPLES);
+        assert_eq!(audio.copied_end(), total);
+        let guard = lock_buffer(&buffer);
+        assert_eq!(guard.sample_count(), total);
+        assert_eq!(guard.retained_samples(), PRE_SPEECH_KEEP_SAMPLES);
     }
 }

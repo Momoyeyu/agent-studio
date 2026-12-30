@@ -21,7 +21,6 @@ export interface VoiceTranscript {
   text: string
   durationMs: number
   elapsedMs: number
-  capReached: boolean
 }
 
 export interface VoiceStateEvent {
@@ -31,5 +30,4 @@ export interface VoiceStateEvent {
   level: number
   partialText: string
   error: VoiceError | null
-  capReached: boolean
 }
