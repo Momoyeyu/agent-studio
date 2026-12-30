@@ -19,6 +19,8 @@
 //             case concatenates `zh.wav` + 300 ms silence + `en.wav` in memory — concatenated
 //             bilingual audio, NOT naturally code-switched speech.
 
+#[cfg(test)]
+mod code_mixed;
 mod live_loop;
 #[cfg(test)]
 mod live_loop_tests;
