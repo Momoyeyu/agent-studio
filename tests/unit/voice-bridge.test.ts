@@ -21,6 +21,7 @@ const IDLE_STATE: VoiceStateEvent = {
   elapsedMs: 0,
   level: 0,
   partialText: '',
+  capReached: false,
   error: null,
 }
 
@@ -136,6 +137,7 @@ describe('createVoiceCommands', () => {
       elapsedMs: 1_250,
       level: 0.5,
       partialText: '',
+      capReached: false,
       error: null,
     })
     expect(invoke).toHaveBeenCalledTimes(1)
@@ -156,6 +158,7 @@ describe('createVoiceCommands', () => {
       elapsedMs: 0,
       level: 1,
       partialText: '',
+      capReached: false,
       error: null,
     })
     const nonFinite = createCommands(() => ({
@@ -171,6 +174,7 @@ describe('createVoiceCommands', () => {
       elapsedMs: 0,
       level: 0,
       partialText: '',
+      capReached: false,
       error: null,
     })
   })
@@ -237,6 +241,7 @@ describe('createVoiceCommands', () => {
       text: 'hello world',
       durationMs: 2_400,
       elapsedMs: 310,
+      capReached: false,
     })
     expect(invoke).toHaveBeenCalledWith('host_voice_stop', { sessionId: 's-20' })
   })
@@ -251,6 +256,7 @@ describe('createVoiceCommands', () => {
       text: '',
       durationMs: 0,
       elapsedMs: 0,
+      capReached: false,
     })
     const nonFinite = createCommands(() => ({
       sessionId: '  ',
@@ -263,7 +269,64 @@ describe('createVoiceCommands', () => {
       text: 'ok',
       durationMs: 0,
       elapsedMs: 0,
+      capReached: false,
     })
+  })
+
+  it('forwards capReached only on recording events and on voiceStop transcripts', async () => {
+    const capped = createCommands(() => ({
+      sessionId: 's-cap',
+      status: 'recording',
+      elapsedMs: 120_000,
+      level: 0.1,
+      capReached: true,
+      error: null,
+    }))
+    expect(await capped.commands.voiceGetState()).toMatchObject({
+      status: 'recording',
+      capReached: true,
+    })
+    // A stray `capReached` outside `recording` is normalized away.
+    const idleCapped = createCommands(() => ({
+      sessionId: null,
+      status: 'idle',
+      capReached: true,
+      error: null,
+    }))
+    expect(await idleCapped.commands.voiceGetState()).toMatchObject({
+      status: 'idle',
+      capReached: false,
+    })
+
+    const stop = createCommands(() => ({
+      sessionId: 's-cap',
+      text: '两分钟的内容',
+      durationMs: 120_000,
+      elapsedMs: 640,
+      capReached: true,
+    }))
+    expect(await stop.commands.voiceStop('s-cap')).toEqual({
+      sessionId: 's-cap',
+      text: '两分钟的内容',
+      durationMs: 120_000,
+      elapsedMs: 640,
+      capReached: true,
+    })
+
+    const { listen, listeners } = createListener()
+    const handler = vi.fn<(event: VoiceStateEvent) => void>()
+    await listenVoiceState(listen)(handler)
+    listeners.get('host://voice-state')?.({
+      payload: {
+        sessionId: 's-cap',
+        status: 'recording',
+        elapsedMs: 120_000,
+        level: 0,
+        capReached: true,
+        error: null,
+      },
+    })
+    expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ capReached: true }))
   })
 
   it('voiceStop rejects with a parsed VoiceError on malformed payloads and invoke rejection', async () => {
@@ -325,6 +388,7 @@ describe('listenVoiceState', () => {
       elapsedMs: 900,
       level: 0.25,
       partialText: '',
+      capReached: false,
       error: null,
     })
     emit?.({
@@ -343,6 +407,7 @@ describe('listenVoiceState', () => {
       elapsedMs: 0,
       level: 0,
       partialText: '',
+      capReached: false,
       error: { code: 'model-missing', message: 'model-missing' },
     })
     emit?.({
@@ -361,6 +426,7 @@ describe('listenVoiceState', () => {
       elapsedMs: 0,
       level: 0,
       partialText: '',
+      capReached: false,
       error: { code: 'engine-failed', message: 'engine crashed' },
     })
   })

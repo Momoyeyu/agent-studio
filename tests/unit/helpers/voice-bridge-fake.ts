@@ -13,6 +13,7 @@ export const idleVoiceState = (overrides: Partial<VoiceStateEvent> = {}): VoiceS
   elapsedMs: 0,
   level: 0,
   partialText: '',
+  capReached: false,
   error: null,
   ...overrides,
 })
@@ -22,6 +23,8 @@ export interface HostOrderedVoiceOptions {
   transcript?: string
   durationMs?: number
   elapsedMs?: number
+  /** Marks the `voiceStop()` transcript as auto-stopped at the 2-minute recording limit. */
+  capReached?: boolean
   /** When set, `voiceStart()` emits `Recording` then `Idle{error}` and rejects. */
   startError?: VoiceError
   /** When set, `voiceStop()` emits `Transcribing` then `Idle{error}` and rejects. */
@@ -77,6 +80,7 @@ export const createHostOrderedVoiceBridge = (options: HostOrderedVoiceOptions = 
         text: options.transcript ?? '你好世界',
         durationMs,
         elapsedMs: options.elapsedMs ?? 80,
+        capReached: options.capReached ?? false,
       }
     }),
     voiceCancel: vi.fn<VoiceBridge['voiceCancel']>(async (sessionId) => {
