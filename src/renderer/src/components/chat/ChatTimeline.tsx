@@ -1,6 +1,5 @@
-import { Check, Image as ImageIcon, LoaderCircle, Pencil } from 'lucide-react'
-import { memo, useMemo } from 'react'
-import { IconButton } from '@/ui'
+import { Image as ImageIcon } from 'lucide-react'
+import { memo, type ReactNode, useMemo } from 'react'
 import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
@@ -10,6 +9,7 @@ import { ChatErrorRow } from './ChatErrorRow.tsx'
 import { ChatCopyButton, ChatMarkdown } from './ChatMarkdown.tsx'
 import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
 import { ChatProcessGroup } from './ChatProcessGroup.tsx'
+import { ChatEchoSteerButton, PromptActions } from './ChatPromptActions.tsx'
 import { SegmentDivider } from './ChatSegmentDivider.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
 import { ChatThinkingIndicator } from './ChatThinkingIndicator.tsx'
@@ -27,6 +27,7 @@ import {
 import { timelineDividerData } from './chat-segment-divider.ts'
 import { buildChatTurns, type ChatTurn, flattenTurnEntries } from './chat-turns.ts'
 import { stripImageManifest } from './composer-doc.ts'
+import { canSteerQueuedEcho } from './steer-queued.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const ClipboardImageThumb = ({ filePath }: { filePath: string }) => {
@@ -52,63 +53,17 @@ const ClipboardImageThumb = ({ filePath }: { filePath: string }) => {
   )
 }
 
-const ECHO_STATUS_LABELS: Record<LocalChatEcho['status'], string> = {
-  sending: '发送中',
-  queued: '已排队',
-  pending_sync: '已发送，等待记录同步',
-}
-
-const EchoStatusIcon = ({ status }: { status: LocalChatEcho['status'] }) => (
-  <span
-    role="status"
-    aria-label={ECHO_STATUS_LABELS[status]}
-    title={ECHO_STATUS_LABELS[status]}
-    className="inline-flex items-center text-faint select-none"
-  >
-    {status === 'sending' && (
-      <LoaderCircle size={12} className="motion-safe:animate-spin" aria-hidden="true" />
-    )}
-    {status === 'queued' && ECHO_STATUS_LABELS.queued}
-    {status === 'pending_sync' && <Check size={12} aria-hidden="true" />}
-  </span>
-)
-
-const PromptActions = ({
-  text,
-  status,
-  onEditPrompt,
-}: {
-  text: string
-  status?: LocalChatEcho['status']
-  onEditPrompt?: (text: string) => void
-}) => (
-  <div className="flex items-center gap-0.5 select-none">
-    {status && <EchoStatusIcon status={status} />}
-    {onEditPrompt && (
-      <IconButton
-        size="xs"
-        tooltip="重新编辑"
-        tooltipSide="top"
-        aria-label="重新编辑"
-        onClick={() => onEditPrompt(text)}
-        className="h-6 w-6 text-faint hover:text-ink"
-      >
-        <Pencil />
-      </IconButton>
-    )}
-    <ChatCopyButton text={text} />
-  </div>
-)
-
 const UserBubble = memo(function UserBubble({
   text,
   status,
+  steerAction,
   clipboardScope,
   brand,
   onEditPrompt,
 }: {
   text: string
   status?: LocalChatEcho['status']
+  steerAction?: ReactNode
   clipboardScope: ClipboardPreviewScope
   brand: ChatBrandProfile
   onEditPrompt?: (text: string) => void
@@ -147,7 +102,12 @@ const UserBubble = memo(function UserBubble({
           <div className={blocks.length > 0 ? 'col-start-1 pl-5' : 'col-start-1'}>{thumbs}</div>
         )}
         <div className="flex justify-end opacity-70 transition-opacity group-hover/prompt:opacity-100 focus-within:opacity-100 @[480px]/chat:col-start-2 @[480px]/chat:row-start-1">
-          <PromptActions text={displayText} status={status} onEditPrompt={onEditPrompt} />
+          <PromptActions
+            text={displayText}
+            status={status}
+            steerAction={steerAction}
+            onEditPrompt={onEditPrompt}
+          />
         </div>
       </div>
     )
@@ -160,7 +120,12 @@ const UserBubble = memo(function UserBubble({
         </div>
       )}
       {thumbs && <div className="flex max-w-[85%] justify-end">{thumbs}</div>}
-      <PromptActions text={displayText} status={status} onEditPrompt={onEditPrompt} />
+      <PromptActions
+        text={displayText}
+        status={status}
+        steerAction={steerAction}
+        onEditPrompt={onEditPrompt}
+      />
     </div>
   )
 })
@@ -371,6 +336,11 @@ export const ChatTimeline = memo(function ChatTimeline({
             key={echo.local_id}
             text={echo.text}
             status={echo.status}
+            steerAction={
+              nodeId && canSteerQueuedEcho(echo) ? (
+                <ChatEchoSteerButton nodeId={nodeId} echo={echo} />
+              ) : undefined
+            }
             clipboardScope={clipboardScope}
             brand={brand}
             onEditPrompt={echo.status === 'queued' ? undefined : onEditPrompt}

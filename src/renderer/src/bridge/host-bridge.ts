@@ -63,6 +63,7 @@ import type {
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
 import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
+import type { SteerQueuedResult } from '../components/chat/steer-queued.ts'
 
 /** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
@@ -159,6 +160,8 @@ export interface AgentStudioBridge {
   resendMessage: (messageId: string) => Promise<MessageDeliveryResult>
   /** Clears a failed row's notice without claiming it was delivered. */
   dismissMessage: (messageId: string) => Promise<{ ok: true }>
+  /** Explicit user promotion of one Studio-queued prompt to steer-now; never called automatically. */
+  steerQueuedMessage: (input: { messageId: string }) => Promise<SteerQueuedResult>
   interruptNode: (task_id: string, target: string) => Promise<NodeInterruptResult[]>
   sendModelCommand: (task_id: string, node_id: string, model: string) => Promise<void>
   terminalInput: (node_id: string, data: string) => Promise<void>

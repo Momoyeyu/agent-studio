@@ -17,6 +17,7 @@ import {
 } from '../../store-chat.ts'
 import { clearVoicePolishRevert } from '../../voice-polish-revert.ts'
 import { serializeDraftForSend } from './composer-doc.ts'
+import type { RendererDeliveryResult } from './steer-queued.ts'
 
 export interface ChatSendMessageInput {
   task_id: string
@@ -99,7 +100,11 @@ export const submitChatDraft = async ({
     return true
   }
   if (result?.delivery === 'queued') {
-    settleChatEcho(nodeId, localId, 'queued')
+    const queued: RendererDeliveryResult = result
+    settleChatEcho(nodeId, localId, 'queued', {
+      ...(queued.message_id ? { message_id: queued.message_id } : {}),
+      ...(queued.reason ? { queued_reason: queued.reason } : {}),
+    })
     if (sendNow) {
       notifyAccepted()
     } else {

@@ -107,7 +107,7 @@ const createHarness = (
   return { transport, requests, fetchFn, timers, runNextTimer }
 }
 
-describe('kernel HTTP RPC mapping (77 methods)', () => {
+describe('kernel HTTP RPC mapping (78 methods)', () => {
   it('maps every HTTP member to its exact Kernel route and payload keys', async () => {
     const { transport, requests } = createHarness({ responder: () => ({ ok: true }) })
     const api = transport.api
@@ -301,6 +301,12 @@ describe('kernel HTTP RPC mapping (77 methods)', () => {
       ['resendMessage', () => api.resendMessage('m1'), 'message.resend', { messageId: 'm1' }],
       ['dismissMessage', () => api.dismissMessage('m1'), 'message.dismiss', { messageId: 'm1' }],
       [
+        'steerQueuedMessage',
+        () => api.steerQueuedMessage({ messageId: 'm1' }),
+        'message.steerQueued',
+        { messageId: 'm1' },
+      ],
+      [
         'interruptNode',
         () => api.interruptNode('t1', 'n1'),
         'node.interrupt',
@@ -426,7 +432,7 @@ describe('kernel HTTP RPC mapping (77 methods)', () => {
         { request_id: 'req-1' },
       ],
     ]
-    expect(cases).toHaveLength(77)
+    expect(cases).toHaveLength(78)
     for (const [label, invoke, route, body] of cases) {
       requests.length = 0
       await invoke()
@@ -729,7 +735,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 18 host members into the exact 99-member AgentStudioBridge surface', () => {
+  it('composes with the 18 host members into the exact 100-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -772,7 +778,7 @@ describe('kernel WebSocket client', () => {
       onVoiceState: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(99)
+    expect(Object.keys(composed)).toHaveLength(100)
     transport.dispose()
   })
 })
