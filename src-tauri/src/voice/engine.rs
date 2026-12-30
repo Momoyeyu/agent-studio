@@ -11,12 +11,8 @@ use super::vad::{SileroVadDetector, SpeechDetector};
 pub trait VoiceEngine: Send + Sync {
     fn transcribe(&self, config: &VoiceModelConfig, samples: &[f32]) -> Result<String, VoiceError>;
 
-    // Best-effort background model load; failures stay silent here so `transcribe` retries and
-    // reports them.
     fn prewarm(&self, _config: &VoiceModelConfig) {}
 
-    // Per-session speech detector for the live partial and Stop gates. `None` falls back to the
-    // model-free energy detector.
     fn create_speech_detector(
         &self,
         _config: &VoiceModelConfig,
@@ -24,8 +20,6 @@ pub trait VoiceEngine: Send + Sync {
         None
     }
 
-    // Non-blocking decode for live partials: `Ok(None)` means the engine is busy, so the caller
-    // skips this partial instead of queueing behind another decode.
     fn try_transcribe(
         &self,
         config: &VoiceModelConfig,
@@ -47,8 +41,6 @@ impl SenseVoiceEngine {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    // Cold load takes ~420 ms, so the recognizer is built on `prewarm` or first transcription and
-    // reused. A failed load leaves `None` behind so a later attempt retries instead of wedging.
     fn load_if_needed(
         &self,
         slot: &mut Option<OfflineRecognizer>,
@@ -126,8 +118,6 @@ fn decode(
     Ok(result.text.trim().to_string())
 }
 
-// `feat_config` stays at its `Default` (16 kHz / 80-dim fbank), pinned by the `sample_rate` check
-// in `load_if_needed`; `sherpa-onnx` does not re-export `sys::FeatureConfig`.
 fn build_recognizer_config(config: &VoiceModelConfig) -> OfflineRecognizerConfig {
     OfflineRecognizerConfig {
         model_config: OfflineModelConfig {

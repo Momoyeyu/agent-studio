@@ -52,8 +52,6 @@ pub(super) fn levenshtein<T: Eq>(a: &[T], b: &[T]) -> usize {
     prev[b.len()]
 }
 
-// CJK/character units: fullwidth-folded alphanumeric characters lowercased (matches the existing
-// normalize_for_compare unit definition for consistency with pinned transcripts).
 pub(super) fn char_units(text: &str) -> Vec<char> {
     fullwidth_fold(text)
         .chars()
@@ -68,7 +66,6 @@ pub(super) fn char_cer(reference: &str, hypothesis: &str) -> DistanceScore {
     DistanceScore::new(levenshtein(&r, &h), r.len())
 }
 
-// Word units: lowercase alphanumeric runs (Latin words and digit runs). Punctuation splits words.
 pub(super) fn word_units(text: &str) -> Vec<String> {
     let folded = fullwidth_fold(text).to_lowercase();
     folded
@@ -84,7 +81,6 @@ pub(super) fn word_wer(reference: &str, hypothesis: &str) -> DistanceScore {
     DistanceScore::new(levenshtein(&r, &h), r.len())
 }
 
-// Mixed token units: one per CJK/other alphanumeric char, one per contiguous ASCII alphanumeric run.
 pub(super) fn mixed_token_units(text: &str) -> Vec<String> {
     let mut units = Vec::new();
     let mut ascii_run = String::new();

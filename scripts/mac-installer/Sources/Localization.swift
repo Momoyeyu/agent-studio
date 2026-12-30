@@ -1,12 +1,9 @@
 import Foundation
 
-/// Supported installer UI locales. macOS falls back to `en` for anything unrecognized.
 enum InstallerLocale: String, CaseIterable {
   case en = "en"
   case zhHans = "zh-Hans"
 
-  /// Simplified-Chinese preferences (`zh-Hans`, `zh-CN`, `zh-SG`, bare `zh`) pick `zh-Hans`;
-  /// Traditional Chinese and every other language fall back to `en`.
   static func resolve(preferredLanguages: [String]) -> InstallerLocale {
     for language in preferredLanguages {
       let tag = language.lowercased()
@@ -26,7 +23,6 @@ enum InstallerLocale: String, CaseIterable {
   }
 }
 
-/// Reads `Localizable.strings` from the bundle's `.lproj` folder with an English fallback.
 struct InstallerStrings {
   let locale: InstallerLocale
   private let table: [String: String]

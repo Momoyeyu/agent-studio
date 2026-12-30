@@ -20,8 +20,6 @@ pub(super) enum Detached {
     Recording(ActiveRecording),
 }
 
-// Owns the live microphone stream, its 16 kHz buffer, and the background workers (100 ms progress
-// ticker and live partial decoder). Dropping or releasing it always stops the microphone first.
 pub(super) struct ActiveRecording {
     pub(super) session_id: String,
     pub(super) generation: u64,
@@ -93,8 +91,6 @@ impl Drop for ActiveRecording {
     }
 }
 
-// Release wakes both workers directly. A wake racing with park_timeout
-// leaves a token, and a spurious wake must not accelerate the audio polls.
 pub(super) fn sleep_unless_stopped(stop: &AtomicBool, duration: Duration) -> bool {
     let deadline = Instant::now() + duration;
     while !stop.load(Ordering::Acquire) {

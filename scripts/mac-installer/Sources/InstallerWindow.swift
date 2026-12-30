@@ -1,6 +1,5 @@
 import AppKit
 
-/// Owns the installer window and renders the `InstallerFlow` state machine onto AppKit.
 final class InstallerCoordinator: NSObject, NSWindowDelegate {
   private static let successDwell: TimeInterval = 1.1
 
@@ -102,7 +101,6 @@ final class InstallerCoordinator: NSObject, NSWindowDelegate {
     case let .failed(failure):
       canvas.render(.failed(failure))
     case .confirming:
-      // Leave the card underneath in place; the confirm sheet sits above it.
       break
     }
     window.standardWindowButton(.closeButton)?.isEnabled = state != .installing
@@ -124,8 +122,6 @@ final class InstallerCoordinator: NSObject, NSWindowDelegate {
     }
   }
 
-  /// While the amber running-app card is up, poll read-only so installation resumes on its own
-  /// as soon as the user quits the app. Any other state — including `.confirming` — disarms it.
   private func updateRunningPoll(for state: InstallerFlowState) {
     runningPollTimer?.invalidate()
     runningPollTimer = nil
@@ -169,9 +165,6 @@ final class InstallerCoordinator: NSObject, NSWindowDelegate {
     }
   }
 
-  /// Builds the confirmation sheet and the modal response that means "confirmed".
-  /// NSAlert lays buttons out right-to-left, so the Return-bound button goes first (rightmost).
-  /// On a downgrade that is Cancel, leaving the red Downgrade button unbound to Return.
   static func makeConfirmAlert(
     for decision: InstallDecision,
     strings: InstallerStrings,

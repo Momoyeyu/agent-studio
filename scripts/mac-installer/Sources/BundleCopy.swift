@@ -1,8 +1,6 @@
 import Darwin
 import Foundation
 
-/// Copies an app bundle with `copyfile(3)` so extended attributes, ACLs, permissions, and
-/// symlinks survive intact, while reporting real byte-level progress.
 final class BundleCopier {
   private final class ProgressBox {
     var copiedInCurrentItem: UInt64 = 0

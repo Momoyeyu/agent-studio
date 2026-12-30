@@ -10,14 +10,9 @@ use super::types::{VoiceError, VoiceErrorCode, DEFAULT_SAMPLE_RATE};
 pub const MAX_RECORDING_SECONDS: usize = 120;
 pub const MAX_RECORDING_SAMPLES: usize = MAX_RECORDING_SECONDS * DEFAULT_SAMPLE_RATE as usize;
 
-// CoreAudio emits `Xrun` (`kAudioDeviceProcessorOverload`) on the first callback of a healthy
-// stream without pausing it, and `DeviceChanged` / `DeviceBusy` likewise leave the stream active.
-// Only sustained starvation — `TRANSIENT_ERROR_LIMIT` transient errors inside one rolling window —
-// latches a fatal error.
 const TRANSIENT_ERROR_WINDOW: Duration = Duration::from_secs(2);
 const TRANSIENT_ERROR_LIMIT: usize = 10;
 
-// Shared between the real-time audio callback and the 100 ms ticker; holds 16 kHz mono f32 PCM.
 #[derive(Default)]
 pub struct CaptureBuffer {
     samples: Vec<f32>,
@@ -51,8 +46,6 @@ impl CaptureBuffer {
         std::mem::take(&mut self.samples)
     }
 
-    // A partial decoder owns one append-only mirror for this recording. Reserve
-    // outside the callback lock and copy only the range observed by this poll.
     pub(super) fn copy_since(&self, dest: &mut Vec<f32>, end: usize) {
         dest.extend_from_slice(&self.samples[dest.len()..end]);
     }
@@ -69,10 +62,6 @@ impl CaptureBuffer {
         self.cap_reached
     }
 
-    // The ticker and Stop compete to finish the same recording. A capture error belongs to the
-    // recording and must remain visible to whichever wins. Reaching the 120 s cap is not an
-    // error: the renderer observes `cap_reached` and runs the normal Stop flow so the captured
-    // audio is transcribed instead of discarded.
     pub(super) fn failure(&self) -> Option<VoiceError> {
         self.error.clone()
     }
@@ -84,20 +73,10 @@ pub fn lock_buffer(buffer: &Mutex<CaptureBuffer>) -> MutexGuard<'_, CaptureBuffe
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-// Maps RMS loudness from -60..0 dBFS onto 0.0..=1.0 so room noise stays near zero and speech
-// drives the meter across its full range.
 pub fn normalize_rms(chunk: &[f32]) -> f32 {
     ((rms_dbfs(chunk) + 60.0) / 60.0).clamp(0.0, 1.0)
 }
 
-// Silence-gate tuning, measured by `tests/voice_asr_accuracy` against the bundled SenseVoiceSmall
-// model (100 ms frame RMS percentiles over the whole buffer):
-//   - steady ambient noise (white / pink / 60 Hz hum, -50..-30 dBFS, 3 s and 14 s) is flat:
-//     p95 - p50 <= 2.3 dB, and a single click adds <= 2.3 dB, yet SenseVoice still decodes such
-//     buffers into ".", "。", or hallucinated words — whole-buffer RMS alone cannot reject them.
-//   - real speech (zh / en / mixed, clean or attenuated by up to 25 dB, with or without room tone)
-//     has p95 >= -37.3 dBFS and p95 - p50 >= 4.6 dB, and still decodes accurately down there.
-// Whole-buffer RMS also penalizes short utterances inside long recordings; frame p95 does not.
 pub const SPEECH_FRAME_MS: usize = 100;
 pub const MIN_SPEECH_FRAME_DBFS: f32 = -40.0;
 pub const MIN_SPEECH_DYNAMIC_DB: f32 = 4.0;
@@ -119,7 +98,6 @@ impl SpeechActivity {
     }
 }
 
-// Whole-buffer RMS in dBFS, floored at `SILENCE_DBFS` for digital silence.
 pub fn rms_dbfs(samples: &[f32]) -> f32 {
     if samples.is_empty() {
         return SILENCE_DBFS;
@@ -132,8 +110,6 @@ pub fn rms_dbfs(samples: &[f32]) -> f32 {
     (20.0 * rms.log10()) as f32
 }
 
-// A buffer counts as speech only when its loud 100 ms frames reach `MIN_SPEECH_FRAME_DBFS` AND sit
-// at least `MIN_SPEECH_DYNAMIC_DB` above the median frame (p95 resists isolated clicks).
 pub fn measure_speech_activity(samples: &[f32]) -> SpeechActivity {
     let mut frames: Vec<f32> = samples.chunks(SPEECH_FRAME_SAMPLES).map(rms_dbfs).collect();
     let (frame_p50_dbfs, frame_p95_dbfs) = percentiles(&mut frames);
@@ -158,8 +134,6 @@ fn passes_gate(median: f32, loud: f32) -> bool {
     loud >= MIN_SPEECH_FRAME_DBFS && loud - median >= MIN_SPEECH_DYNAMIC_DB
 }
 
-/// One per partial worker. Only whole 100 ms frames are immutable. The tail
-/// must be recomputed as it grows, including on a non-aligned audio callback.
 #[derive(Default)]
 pub(super) struct LiveSpeechGate {
     complete: Vec<f32>,
@@ -181,7 +155,6 @@ impl LiveSpeechGate {
     }
 }
 
-// Dropping the handle must stop and release the microphone (`cpal::Stream` stops on drop).
 pub trait CaptureStream: Send {}
 
 pub trait AudioCapture: Send + Sync {

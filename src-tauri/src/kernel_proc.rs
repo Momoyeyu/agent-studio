@@ -30,8 +30,6 @@ struct BootState {
 }
 
 impl BootState {
-    // A published `Ok` whose child already exited (outside quit) is stale: treat it as pending so
-    // `host_get_kernel_info` waits for the guardian's next ready or terminal error.
     fn live_result(&self, stopping: bool) -> Option<&Result<KernelInfo, KernelError>> {
         match &self.result {
             Some(Ok(_)) if !stopping && self.slot.as_ref().is_none_or(|slot| slot.has_exited()) => {
@@ -99,7 +97,6 @@ impl KernelManager {
         }
     }
 
-    // Installs the host event sink (`host://kernel-restarted` / `host://kernel-error`). First wins.
     pub fn set_event_sink(&self, sink: EventSink) {
         let _ = self.event_sink.set(sink);
     }
@@ -117,9 +114,6 @@ impl KernelManager {
         self.spawn_boot_thread(config);
     }
 
-    // User-triggered recovery after a terminal boot error (e.g. `kernel_locked` right after an
-    // upgrade relaunch). Returns the live info if already ready, joins an in-flight boot, refuses
-    // while quitting, and otherwise clears the terminal error and re-runs boot + supervision.
     pub fn retry_boot(
         self: &Arc<Self>,
         config: KernelBootConfig,
@@ -136,9 +130,6 @@ impl KernelManager {
         self.kernel_info()
     }
 
-    // Starts a fresh boot thread only from a terminal error or a never-started manager. `BootCache`
-    // (`legacy_cleaned`, `node_path`) is intentionally reused: both already succeeded before any
-    // lock error, and a failed Node probe is never cached so `node_not_found` still re-probes.
     fn begin_retry(&self) -> bool {
         let mut state = self.lock_state();
         if self.is_stopping() {
@@ -157,8 +148,6 @@ impl KernelManager {
 
     fn spawn_boot_thread(self: &Arc<Self>, config: KernelBootConfig) {
         let manager = Arc::clone(self);
-        // Legacy cleanup, Node discovery, lock retries, and guardian backoff block; keep them off
-        // the UI thread.
         let _ = std::thread::Builder::new()
             .name("kernel-boot".into())
             .spawn(move || {
@@ -195,7 +184,6 @@ impl KernelManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    // Boots a single generation without supervising it (unit tests and simple callers).
     pub fn boot_blocking(&self, config: &KernelBootConfig) -> Result<KernelInfo, KernelError> {
         if !self.mark_started() {
             return self.kernel_info();
@@ -235,8 +223,6 @@ impl KernelManager {
         }
     }
 
-    // Non-blocking accessors: callers on hot paths (clipboard paste, steady-state info queries)
-    // never wait on boot.
     pub fn cached_result(&self) -> Option<Result<KernelInfo, KernelError>> {
         self.lock_state().live_result(self.is_stopping()).cloned()
     }
@@ -291,8 +277,6 @@ impl KernelManager {
         }
     }
 
-    // Drops the dead generation before backoff so `kernel_pid()` and `cached_result()` never
-    // expose a crashed kernel while the guardian restarts it.
     fn clear_exited_slot(&self, slot: &Arc<ChildSlot>) {
         let mut state = self.lock_state();
         if state
@@ -314,8 +298,6 @@ impl KernelManager {
         self.ready_cv.notify_all();
     }
 
-    // Publishes a terminal error and wakes waiters before emitting outside the lock. Initial-boot
-    // errors skip emitting because the renderer receives them from `host_get_kernel_info`.
     fn publish_terminal(&self, error: KernelError, emit_event: bool) {
         {
             let mut state = self.lock_state();
@@ -336,8 +318,6 @@ impl KernelManager {
                 "Shell is quitting",
             )));
         }
-        // Fail before legacy cleanup and Node discovery so a broken install neither stops a working
-        // legacy daemon nor reports a misleading `node_not_found`.
         let kernel_entry = config
             .kernel_entry
             .as_deref()
@@ -385,8 +365,6 @@ impl KernelManager {
         }
     }
 
-    // A quitting predecessor can hold `kernel.lock` for up to `QUIT_BUDGET`, so keep retrying until
-    // `lock_deadline` (not a fixed attempt count), backing off 100ms -> 500ms and waking on `stop()`.
     fn wait_out_kernel_lock(
         &self,
         error: KernelError,

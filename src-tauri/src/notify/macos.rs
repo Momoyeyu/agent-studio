@@ -11,12 +11,8 @@ use objc2_user_notifications::{
 };
 
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
-// Long enough for a user to read and answer the system prompt; never blocks the main thread
-// because callers run this inside `spawn_blocking`.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
-// `UNUserNotificationCenter::currentNotificationCenter()` raises an ObjC exception (aborting the
-// process) in an unbundled process (`cargo test`, `tauri dev`), so never touch it there.
 fn is_bundled_app() -> bool {
     let bundle = NSBundle::mainBundle();
     bundle.bundleIdentifier().is_some()
@@ -56,7 +52,6 @@ pub(super) fn request_permission() -> &'static str {
     if !is_bundled_app() {
         return "granted";
     }
-    // macOS only shows the prompt once; re-requesting after a decision is a no-op.
     let current = permission();
     if current != "default" {
         return current;

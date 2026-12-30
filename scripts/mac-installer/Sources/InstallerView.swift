@@ -1,6 +1,5 @@
 import AppKit
 
-/// Visual states of the installer window.
 enum InstallerViewState: Equatable {
   case ready(InstallDecision, installedVersion: String?)
   case installing(fraction: Double)
@@ -9,13 +8,10 @@ enum InstallerViewState: Equatable {
   case failed(InstallerFailure)
 }
 
-/// Top-left origin container matching `InstallerView.isFlipped`; a plain `NSView` would lay the
-/// action area out bottom-up and invert every card, button, and hint.
 private final class FlippedContainerView: NSView {
   override var isFlipped: Bool { true }
 }
 
-/// Lays out the fixed 440x500pt installer canvas and swaps only the action area per state.
 final class InstallerView: NSView {
   var onPrimaryAction: (() -> Void)?
   var onSecondaryAction: (() -> Void)?
@@ -236,9 +232,6 @@ final class InstallerView: NSView {
     )
   }
 
-  /// Centers a notice card and its button row vertically inside `actionContainer` so taller
-  /// wrapped cards (e.g. two-line English copy) never collide with the buttons. Pill widths
-  /// follow their titles so longer labels keep symmetric padding and a lone button stays centered.
   private func layoutNotice(_ card: NoticeCardView, secondaryTitle: String, primaryTitle: String?) {
     let gap: CGFloat = 12
     let buttonGap: CGFloat = 10

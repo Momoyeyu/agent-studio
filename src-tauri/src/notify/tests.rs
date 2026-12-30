@@ -127,7 +127,6 @@ fn clicks_during_settling_flush_in_order_with_persisted_payload() {
     queue.remember_payload("b1", payload());
     assert_eq!(queue.enqueue_or_emit("b1".into()), ClickDelivery::Queued);
     let generation = queue.on_page_load_finished().expect("settling");
-    // Arriving after `Finished` but before the settle delay must NOT emit early.
     assert_eq!(queue.enqueue_or_emit("b2".into()), ClickDelivery::Queued);
     assert_eq!(
         queue.finish_settling(generation),
@@ -161,7 +160,6 @@ fn loaded_click_within_startup_window_attaches_remembered_payload() {
         loaded_at + STARTUP_PAYLOAD_WINDOW - Duration::from_millis(1),
     );
     assert_eq!(delivery, ClickDelivery::EmitNow(Some(payload())));
-    // Non-consuming lookup and saturating `now < loaded_at` skew stay inside the window.
     assert_eq!(
         queue.enqueue_or_emit_at(
             "b1".into(),
@@ -372,8 +370,6 @@ mod macos_permission {
         }
     }
 
-    // `cargo test` runs unbundled: both calls must short-circuit before touching
-    // `UNUserNotificationCenter` (which would abort the process with an ObjC exception).
     #[test]
     fn unbundled_process_short_circuits_without_touching_notification_center() {
         assert_eq!(permission(), "granted");

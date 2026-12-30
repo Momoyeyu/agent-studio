@@ -28,7 +28,6 @@ pub(super) fn sse_response(
     chunk_delay_ms: u64,
     finish_reason: &str,
 ) -> Value {
-    // Split into two chunks so SSE streaming merge is exercised on every SSE case.
     let mid = text.len() / 2;
     let mut split = mid;
     while split > 0 && !text.is_char_boundary(split) {

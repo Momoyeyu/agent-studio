@@ -6,7 +6,6 @@ use serde::Deserialize;
 use crate::kernel_proc::{loopback_http_agent, KernelManager};
 
 const SNAPSHOT_RPC_TIMEOUT: Duration = Duration::from_secs(5);
-// `ureq`'s default `read_json` limit is 10 MiB, which large workspaces' snapshots can exceed.
 const SNAPSHOT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -26,8 +25,6 @@ struct SnapshotTask {
     storage_dir: Option<String>,
 }
 
-// `snapshot` is a master-only RPC; if the kernel is not ready yet or any step fails, return `None`
-// immediately so paste falls back to the temp dir instead of blocking on kernel boot.
 pub fn resolve_task_storage_dir(
     kernel: &KernelManager,
     task_id: &str,
@@ -57,8 +54,6 @@ pub fn resolve_task_storage_dir(
     storage_dir_from_snapshot(&envelope.data?, task_id, studio_home)
 }
 
-// Tasks without `storage_dir` (older kernels or unbackfilled rows) fall back to the current preset's
-// `<studio_home>/tasks/<task_id>`; `project_id` may be a string, null, or absent.
 pub(super) fn storage_dir_from_snapshot(
     snapshot: &SnapshotRoots,
     task_id: &str,

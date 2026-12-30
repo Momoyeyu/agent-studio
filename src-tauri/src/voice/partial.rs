@@ -12,14 +12,6 @@ use super::{
     MIN_TRANSCRIBE_SAMPLES,
 };
 
-// Live partial cadence, measured by `tests/voice_asr_accuracy` against the bundled
-// SenseVoiceSmall-int8 (4 threads): cold load ~420 ms; warm decode scales ~35 ms per second of
-// audio (1 s: 41 ms, 5 s: 152 ms, 15 s: 433 ms, 30 s: 920 ms, 60 s: 2.1 s).
-//   - Until speech is detected, poll every 200 ms (speech gate costs ~1 ms at 5 s, ~14 ms at 60 s)
-//     so the first partial lands quickly without spinning the decoder on room silence.
-//   - After each decode, wait `clamp(2 * decode, 700 ms, 5 s)`: re-decoding the full buffer keeps
-//     earlier words intact (unlike a tail-window cap) while limiting decode duty to ~33% until the
-//     5 s cap. Slow devices and long recordings can exceed that share.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const MIN_PARTIAL_INTERVAL: Duration = Duration::from_millis(700);
 const MAX_PARTIAL_INTERVAL: Duration = Duration::from_secs(5);
@@ -29,17 +21,12 @@ pub(super) fn next_interval(last_decode: Duration) -> Duration {
     (last_decode * 2).clamp(MIN_PARTIAL_INTERVAL, MAX_PARTIAL_INTERVAL)
 }
 
-// Loads the recognizer off the caller's thread so the first partial doesn't pay the cold load.
-// Never blocks `start()`; a panic or load failure leaves the engine unloaded and retryable.
 pub(super) fn spawn_prewarm(engine: Arc<dyn VoiceEngine>, config: VoiceModelConfig) {
     std::thread::spawn(move || {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.prewarm(&config)));
     });
 }
 
-// Re-decodes the growing buffer while `Recording` and publishes changed provisional text
-// immediately. Never queues behind a busy engine and never publishes once the session leaves
-// `Recording`.
 pub(super) fn spawn(
     manager: &Arc<VoiceManager>,
     generation: u64,
@@ -69,9 +56,7 @@ pub(super) fn spawn(
 
 enum Step {
     Stop,
-    // Not enough audio, no speech yet, or the engine is busy: check again soon.
     PollSoon,
-    // Nothing new since the last decode, or a transient decode error: wait a full interval.
     Backoff,
     Decoded(Duration),
 }
@@ -104,8 +89,6 @@ fn run_once(
     if end < audio.last_decoded + MIN_NEW_SAMPLES {
         return Step::Backoff;
     }
-    // The stream only appends. release() drains it after this worker exits.
-    // Busy engines may need to retry the same audio, without a new allocation.
     if audio.samples.len() < end {
         audio.samples.reserve(end - audio.samples.len());
         lock_buffer(buffer).copy_since(&mut audio.samples, end);
@@ -130,10 +113,6 @@ fn run_once(
     Step::Decoded(decode)
 }
 
-// Stores and emits a changed partial only while this generation still owns `Recording`, so stale
-// decodes finishing after `stop()` / `cancel()` / error are dropped. Holds `emit_lock` across the
-// update and `emit` (releasing `inner` first) so ticks and partials reach the sink newest-first.
-// Returns `false` once the session left `Recording`.
 pub(super) fn publish(
     manager: &VoiceManager,
     generation: u64,

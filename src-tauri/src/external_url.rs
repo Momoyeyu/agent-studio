@@ -14,13 +14,9 @@ const OPENER_DEDUP_WINDOW: Duration = Duration::from_millis(500);
 const MAX_RECENT_URLS: usize = 64;
 
 const EXECUTABLE_FILE_EXTENSIONS: [&str; 29] = [
-    // Windows executables, scripts, installers, and shell associations
     ".exe", ".bat", ".cmd", ".com", ".msi", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
-    ".scr", ".hta", ".lnk", ".reg", ".pif", ".cpl", ".msc",
-    // macOS bundles, scripts, and installers
-    ".app", ".command", ".sh", ".dmg", ".pkg",
-    // Cross-platform script / bytecode handlers associated on Windows & macOS
-    ".py", ".pyw", ".pl", ".rb", ".jar",
+    ".scr", ".hta", ".lnk", ".reg", ".pif", ".cpl", ".msc", ".app", ".command", ".sh", ".dmg",
+    ".pkg", ".py", ".pyw", ".pl", ".rb", ".jar",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +25,6 @@ pub enum ExternalUrlTarget {
     File(String),
 }
 
-// Rust port of `classifyExternalUrl` (`src/shared/ipc.ts:124-151`).
 pub fn classify_external_url(raw: &str) -> Option<ExternalUrlTarget> {
     let trimmed = trim_js_whitespace(raw);
     if trimmed.is_empty()
@@ -47,7 +42,6 @@ pub fn classify_external_url(raw: &str) -> Option<ExternalUrlTarget> {
         "mailto" => is_valid_mailto_address(parsed.path())
             .then(|| ExternalUrlTarget::External(parsed.into())),
         "file" => {
-            // `url` normalizes both empty host and `localhost` (any case) to `host_str() == None`.
             if parsed.host_str().is_some() {
                 return None;
             }
@@ -65,8 +59,6 @@ pub fn classify_external_url(raw: &str) -> Option<ExternalUrlTarget> {
     }
 }
 
-// Rust port of `isExecutableFilePath` (`src/shared/ipc.ts:105-122`). On Windows, trailing dots and
-// spaces are stripped from the basename first because Win32 strips them before executing.
 pub fn is_executable_file_path(file_path: &str) -> bool {
     if file_path.is_empty() {
         return false;
@@ -92,8 +84,6 @@ pub fn is_executable_file_path(file_path: &str) -> bool {
     EXECUTABLE_FILE_EXTENSIONS.contains(&&base_name[dot_index..])
 }
 
-// Some URL parsers leave the historical drive separator intact. Only a
-// leading drive segment in a local file URL is eligible for conversion.
 #[cfg(any(windows, test))]
 fn normalize_windows_file_drive(mut parsed: Url) -> Url {
     let path = parsed.path();
@@ -117,10 +107,6 @@ pub fn file_url_to_local_path(href: &str) -> Option<PathBuf> {
 
 static OPENER_QUEUE: OnceLock<Option<mpsc::SyncSender<String>>> = OnceLock::new();
 
-// Navigation hooks only forward `external` targets (http/https/mailto); `file:` popups are dropped,
-// as wired by `guard_navigation` and `guard_new_window` (`src-tauri/src/navigation.rs:120-131`). A
-// single bounded worker with short-window dedup prevents thread/browser floods from rapid or iframe
-// navigations.
 pub fn open_denied_if_external(url: &Url) {
     if crate::quit::is_quitting() {
         return;
@@ -166,7 +152,6 @@ fn opener_worker(receiver: &mpsc::Receiver<String>) {
 }
 
 fn is_valid_mailto_address(path: &str) -> bool {
-    // `/^[^\s@/?#]+@[^\s@/?#]+$/`
     let Some((local, domain)) = path.split_once('@') else {
         return false;
     };

@@ -104,7 +104,6 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle();
             menu::install(handle, &setup_identity, is_dev)?;
-            // Register before the window exists so every notification shown later tracks clicks.
             notify::install(handle, Arc::clone(&setup_clicks));
             let resource_dir = handle
                 .path()
@@ -140,9 +139,6 @@ pub fn run() {
     });
 }
 
-// Headless smoke entry (`agent-studio --kernel-smoke`, debug or `kernel-smoke` feature only):
-// boots the kernel without a GUI window, prints one ready JSON line per ready generation (with
-// `restarted: true` after a G3 restart), and prints `studio-shell-error` on terminal failure.
 #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
 fn write_smoke_line(line: &serde_json::Value) {
     let mut stdout = std::io::stdout().lock();

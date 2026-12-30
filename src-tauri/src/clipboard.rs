@@ -12,8 +12,6 @@ use crate::process_util::{absolutize, normalize_lexically};
 use crate::release_channel::ReleaseIdentity;
 
 pub const CLIPBOARD_PREVIEW_MAX_BYTES: u64 = 4 * 1024 * 1024;
-// Tauri returns command results on macOS via `webview.eval` as a JS literal; cap text so a huge
-// clipboard cannot freeze or kill the WebContent process.
 pub const CLIPBOARD_TEXT_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const CLIPBOARD_RELEASE_DELAY: Duration = Duration::from_millis(5_000);
 pub const CLIPBOARD_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -79,7 +77,6 @@ pub fn read_clipboard_image(
 }
 
 fn read_clipboard_png() -> Result<Option<Vec<u8>>, String> {
-    // Serialize OS clipboard access only; CPU-heavy PNG encoding runs outside the lock.
     let image = {
         let _guard = CLIPBOARD_LOCK
             .lock()
@@ -204,8 +201,6 @@ fn try_persist_in_task_storage(
     let storage_dir = normalize_lexically(&absolutize(&raw_dir));
     storage_dir.parent()?;
     let clipboard_dir = normalize_lexically(&storage_dir.join("clipboard"));
-    // Only legacy `<repo>/.agent-studio/tasks/<id>` roots keep `.gitignore` protection and a
-    // repo-relative `@` mention path; studio-home storage is outside user repositories.
     let relative_path = match legacy_project_root(&storage_dir, task_id, studio_home) {
         Some(project_root) => {
             ensure_studio_gitignore(project_root).ok()?;
@@ -244,17 +239,13 @@ fn legacy_project_root<'a>(
     if studio_dir.file_name().and_then(|name| name.to_str()) != Some(".agent-studio") {
         return None;
     }
-    // Stable's default home (`~/.agent-studio`) and custom homes ending in `.agent-studio` are
-    // centralized storage, not a repository checkout.
     if normalized_home_root(studio_home).as_deref() == Some(studio_dir) {
         return None;
     }
     let project_root = studio_dir.parent()?;
-    // A filesystem root never counts as a project root (mirrors Node `${resolvedRoot}${sep}`).
     project_root.parent().is_some().then_some(project_root)
 }
 
-// Byte-preserving update: existing non-UTF-8 bytes are never rewritten, only `*\n` is appended.
 pub fn ensure_studio_gitignore(project_root_dir: &Path) -> std::io::Result<()> {
     let studio_dir = project_root_dir.join(".agent-studio");
     std::fs::create_dir_all(&studio_dir)?;
@@ -331,9 +322,6 @@ pub fn schedule_unused_clipboard_image_cleanup(
     true
 }
 
-// Purely lexical check (no symlink resolution), matching `isManagedClipboardImagePath`: allows the
-// temp paste dir, `<studio_home>/tasks/<safe_id>/clipboard` for the current preset (Stable, Beta, or
-// custom `AGENT_STUDIO_HOME`), and legacy `<any_root>/.agent-studio/tasks/<safe_id>/clipboard`.
 pub fn is_managed_clipboard_image_path(
     file_path: &str,
     temp_dir: &Path,

@@ -1,6 +1,3 @@
-// Raster image UTIs that AppKit/ImageIO can vend as `NSPasteboardTypeTIFF` (which `arboard` reads).
-// Includes modern UTIs, the legacy AppKit pasteboard type names, and `public.image*`; plain text,
-// URLs, Finder file copies, HTML, and PDF never match.
 #[cfg(any(target_os = "macos", test))]
 const IMAGE_UTIS: [&str; 10] = [
     "public.png",
@@ -41,7 +38,6 @@ pub(super) fn general_pasteboard_has_image() -> bool {
         fn objc_autoreleasePoolPop(pool: *mut c_void);
     }
 
-    // Tokio blocking threads have no `@autoreleasepool`; wrap AppKit calls like `arboard` does.
     // SAFETY: balanced push/pop on the current thread around the pasteboard metadata read.
     unsafe {
         let pool = objc_autoreleasePoolPush();

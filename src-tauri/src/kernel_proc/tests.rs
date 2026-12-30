@@ -153,7 +153,6 @@ fn master_token_is_64_lowercase_hex_and_unique() {
 
 #[test]
 fn stop_budget_preserves_kernel_grace_and_reserves_kill_time() {
-    // Cmd+Q (11s - 250ms): RPC capped so the kernel keeps its full 9s grace + 300ms kill reserve.
     let cmd_q = plan_stop_budget(Duration::from_millis(10_750), false);
     assert_eq!(cmd_q.kill_reserve, Duration::from_millis(300));
     assert_eq!(cmd_q.rpc_timeout, Duration::from_millis(1_450));
@@ -161,7 +160,6 @@ fn stop_budget_preserves_kernel_grace_and_reserves_kill_time() {
     let generous = plan_stop_budget(Duration::from_secs(20), false);
     assert_eq!(generous.rpc_timeout, SHUTDOWN_RPC_TIMEOUT);
 
-    // Dock Quit (3s last resort): skip the RPC and hand the whole budget to stdin EOF + SIGTERM.
     let dock = plan_stop_budget(Duration::from_secs(3), false);
     assert_eq!(dock.rpc_timeout, Duration::ZERO);
     assert_eq!(dock.kill_reserve, Duration::from_millis(300));

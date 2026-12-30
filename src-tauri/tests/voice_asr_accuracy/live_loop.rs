@@ -48,7 +48,6 @@ impl VoiceEngine for RecordingEngine {
         self.inner.prewarm(config);
     }
 
-    // Must forward: the live loop's partial and Stop gates come from the wrapped engine's VAD.
     fn create_speech_detector(&self, config: &VoiceModelConfig) -> Option<Box<dyn SpeechDetector>> {
         self.inner.create_speech_detector(config)
     }
@@ -83,7 +82,6 @@ pub(super) struct LiveLoopOptions {
     pub pace: Duration,
     pub feed_limit_samples: Option<usize>,
     pub wait_min_partial_decodes: usize,
-    // Explicit settle ONLY for non-stop-latency tests; keep 0 for stop wall / unreflected tail runs.
     pub extra_wait_after_feed_ms: u64,
     pub max_wait_ms: u64,
 }
@@ -176,8 +174,6 @@ fn install_event_sink(
             r.stale_after_terminal += 1;
             return;
         }
-        // 100 ms ticker echoes unchanged partial_text for level/elapsed; keep only real text deltas
-        // (including non-empty -> empty transitions from partial publish).
         if event.partial_text == r.last_partial_text {
             return;
         }
