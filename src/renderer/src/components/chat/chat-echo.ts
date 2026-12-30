@@ -7,9 +7,28 @@ export interface LocalChatEcho {
   text: string
   sent_at: number
   status: ChatEchoStatus
+  message_id?: string
+  queued_reason?: string
   afterSeq?: number
   afterItemId?: string
 }
+
+export interface ChatEchoSettlement {
+  message_id?: string
+  queued_reason?: string
+}
+
+export const applyEchoSettlement = (
+  echo: LocalChatEcho,
+  status: 'queued' | 'pending_sync',
+  settlement?: ChatEchoSettlement
+): LocalChatEcho => ({
+  ...echo,
+  status,
+  ...(settlement?.message_id ? { message_id: settlement.message_id } : {}),
+  queued_reason:
+    status === 'queued' ? (settlement?.queued_reason ?? echo.queued_reason) : undefined,
+})
 
 export const ECHO_CLOCK_TOLERANCE_MS = 5_000
 export const ECHO_MATCH_WINDOW_MS = 10 * 60_000

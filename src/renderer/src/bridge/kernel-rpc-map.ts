@@ -57,6 +57,7 @@ import type {
   VoiceSettingsView,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
+import type { SteerQueuedResult } from '../components/chat/steer-queued.ts'
 
 export type KernelRpcCall = <T>(
   method: string,
@@ -163,6 +164,8 @@ const createNodeApi = (call: KernelRpcCall) => ({
   resendMessage: (messageId: string) =>
     call<MessageDeliveryResult>('message.resend', { messageId }),
   dismissMessage: (messageId: string) => call<{ ok: true }>('message.dismiss', { messageId }),
+  steerQueuedMessage: (input: { messageId: string }) =>
+    call<SteerQueuedResult>('message.steerQueued', { ...input }),
   interruptNode: (task_id: string, target: string) =>
     call<NodeInterruptResult[]>('node.interrupt', { task_id, target }),
   sendModelCommand: (task_id: string, node_id: string, model: string) =>

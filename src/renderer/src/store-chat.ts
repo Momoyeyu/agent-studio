@@ -24,7 +24,12 @@ import {
   removeChatNodeState,
 } from './chat-store-state.ts'
 import { clearChatDisclosures } from './components/chat/chat-disclosure.ts'
-import { type LocalChatEcho, reconcileChatEchoes } from './components/chat/chat-echo.ts'
+import {
+  applyEchoSettlement,
+  type ChatEchoSettlement,
+  type LocalChatEcho,
+  reconcileChatEchoes,
+} from './components/chat/chat-echo.ts'
 import { usesLiveFallbackScreen } from './components/chat/chat-fallback-screen.ts'
 
 export type { ChatAttachment, ChatDraftSnapshot } from './chat-store-state.ts'
@@ -264,13 +269,16 @@ export const enqueueChatEcho = (nodeId: string, text: string): string => {
 export const settleChatEcho = (
   nodeId: string,
   localId: string | undefined,
-  status?: 'queued' | 'pending_sync'
+  status?: 'queued' | 'pending_sync',
+  settlement?: ChatEchoSettlement
 ): void => {
   if (!localId || !getChatNodeIdentity(nodeId)) return
   const { echoes, items, matchedItemIds, loading } = getNodeChatState(nodeId)
   if (!echoes.some((echo) => echo.local_id === localId)) return
   const next = status
-    ? echoes.map((echo) => (echo.local_id === localId ? { ...echo, status } : echo))
+    ? echoes.map((echo) =>
+        echo.local_id === localId ? applyEchoSettlement(echo, status, settlement) : echo
+      )
     : echoes.filter((echo) => echo.local_id !== localId)
   patchChatNode(
     nodeId,

@@ -63,6 +63,7 @@ import type {
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
 import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
+import type { SteerQueuedResult } from '../components/chat/steer-queued.ts'
 
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
 
@@ -148,6 +149,7 @@ export interface AgentStudioBridge {
   }) => Promise<UnconfirmedUserMessage[]>
   resendMessage: (messageId: string) => Promise<MessageDeliveryResult>
   dismissMessage: (messageId: string) => Promise<{ ok: true }>
+  steerQueuedMessage: (input: { messageId: string }) => Promise<SteerQueuedResult>
   interruptNode: (task_id: string, target: string) => Promise<NodeInterruptResult[]>
   sendModelCommand: (task_id: string, node_id: string, model: string) => Promise<void>
   terminalInput: (node_id: string, data: string) => Promise<void>
