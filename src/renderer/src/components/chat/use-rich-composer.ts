@@ -26,13 +26,11 @@ import {
 } from './composer-doc.ts'
 import {
   createChipElement,
-  findHostTextRange,
   insertSegmentsAtRange,
   placeCaretAtEnd,
   readHostSegments,
   refreshChipDisplays,
   renderSegmentsToHost,
-  spliceTextRange,
   syncChipCushions,
   syncTrailingSentinel,
 } from './composer-dom.ts'
@@ -224,28 +222,7 @@ const useComposerDocument = (
     [createChip, syncFromDom, syncHeight]
   )
 
-  const replacePolishedText = useCallback(
-    (host: HTMLElement, needle: string, replacement: string): boolean => {
-      const range = findHostTextRange(host, needle)
-      if (!range) return false
-      host.focus({ preventScroll: true })
-      const selection = host.ownerDocument.getSelection()
-      if (selection) {
-        selection.removeAllRanges()
-        selection.addRange(range)
-      }
-      // `execCommand` keeps the revert on the native undo stack; the splice is the fallback.
-      if (!runExecCommand(host.ownerDocument, 'insertText', replacement)) {
-        spliceTextRange(range, replacement)
-      }
-      syncFromDom()
-      syncHeight()
-      return true
-    },
-    [syncFromDom, syncHeight]
-  )
-
-  return { isEmpty, readWire, publishWire, syncFromDom, insertSegments, replacePolishedText }
+  return { isEmpty, readWire, publishWire, syncFromDom, insertSegments }
 }
 
 const useComposerHandle = (
@@ -280,13 +257,7 @@ const useComposerHandle = (
     [closePicker, editable, hostRef, insertSegments]
   )
 
-  const {
-    setVoicePartial,
-    commitVoicePartial,
-    clearVoicePartial,
-    revertVoicePolish,
-    isPartialVisible,
-  } = voice
+  const { setVoicePartial, commitVoicePartial, clearVoicePartial, isPartialVisible } = voice
   return useMemo(
     () => ({
       getElement: () => hostRef.current,
@@ -301,7 +272,7 @@ const useComposerHandle = (
       commitVoicePartial,
       clearVoicePartial,
       hasVoicePartial: isPartialVisible,
-      revertVoicePolish,
+      revertVoicePolish: voice.revertVoicePolish,
     }),
     [
       hostRef,
@@ -311,7 +282,7 @@ const useComposerHandle = (
       commitVoicePartial,
       clearVoicePartial,
       isPartialVisible,
-      revertVoicePolish,
+      voice.revertVoicePolish,
     ]
   )
 }
@@ -330,19 +301,18 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
   const { height, syncHeight } = useComposerSize(hostRef, nativeFieldSizing)
   const { resolveDisplay, createChip } = useComposerChips(options, composingRef)
   const voiceRef = useRef<ReturnType<typeof useVoicePartialHandle> | null>(null)
-  const { isEmpty, insertSegments, readWire, publishWire, syncFromDom, replacePolishedText } =
-    useComposerDocument(
-      options,
-      composingRef,
-      resetComposition,
-      createChip,
-      syncHeight,
-      resetOverlays,
-      {
-        onBeforeRender: () => voiceRef.current?.clearVoicePartial(),
-        onAfterSync: () => voiceRef.current?.detectExternalRemoval(hostRef.current),
-      }
-    )
+  const { isEmpty, insertSegments, readWire, publishWire, syncFromDom } = useComposerDocument(
+    options,
+    composingRef,
+    resetComposition,
+    createChip,
+    syncHeight,
+    resetOverlays,
+    {
+      onBeforeRender: () => voiceRef.current?.clearVoicePartial(),
+      onAfterSync: () => voiceRef.current?.detectExternalRemoval(hostRef.current),
+    }
+  )
   const { picker, updateTrigger, closePicker, setDismissed, selectMention } = useMentionPicker(
     options,
     composingRef,
@@ -352,12 +322,11 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     setTriggerQuery
   )
   const nodeId = options.node.id
-  const onVoiceUserRemove = useCallback(() => discardVoiceSession(nodeId), [nodeId])
   const voice = useVoicePartialHandle(hostRef, editable, insertSegments, closePicker, syncHeight, {
     composingRef,
     nodeId,
-    onUserRemove: onVoiceUserRemove,
-    replaceText: replacePolishedText,
+    onUserRemove: () => discardVoiceSession(nodeId),
+    onReplaced: syncFromDom,
   })
   voiceRef.current = voice
   const handle = useComposerHandle(hostRef, editable, insertSegments, closePicker, voice)

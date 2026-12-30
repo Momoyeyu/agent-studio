@@ -253,11 +253,8 @@ const runVoiceStop = async <TRange>(
   }
 }
 
-/**
- * Shared Stop entry point for a manual Stop click and the host's 2-minute cap. `session.stopping`
- * (set synchronously by `runVoiceStop`) and `attempt.stopRequested` keep repeated 10 Hz cap ticks
- * and a racing manual Stop from ever calling `voiceStop` twice.
- */
+/** Stop entry point shared by a manual Stop click and the host's 2-minute cap; `session.stopping`
+ * and `attempt.stopRequested` keep repeated 10 Hz cap ticks and a racing Stop single-flight. */
 const requestVoiceStop = <TRange>(
   deps: VoiceInputDeps<TRange>,
   store: VoiceStore,

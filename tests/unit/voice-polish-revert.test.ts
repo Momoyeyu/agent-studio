@@ -3,20 +3,24 @@ import { CUSHION } from '../../src/renderer/src/components/chat/composer-chip-gu
 import type { ComposerSegment } from '../../src/renderer/src/components/chat/composer-doc.ts'
 import { serializeComposerSegments } from '../../src/renderer/src/components/chat/composer-doc.ts'
 import {
-  findHostTextRange,
   insertSegmentsAtRange,
   readHostSegments,
   renderSegmentsToHost,
-  spliceTextRange,
 } from '../../src/renderer/src/components/chat/composer-dom.ts'
 import {
   buildRichComposerHandlers,
   type RichComposerHandlerDeps,
 } from '../../src/renderer/src/components/chat/rich-composer-handlers.ts'
 import { useVoicePartialHandle } from '../../src/renderer/src/components/chat/use-voice-partial-handle.ts'
-import { createVoiceInputController } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
+import {
+  CAP_REACHED_TOAST,
+  createVoiceInputController,
+} from '../../src/renderer/src/components/chat/voice-input-controller.ts'
 import { VOICE_PARTIAL_ATTR } from '../../src/renderer/src/components/chat/voice-provisional-span.ts'
-import { referenceDataAttributes, type ReferenceTarget } from '../../src/renderer/src/reference-tokens.ts'
+import {
+  type ReferenceTarget,
+  referenceDataAttributes,
+} from '../../src/renderer/src/reference-tokens.ts'
 import type { VoicePolishResult } from '../../src/shared/voice-polish.ts'
 import {
   createFakeComposer,
@@ -128,7 +132,7 @@ const polishedResult = (text: string, polished = true): VoicePolishResult => ({
   elapsed_ms: 40,
 })
 
-/** Wires the real `findHostTextRange` + `spliceTextRange` primitives exactly as `useComposerDocument` does. */
+/** Mounts `useVoicePartialHandle` against the fake composer DOM so revert runs its real DOM replacement. */
 const mountRevertComposer = (
   nodeId: string,
   segments: ComposerSegment[],
@@ -147,12 +151,7 @@ const mountRevertComposer = (
   renderSegmentsToHost(asHost, segments, { createChip })
   const insertSegments = (target: HTMLElement, next: ComposerSegment[]) =>
     insertSegmentsAtRange(target, next, { createChip })
-  const replaceText = vi.fn((target: HTMLElement, needle: string, replacement: string) => {
-    const range = findHostTextRange(target, needle)
-    if (!range) return false
-    spliceTextRange(range, replacement)
-    return true
-  })
+  const onReplaced = vi.fn()
   const hostRef = { current: asHost as unknown as HTMLDivElement }
   const composingRef = { current: false }
   let activeNodeId = nodeId
@@ -162,7 +161,7 @@ const mountRevertComposer = (
         composingRef,
         nodeId: activeNodeId,
         onUserRemove,
-        replaceText,
+        onReplaced,
       })
     )
   const handlers = (syncFromDom = vi.fn()) =>
@@ -190,7 +189,7 @@ const mountRevertComposer = (
     composingRef,
     render,
     handlers,
-    replaceText,
+    onReplaced,
     onUserRemove,
     setNodeId: (next: string) => {
       activeNodeId = next
@@ -203,12 +202,14 @@ const mountRevertComposer = (
 const mountPolishController = (
   nodeId: string,
   polishResult: VoicePolishResult | Error,
-  transcript = RAW
+  transcript = RAW,
+  options: { capReached?: boolean } = {}
 ) => {
   const { bridge, emit } = createHostOrderedVoiceBridge({
     transcript,
     durationMs: 600,
     elapsedMs: 40,
+    capReached: options.capReached ?? false,
   })
   const inserted: string[] = []
   const polish = vi.fn(async () => {
@@ -237,8 +238,12 @@ const mountPolishController = (
   const dictate = async () => {
     controller.toggle()
     await flush(4)
-    emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '' }))
-    controller.toggle()
+    if (options.capReached) {
+      emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '', capReached: true }))
+    } else {
+      emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '' }))
+      controller.toggle()
+    }
     await flush()
   }
   return { controller, dictate, inserted, polish }
@@ -250,6 +255,15 @@ describe('voice polish revert retention', () => {
     await h.dictate()
     expect(h.inserted).toEqual([POLISHED])
     expect(getVoicePolishRevert('n-1')).toEqual({ raw: RAW, polished: POLISHED })
+    h.controller.dispose()
+  })
+
+  it('retains the raw/polished pair when a 2-minute capped transcript is polished', async () => {
+    const h = mountPolishController('n-1', polishedResult(POLISHED), RAW, { capReached: true })
+    await h.dictate()
+    expect(h.inserted).toEqual([POLISHED])
+    expect(getVoicePolishRevert('n-1')).toEqual({ raw: RAW, polished: POLISHED })
+    expect(mocks.toast.info).toHaveBeenCalledWith(CAP_REACHED_TOAST)
     h.controller.dispose()
   })
 
@@ -347,12 +361,20 @@ describe('in-place polished → raw swap', () => {
       { type: 'text', text: POLISHED },
     ])
     // `syncChipCushions` leaves a leading zero-width cushion in the adjacent text node.
-    expect(c.wire()).toBe(serializeComposerSegments([{ type: 'ref', target: FILE_REF }, { type: 'text', text: POLISHED }]))
-    c.render().revertVoicePolish(POLISHED, RAW)
-    expect(c.segments()).toEqual([{ type: 'ref', target: FILE_REF }, { type: 'text', text: RAW }])
-    expect(c.host.childNodes.some((node) => node.nodeType === 3 && node.data.includes(CUSHION))).toBe(
-      true
+    expect(c.wire()).toBe(
+      serializeComposerSegments([
+        { type: 'ref', target: FILE_REF },
+        { type: 'text', text: POLISHED },
+      ])
     )
+    c.render().revertVoicePolish(POLISHED, RAW)
+    expect(c.segments()).toEqual([
+      { type: 'ref', target: FILE_REF },
+      { type: 'text', text: RAW },
+    ])
+    expect(
+      c.host.childNodes.some((node) => node.nodeType === 3 && node.data.includes(CUSHION))
+    ).toBe(true)
   })
 
   it('is a safe no-op when the user already edited or deleted the polished text', () => {
@@ -378,13 +400,13 @@ describe('revert respects IME deferral and D1 span-removal detection', () => {
     const c = mountRevertComposer('n-1', [{ type: 'text', text: `前${POLISHED}后` }])
     c.composingRef.current = true
     c.render().revertVoicePolish(POLISHED, RAW)
-    expect(c.replaceText).not.toHaveBeenCalled()
+    expect(c.onReplaced).not.toHaveBeenCalled()
     expect(c.wire()).toBe(`前${POLISHED}后`)
 
     const syncFromDom = vi.fn()
     c.handlers(syncFromDom).onCompositionEnd({} as never)
     expect(syncFromDom).toHaveBeenCalledTimes(1)
-    expect(c.replaceText).toHaveBeenCalledTimes(1)
+    expect(c.onReplaced).toHaveBeenCalledTimes(1)
     expect(c.wire()).toBe(`前${RAW}后`)
     expect(c.onUserRemove).not.toHaveBeenCalled()
   })
@@ -403,7 +425,7 @@ describe('revert respects IME deferral and D1 span-removal detection', () => {
     switched.setNodeId('n-2')
     switched.composingRef.current = false
     switched.render().flushVoiceWrites()
-    expect(switched.replaceText).not.toHaveBeenCalled()
+    expect(switched.onReplaced).not.toHaveBeenCalled()
     expect(switched.wire()).toBe(POLISHED)
   })
 })
