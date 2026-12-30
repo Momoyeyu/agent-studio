@@ -179,7 +179,7 @@ async function main() {
     if (testCase.runRunner !== false) {
       const runnerStart = Date.now()
       try {
-        runnerText = await runVoicePolish(testCase.text, {
+        const outcome = await runVoicePolish(testCase.text, {
           isPolishActive: async () => testCase.runnerPolishActive !== false,
           polish: async (reqInput) => {
             polishCalls += 1
@@ -187,6 +187,7 @@ async function main() {
           },
           cancelPolish: async (requestId) => runnerService.cancel(requestId),
         }).promise
+        runnerText = outcome.text
       } catch {
         runnerRejected = true
       }
