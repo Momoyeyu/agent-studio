@@ -15,7 +15,7 @@ pub(super) enum Phase {
 
 pub(super) enum Detached {
     NotOwned,
-    Pending,
+    Pending(String),
     Recording(ActiveRecording),
 }
 

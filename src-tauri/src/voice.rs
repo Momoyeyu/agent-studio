@@ -39,6 +39,11 @@ struct VoiceInner {
 
 pub struct VoiceManager {
     inner: Mutex<VoiceInner>,
+    // Serializes live `recording` emissions (`ticker::tick` vs `partial::publish`) so a 10 Hz tick
+    // can never emit a stale snapshot after a newer partial. Lock order: `emit_lock` -> `inner` ->
+    // `buffer`; `inner` is always released before `emit`, and `emit_lock` is never held across
+    // `ActiveRecording::release`.
+    emit_lock: Mutex<()>,
     next_generation: AtomicU64,
     event_sink: OnceLock<VoiceEventSink>,
     capture: Arc<dyn AudioCapture>,
@@ -58,6 +63,7 @@ impl VoiceManager {
                 phase: Phase::Idle,
                 model_config: VoiceModelConfig::resolve(None),
             }),
+            emit_lock: Mutex::new(()),
             next_generation: AtomicU64::new(0),
             event_sink: OnceLock::new(),
             capture,
@@ -188,32 +194,45 @@ impl VoiceManager {
 
     // Idempotent: already idle, or a `session_id` that does not own the active session, is a no-op.
     pub fn cancel(&self, session_id: &str) -> Result<(), VoiceError> {
-        let mut elapsed_ms = 0;
-        match self.detach_session(Some(session_id)) {
-            Detached::NotOwned => return Ok(()),
-            Detached::Pending => {}
-            Detached::Recording(mut recording) => {
-                elapsed_ms = recording.elapsed_ms();
-                recording.release();
-            }
-        }
-        self.emit(VoiceStateEvent::idle(
-            Some(session_id.to_string()),
-            elapsed_ms,
-            None,
-        ));
+        self.cancel_matching(Some(session_id));
         Ok(())
     }
 
-    // Window close / app quit: release the microphone without emitting to a closing WebView.
+    // macOS window-hide keeps the WebView alive: cancel whatever session is active and emit `idle`
+    // so the renderer voice controller resets instead of staying stuck in `recording`.
+    pub fn cancel_active(&self) {
+        self.cancel_matching(None);
+    }
+
+    // App quit / non-macOS window close: release the microphone without emitting to a closing WebView.
     pub fn shutdown(&self) {
         if let Detached::Recording(mut recording) = self.detach_session(None) {
             recording.release();
         }
     }
 
+    fn cancel_matching(&self, session_id: Option<&str>) {
+        let (session_id, elapsed_ms) = match self.detach_session(session_id) {
+            Detached::NotOwned => return,
+            Detached::Pending(session_id) => (session_id, 0),
+            Detached::Recording(mut recording) => {
+                let session_id = recording.session_id.clone();
+                let elapsed_ms = recording.elapsed_ms();
+                recording.release();
+                (session_id, elapsed_ms)
+            }
+        };
+        self.emit(VoiceStateEvent::idle(Some(session_id), elapsed_ms, None));
+    }
+
     fn lock_inner(&self) -> MutexGuard<'_, VoiceInner> {
         self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_emit(&self) -> MutexGuard<'_, ()> {
+        self.emit_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -390,7 +409,10 @@ impl VoiceManager {
         }
         match std::mem::replace(&mut inner.phase, Phase::Idle) {
             Phase::Recording(recording) => Detached::Recording(recording),
-            _ => Detached::Pending,
+            Phase::Starting { session_id, .. } | Phase::Transcribing { session_id, .. } => {
+                Detached::Pending(session_id)
+            }
+            Phase::Idle => Detached::NotOwned,
         }
     }
 }

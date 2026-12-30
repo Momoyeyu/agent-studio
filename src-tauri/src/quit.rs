@@ -22,12 +22,23 @@ pub fn is_quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }
 
-// Releases any live microphone stream on quit or window close so the OS mic indicator never
-// stays lit after the composer goes away.
+// Releases any live microphone stream on app quit (and non-macOS window close) without emitting
+// to a closing WebView, so the OS mic indicator never stays lit after the composer goes away.
 fn release_microphone(app: &AppHandle<Wry>) {
     if let Some(voice) = app.try_state::<Arc<VoiceManager>>() {
         voice.shutdown();
     }
+}
+
+// macOS window-hide keeps the WebView alive: cancel via the emitting path so the live renderer
+// resets to `idle`, and run it off the main thread because `release()` joins any in-flight decode.
+#[cfg(target_os = "macos")]
+fn cancel_microphone_for_hide(app: &AppHandle<Wry>) {
+    let Some(voice) = app.try_state::<Arc<VoiceManager>>() else {
+        return;
+    };
+    let voice = Arc::clone(&voice);
+    tauri::async_runtime::spawn_blocking(move || voice.cancel_active());
 }
 
 #[derive(Default)]
@@ -95,11 +106,12 @@ pub fn handle_run_event(
 
 // macOS red-button close hides the window so the WebView (and renderer-resident notification
 // controller) stays alive in the Dock; Windows/Linux close the last window into the quit flow.
-// Both release any live microphone stream first.
+// Both release any live microphone stream first; the macOS hide path also emits `idle` so the
+// surviving renderer voice controller resets instead of staying stuck in `recording`.
 #[cfg(target_os = "macos")]
 pub fn handle_window_event(window: &Window<Wry>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
-        release_microphone(window.app_handle());
+        cancel_microphone_for_hide(window.app_handle());
         api.prevent_close();
         let _ = window.hide();
     }
