@@ -78,10 +78,10 @@ export class VoicePolishService {
         { signal: controller.signal, deps: this.deps.chatDeps }
       )
       if (!outcome.ok) return fallback(outcome.error_code, outcome.status)
+      // A token-capped rewrite may still look complete and pass the guard, so reject it first.
+      if (outcome.finish_reason === 'length') return fallback('truncated')
       const accepted = evaluatePolishOutput(outcome.text, raw)
-      if (accepted === null) {
-        return fallback(outcome.finish_reason === 'length' ? 'truncated' : 'guard_rejected')
-      }
+      if (accepted === null) return fallback('guard_rejected')
       return {
         request_id: input.request_id,
         text: accepted,

@@ -107,7 +107,11 @@ export const readCompletionBody = async (
   if (signal.aborted) return { ok: false }
   if (!state.done && pending) consumeSseLine(pending, state, onActivity)
   if (state.streamError) return { ok: false }
-  if (state.sawDataLine) return { ok: true, body: toBody(state.content, state.finishReason) }
+  if (state.sawDataLine) {
+    // EOF with neither [DONE] nor finish_reason is a mid-stream disconnect, not a completion.
+    if (!state.done && !state.finishReason) return { ok: false }
+    return { ok: true, body: toBody(state.content, state.finishReason) }
+  }
   const trimmed = full.trim()
   if (!trimmed) return { ok: false }
   const parsed = tryParseJson(trimmed)
