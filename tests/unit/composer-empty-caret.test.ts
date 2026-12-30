@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   type GuardNode,
+  isCushionText,
   resolveChipGuard,
 } from '../../src/renderer/src/components/chat/composer-chip-guard.ts'
 import { serializeComposerSegments } from '../../src/renderer/src/components/chat/composer-doc.ts'
@@ -14,11 +15,64 @@ import {
   syncEmptyHostFiller,
 } from '../../src/renderer/src/components/chat/composer-dom.ts'
 import { isLiveHostRange } from '../../src/renderer/src/components/chat/composer-insert-text.ts'
+import { useVoicePartialHandle } from '../../src/renderer/src/components/chat/use-voice-partial-handle.ts'
 import {
   createVoicePartialController,
   VOICE_PARTIAL_ATTR,
 } from '../../src/renderer/src/components/chat/voice-provisional-span.ts'
-import { createFakeComposer, FakeElement, fakeDomGlobals } from '../fixtures/fake-composer-dom.ts'
+import {
+  createFakeComposer,
+  FakeElement,
+  FakeText,
+  fakeDomGlobals,
+} from '../fixtures/fake-composer-dom.ts'
+
+const hookSlots = vi.hoisted(() => {
+  let slots: Array<{ value: unknown }> = []
+  let cursor = 0
+  return {
+    reset: () => {
+      slots = []
+      cursor = 0
+    },
+    render: <T>(fn: () => T): T => {
+      cursor = 0
+      return fn()
+    },
+    useMemo: <T>(factory: () => T): T => {
+      const index = cursor++
+      if (index in slots) return slots[index]?.value as T
+      const value = factory()
+      slots[index] = { value }
+      return value
+    },
+    useRef: <T>(initial: T): { current: T } => {
+      const index = cursor++
+      if (index in slots) return slots[index]?.value as { current: T }
+      const ref = { current: initial }
+      slots[index] = { value: ref }
+      return ref
+    },
+    useState: <T>(initial: T): [T, (next: T) => void] => {
+      const index = cursor++
+      if (index in slots) return slots[index]?.value as [T, (next: T) => void]
+      const entry: [T, (next: T) => void] = [
+        initial,
+        (next: T) => {
+          entry[0] = next
+        },
+      ]
+      slots[index] = { value: entry }
+      return entry
+    },
+  }
+})
+
+vi.mock('react', () => ({
+  useMemo: hookSlots.useMemo,
+  useRef: hookSlots.useRef,
+  useState: hookSlots.useState,
+}))
 
 const FILLER_ATTR = 'data-as-empty-filler'
 
@@ -26,6 +80,9 @@ const fillersIn = (host: FakeElement) =>
   host.childNodes.filter(
     (node): node is FakeElement => node instanceof FakeElement && node.hasAttribute(FILLER_ATTR)
   )
+
+const strayCushionsIn = (host: FakeElement) =>
+  host.childNodes.filter((node) => node instanceof FakeText && isCushionText(node.data))
 
 interface MutableGuardNode {
   kind: GuardNode['kind']
@@ -169,5 +226,92 @@ describe('empty composer caret filler (#14)', () => {
     expect(resolveChipGuard('insertText', selection, root)).toEqual({ type: 'allow' })
     expect(resolveChipGuard('deleteContentBackward', selection, root)).toEqual({ type: 'allow' })
     expect(resolveChipGuard('deleteContentForward', selection, root)).toEqual({ type: 'allow' })
+  })
+})
+
+describe('empty composer caret filler after voice dictation ends (#14)', () => {
+  beforeAll(() => {
+    for (const [name, value] of Object.entries(fakeDomGlobals())) vi.stubGlobal(name, value)
+  })
+  afterAll(() => vi.unstubAllGlobals())
+
+  const mountEmptyVoiceComposer = () => {
+    hookSlots.reset()
+    const { doc, host, asHost } = createFakeComposer()
+    const createChip = () => doc.createElement('span') as unknown as HTMLSpanElement
+    renderSegmentsToHost(asHost, [], { createChip })
+    const hostRef = { current: asHost as unknown as HTMLDivElement }
+    const insertSegments = (
+      target: HTMLElement,
+      segments: Parameters<typeof insertSegmentsAtRange>[1]
+    ) => insertSegmentsAtRange(target, segments, { createChip })
+    const render = () =>
+      hookSlots.render(() => useVoicePartialHandle(hostRef, true, insertSegments, vi.fn(), vi.fn()))
+    return { doc, host, asHost, render }
+  }
+
+  it('restores the filler <br> with no stray cushions when dictation is cancelled', () => {
+    const { host, asHost, render } = mountEmptyVoiceComposer()
+    const voice = render()
+
+    voice.setVoicePartial('临时语音', null)
+    expect(
+      host.childNodes.some(
+        (node) => node instanceof FakeElement && node.hasAttribute(VOICE_PARTIAL_ATTR)
+      )
+    ).toBe(true)
+    expect(fillersIn(host)).toHaveLength(0)
+    expect(render().hasVoicePartial).toBe(true)
+
+    voice.clearVoicePartial()
+    expect(fillersIn(host)).toHaveLength(1)
+    expect(host.childNodes).toHaveLength(1)
+    expect(strayCushionsIn(host)).toEqual([])
+    expect(readHostSegments(asHost)).toEqual([])
+    expect(serializeComposerSegments(readHostSegments(asHost))).toBe('')
+    expect(render().hasVoicePartial).toBe(false)
+  })
+
+  it('restores the filler <br> when dictation finishes with an empty transcript', () => {
+    const { host, asHost, render } = mountEmptyVoiceComposer()
+    const voice = render()
+
+    voice.setVoicePartial('临时', null)
+    voice.commitVoicePartial('', null)
+    expect(fillersIn(host)).toHaveLength(1)
+    expect(strayCushionsIn(host)).toEqual([])
+    expect(readHostSegments(asHost)).toEqual([])
+    expect(render().hasVoicePartial).toBe(false)
+  })
+
+  it('keeps a preview cushion the user typed into when dictation is cancelled', () => {
+    const { doc, host, asHost, render } = mountEmptyVoiceComposer()
+    const voice = render()
+
+    voice.setVoicePartial('临时', null)
+    const trailing = host.childNodes.at(-1)
+    if (!(trailing instanceof FakeText)) throw new Error('missing trailing cushion')
+    trailing.appendData('手写')
+    voice.clearVoicePartial()
+
+    expect(host.childNodes).toHaveLength(1)
+    expect(fillersIn(host)).toHaveLength(0)
+    expect(serializeComposerSegments(readHostSegments(asHost))).toBe('手写')
+    expect(doc.getSelection().rangeCount).toBe(0)
+  })
+
+  it('rejoins existing text on cancel without adding a filler', () => {
+    const { host, asHost, render } = mountEmptyVoiceComposer()
+    renderSegmentsToHost(asHost, [{ type: 'text', text: '已有输入' }], {
+      createChip: () => host.ownerDocument.createElement('span') as unknown as HTMLSpanElement,
+    })
+    const voice = render()
+
+    voice.setVoicePartial('临时', null)
+    voice.clearVoicePartial()
+    expect(fillersIn(host)).toHaveLength(0)
+    expect(strayCushionsIn(host)).toEqual([])
+    expect(host.childNodes.map((node) => node.textContent)).toEqual(['已有输入'])
+    expect(serializeComposerSegments(readHostSegments(asHost))).toBe('已有输入')
   })
 })

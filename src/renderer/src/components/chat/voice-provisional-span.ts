@@ -1,4 +1,4 @@
-import { CUSHION } from './composer-chip-guard.ts'
+import { CUSHION, isCushionText } from './composer-chip-guard.ts'
 import type { ComposerSegment } from './composer-doc.ts'
 
 export const VOICE_PARTIAL_ATTR = 'data-as-voice-partial'
@@ -52,11 +52,17 @@ const createPartialSpan = (host: HTMLElement): HTMLSpanElement => {
 interface Preview {
   span: HTMLSpanElement
   split?: { left: Text; right: Text }
+  cushions?: Text[]
 }
 
-const removePreview = ({ span, split }: Preview) => {
+const removePreview = ({ span, split, cushions }: Preview, pruneCushions = false) => {
   const adjacent = split && span.previousSibling === split.left && span.nextSibling === split.right
   span.remove()
+  if (pruneCushions) {
+    for (const cushion of cushions ?? []) {
+      if (isCushionText(cushion.data)) cushion.remove()
+    }
+  }
   if (!split || !adjacent) return
   const { left, right } = split
   const selection = left.ownerDocument.getSelection()
@@ -98,10 +104,18 @@ const insertPartialSpan = (
   }
   const parent = span.parentNode
   if (!parent) return preview
-  if (!isNonEmptyText(span.previousSibling)) parent.insertBefore(doc.createTextNode(CUSHION), span)
-  if (!isNonEmptyText(span.nextSibling)) {
-    parent.insertBefore(doc.createTextNode(CUSHION), span.nextSibling)
+  const cushions: Text[] = []
+  if (!isNonEmptyText(span.previousSibling)) {
+    const before = doc.createTextNode(CUSHION)
+    parent.insertBefore(before, span)
+    cushions.push(before)
   }
+  if (!isNonEmptyText(span.nextSibling)) {
+    const after = doc.createTextNode(CUSHION)
+    parent.insertBefore(after, span.nextSibling)
+    cushions.push(after)
+  }
+  if (cushions.length > 0) preview.cushions = cushions
   return preview
 }
 
@@ -141,7 +155,7 @@ export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePa
     preview = null
     setVisible(false)
     if (!current) return
-    removePreview(current)
+    removePreview(current, true)
     deps.syncHeight()
   }
 
@@ -170,7 +184,7 @@ export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePa
       preview = null
       setVisible(false)
       if (!current || !text || !livePartialSpan(host, current.span)) {
-        if (current) removePreview(current)
+        if (current) removePreview(current, true)
         return false
       }
       host.focus({ preventScroll: true })

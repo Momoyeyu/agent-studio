@@ -5,7 +5,12 @@ import {
   retainVoicePolishRevert,
 } from '../../voice-polish-revert.ts'
 import type { ComposerSegment } from './composer-doc.ts'
-import { committedVoiceRange, matchesVoiceRange, spliceTextRange } from './composer-dom.ts'
+import {
+  committedVoiceRange,
+  matchesVoiceRange,
+  spliceTextRange,
+  syncEmptyHostFiller,
+} from './composer-dom.ts'
 import { insertTextAtSavedCaret, isLiveHostRange } from './composer-insert-text.ts'
 import { runExecCommand } from './rich-composer-handlers.ts'
 import {
@@ -63,7 +68,11 @@ const writeVoice = (
 ) => {
   const host = editor.hostRef.current
   if (!host) return
-  if (write.kind === 'clear') return controller.clear()
+  if (write.kind === 'clear') {
+    controller.clear()
+    syncEmptyHostFiller(host)
+    return
+  }
   if (!editor.editable) return
   if (write.kind === 'revert') {
     if (!matchesVoiceRange(host, write.range, write.polished)) return
@@ -75,7 +84,8 @@ const writeVoice = (
   if (controller.syncExternalRemoval(host)) return
   if (write.kind === 'partial') return controller.update(host, write.text, write.caret)
   if (!controller.commit(host, write.text)) {
-    insertTextAtSavedCaret(host, write.text, write.caret, editor.insertSegments)
+    if (write.text) insertTextAtSavedCaret(host, write.text, write.caret, editor.insertSegments)
+    else syncEmptyHostFiller(host)
   }
   if (editor.nodeId && write.raw && write.raw !== write.text) {
     edits.committed = committedVoiceRange(host, write.text)
