@@ -6,6 +6,7 @@ use sherpa_onnx::{
 };
 
 use super::types::{VoiceError, VoiceModelConfig, DEFAULT_SAMPLE_RATE};
+use super::vad::{SileroVadDetector, SpeechDetector};
 
 pub trait VoiceEngine: Send + Sync {
     fn transcribe(&self, config: &VoiceModelConfig, samples: &[f32]) -> Result<String, VoiceError>;
@@ -13,6 +14,15 @@ pub trait VoiceEngine: Send + Sync {
     // Best-effort background model load; failures stay silent here so `transcribe` retries and
     // reports them.
     fn prewarm(&self, _config: &VoiceModelConfig) {}
+
+    // Per-session speech detector for the live partial and Stop gates. `None` falls back to the
+    // model-free energy detector.
+    fn create_speech_detector(
+        &self,
+        _config: &VoiceModelConfig,
+    ) -> Option<Box<dyn SpeechDetector>> {
+        None
+    }
 
     // Non-blocking decode for live partials: `Ok(None)` means the engine is busy, so the caller
     // skips this partial instead of queueing behind another decode.
@@ -71,6 +81,17 @@ impl VoiceEngine for SenseVoiceEngine {
     fn prewarm(&self, config: &VoiceModelConfig) {
         let mut guard = self.lock();
         let _ = self.load_if_needed(&mut guard, config);
+    }
+
+    fn create_speech_detector(&self, config: &VoiceModelConfig) -> Option<Box<dyn SpeechDetector>> {
+        let detector = SileroVadDetector::create(config);
+        if detector.is_none() {
+            eprintln!(
+                "[voice] silero vad unavailable ({}); falling back to energy gate",
+                config.vad_path().display()
+            );
+        }
+        detector.map(|detector| Box::new(detector) as Box<dyn SpeechDetector>)
     }
 
     fn try_transcribe(

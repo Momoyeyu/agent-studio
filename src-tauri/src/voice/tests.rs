@@ -21,6 +21,7 @@ impl TempModelDir {
         let dir = Self::empty();
         std::fs::write(dir.path.join("model.int8.onnx"), b"stub").expect("write model");
         std::fs::write(dir.path.join("tokens.txt"), b"stub").expect("write tokens");
+        std::fs::write(dir.path.join("silero_vad.onnx"), b"stub").expect("write vad");
         dir
     }
 

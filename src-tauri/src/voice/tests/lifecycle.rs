@@ -377,6 +377,7 @@ fn steady_room_noise_above_minus_45_dbfs_skips_engine() {
 
 #[test]
 fn speech_gate_enforces_frame_level_and_dynamic_range() {
+    // `FakeEngine` provides no VAD, so `VoiceManager` exercises `EnergySpeechDetector` here.
     // Loud frames just below MIN_SPEECH_FRAME_DBFS (-40 dBFS) are rejected even with dynamics.
     let (quiet_speech, calls) = stop_with_samples(&two_level_buffer(-70.0, -41.0));
     assert_eq!(quiet_speech.text, "");
