@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process'
 // Fetches the pinned offline-voice-input artifacts into the gitignored .voice-model/ cache:
 //   - SenseVoiceSmall sherpa-onnx int8 model + tokens + MODEL_LICENSE.md (Hugging Face)
+//   - Silero VAD v5 ONNX model + SILERO_VAD_LICENSE.md (Hugging Face)
 //   - sherpa-onnx v2.0.4 prebuilt archives per target (GitHub release)
 // Everything is pinned by revision/URL + byte size + SHA-256. Downloads are idempotent (a
 // cache hit with a matching SHA-256 skips the network) and any mismatch fails loudly.
@@ -39,6 +40,14 @@ const HF_SOURCES = {
     repo: 'FunAudioLLM/SenseVoiceSmall',
     revision: '9958dae7b381e725e8169610baa031a812073ca0',
   },
+  vad: {
+    repo: 'csukuangfj/vad',
+    revision: 'fba88cd2e921609e7675c3aaf51e0b9b295da4bc',
+  },
+  vadLicense: {
+    repo: 'onnx-community/silero-vad',
+    revision: 'e71cae966052b992a7eca6b17738916ce0eca4ec',
+  },
 }
 const SHERPA_RELEASE_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4'
 const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000
@@ -68,6 +77,20 @@ export const SENSEVOICE_FILES = [
     from: 'license',
     bytes: 9525,
     sha256: '43e61671aac902b3b60ca4f86f66c0e2b682f1326140ff3a7a7f602b184d8f91',
+  },
+  {
+    name: 'silero_vad.onnx',
+    remoteName: 'silero_vad_v5.onnx',
+    from: 'vad',
+    bytes: 2313101,
+    sha256: '6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396',
+  },
+  {
+    name: 'SILERO_VAD_LICENSE.md',
+    remoteName: 'LICENSE',
+    from: 'vadLicense',
+    bytes: 1075,
+    sha256: '2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b',
   },
 ]
 
@@ -253,12 +276,12 @@ const downloadTo = async (url, file, destDir) => {
   renameSync(partial, join(destDir, file.name))
 }
 
-const senseVoiceUrl = (file) => {
+export const voiceFileUrl = (file) => {
   const source = HF_SOURCES[file.from]
-  return `https://huggingface.co/${source.repo}/resolve/${source.revision}/${file.name}`
+  return `https://huggingface.co/${source.repo}/resolve/${source.revision}/${file.remoteName ?? file.name}`
 }
 
-const ensurePinnedFiles = async (files, destDir, urlOf, { checkOnly }) => {
+export const ensurePinnedFiles = async (files, destDir, urlOf, { checkOnly }) => {
   const results = []
   for (const file of files) {
     const cached = cachedFileState(destDir, file)
@@ -378,7 +401,7 @@ const main = async () => {
   }
   const results = []
   results.push(
-    ...(await ensurePinnedFiles(SENSEVOICE_FILES, SENSEVOICE_DIR, senseVoiceUrl, { checkOnly }))
+    ...(await ensurePinnedFiles(SENSEVOICE_FILES, SENSEVOICE_DIR, voiceFileUrl, { checkOnly }))
   )
   const archives = archivesForTargets(all)
   if (archives.length === 0) {
