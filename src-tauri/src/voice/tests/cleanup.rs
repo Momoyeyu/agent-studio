@@ -516,12 +516,23 @@ fn join_segments_repairs_cross_cut_seams() {
     // A digit run split by the cut re-joins without a space.
     assert_eq!(join_segments("版本 20", "24 发布"), "版本 2024 发布");
     assert_eq!(join_segments("一共 5", "0 个"), "一共 50 个");
-    // A comma dangling at the cut is dropped; the tail opens a new clause.
-    assert_eq!(join_segments("第一句话，", "第二句话"), "第一句话第二句话");
+    // A comma before a word is kept (speakers pause at clause/enumeration commas); a comma
+    // dangling before tail punctuation is dropped so `，。` / `，，` never appear.
+    assert_eq!(
+        join_segments("第一句话，", "第二句话"),
+        "第一句话，第二句话"
+    );
+    assert_eq!(
+        join_segments("今天天气不错，我们下午三点开会，", "讨论一下发布计划。"),
+        "今天天气不错，我们下午三点开会，讨论一下发布计划。"
+    );
     assert_eq!(
         join_segments("first part, ", "second part"),
-        "first part second part"
+        "first part, second part"
     );
+    assert_eq!(join_segments("第一句话，", "。第二句"), "第一句话。第二句");
+    assert_eq!(join_segments("第一句话，", "，第二句"), "第一句话，第二句");
+    assert_eq!(join_segments("hello,", "."), "hello.");
     assert_eq!(join_segments("，，", "tail"), "tail");
     // Leading clause punctuation on the tail attaches directly.
     assert_eq!(join_segments("hello", ", world"), "hello, world");
