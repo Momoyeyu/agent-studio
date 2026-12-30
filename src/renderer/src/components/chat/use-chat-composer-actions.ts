@@ -7,6 +7,7 @@ import { getChatNodeIdentity } from '../../chat-store-state.ts'
 import { addChatAttachment, type ChatAttachment, getChatAttachments } from '../../store-chat.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { submitChatDraft } from './composer-send.ts'
+import { isVoiceSessionActive } from './use-voice-input.ts'
 
 export const formatAttachmentPath = (
   att: ChatAttachment,
@@ -82,8 +83,10 @@ export const useChatComposerActions = ({
 
   const submit = async (sendNow: boolean): Promise<void> => {
     if (disabled) return
-    // Form clicks and shortcuts must never send a draft missing the current provisional span.
-    if (composerRef.current?.hasVoicePartial()) {
+    // Form clicks and shortcuts must never send a draft missing in-flight dictation. Gate on the
+    // live voice phase (covers `starting`/`transcribing`/`polishing` with no span yet) and on a
+    // still-mounted span (covers IME-deferred commits after the controller already returned to idle).
+    if (isVoiceSessionActive(node.id) || composerRef.current?.hasVoicePartial()) {
       notifyVoiceBlocked()
       return
     }

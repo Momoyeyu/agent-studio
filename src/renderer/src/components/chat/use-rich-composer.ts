@@ -40,12 +40,13 @@ import { insertTextAtSavedCaret } from './composer-insert-text.ts'
 import { measureComposerHeight } from './composer-preview.ts'
 import {
   buildRichComposerHandlers,
-  createLineBreakHandler,
   ensureSelectionInHost,
   runExecCommand,
+  useComposerLineBreaks,
 } from './rich-composer-handlers.ts'
 import { useComposerIme } from './use-composer-ime.ts'
 import { useMentionPicker } from './use-mention-picker.ts'
+import { discardVoiceSession, isVoiceSessionActive } from './use-voice-input.ts'
 import { useVoicePartialHandle } from './use-voice-partial-handle.ts'
 
 export interface UseRichComposerOptions {
@@ -127,20 +128,30 @@ const useComposerChips = (
   return { resolveDisplay, createChip }
 }
 
+interface ComposerDocumentHooks {
+  /** Runs before `renderSegmentsToHost` rebuilds the host, so a re-render is not read as deletion. */
+  onBeforeRender: () => void
+  /** Runs at the end of every `syncFromDom`, the single choke point after any user edit. */
+  onAfterSync: () => void
+}
+
 const useComposerDocument = (
   { node: { id: nodeId }, hostRef, draft, onDraftChange }: UseRichComposerOptions,
   composingRef: RefObject<boolean>,
   resetComposition: () => void,
   createChip: ReturnType<typeof useComposerChips>['createChip'],
   syncHeight: () => void,
-  resetOverlays: () => void
+  resetOverlays: () => void,
+  hooks: ComposerDocumentHooks
 ) => {
   const renderedWireRef = useRef<string | null>(null)
   const renderedNodeRef = useRef(nodeId)
   const draftRef = useRef(draft)
   const onDraftChangeRef = useRef(onDraftChange)
+  const hooksRef = useRef(hooks)
   draftRef.current = draft
   onDraftChangeRef.current = onDraftChange
+  hooksRef.current = hooks
   const [isEmpty, setIsEmpty] = useState(() => draft.length === 0)
 
   const readWire = useCallback(
@@ -162,6 +173,7 @@ const useComposerDocument = (
     syncTrailingSentinel(host)
     publishWire(serializeComposerSegments(readHostSegments(host)))
     applyComposerHighlights(host)
+    hooksRef.current.onAfterSync()
   }, [hostRef, publishWire])
 
   // External draft changes only (node switch, draft restore, edit-prompt). Typing keeps
@@ -176,6 +188,7 @@ const useComposerDocument = (
     if (nodeId === renderedNodeRef.current && draft === renderedWireRef.current) return
     renderedNodeRef.current = nodeId
     renderedWireRef.current = draft
+    hooksRef.current.onBeforeRender()
     renderSegmentsToHost(host, parseComposerWire(draft), { createChip })
     setIsEmpty(draft.length === 0)
     resetOverlays()
@@ -272,24 +285,6 @@ const useComposerHandle = (
   )
 }
 
-const useComposerLineBreaks = (
-  hostRef: HostRef,
-  editable: boolean,
-  insertSegments: InsertSegments
-) => {
-  useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    const onBeforeInput = createLineBreakHandler(() => {
-      if (!editable) return
-      ensureSelectionInHost(host)
-      insertSegments(host, [{ type: 'text', text: '\n' }])
-    })
-    host.addEventListener('beforeinput', onBeforeInput)
-    return () => host.removeEventListener('beforeinput', onBeforeInput)
-  }, [editable, hostRef, insertSegments])
-}
-
 export const useRichComposer = (options: UseRichComposerOptions) => {
   const { hostRef, disabled, readOnly, nativeFieldSizing, canSend, onPasteImage, onSend } = options
   const editable = !disabled && !readOnly
@@ -303,13 +298,18 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
   }, [])
   const { height, syncHeight } = useComposerSize(hostRef, nativeFieldSizing)
   const { resolveDisplay, createChip } = useComposerChips(options, composingRef)
+  const voiceRef = useRef<ReturnType<typeof useVoicePartialHandle> | null>(null)
   const { isEmpty, insertSegments, readWire, publishWire, syncFromDom } = useComposerDocument(
     options,
     composingRef,
     resetComposition,
     createChip,
     syncHeight,
-    resetOverlays
+    resetOverlays,
+    {
+      onBeforeRender: () => voiceRef.current?.clearVoicePartial(),
+      onAfterSync: () => voiceRef.current?.detectExternalRemoval(hostRef.current),
+    }
   )
   const { picker, updateTrigger, closePicker, setDismissed, selectMention } = useMentionPicker(
     options,
@@ -319,7 +319,14 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     triggerQuery,
     setTriggerQuery
   )
-  const voice = useVoicePartialHandle(hostRef, editable, insertSegments, closePicker, syncHeight)
+  const nodeId = options.node.id
+  const onVoiceUserRemove = useCallback(() => discardVoiceSession(nodeId), [nodeId])
+  const voice = useVoicePartialHandle(hostRef, editable, insertSegments, closePicker, syncHeight, {
+    composingRef,
+    nodeId,
+    onUserRemove: onVoiceUserRemove,
+  })
+  voiceRef.current = voice
   const handle = useComposerHandle(hostRef, editable, insertSegments, closePicker, voice)
 
   useComposerLineBreaks(hostRef, editable, insertSegments)
@@ -345,7 +352,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     disabled,
     canSend,
     canSendNow: options.canSendNow,
-    hasVoicePartial: voice.isPartialVisible,
+    hasVoicePartial: () => isVoiceSessionActive(nodeId) || voice.isPartialVisible(),
     onVoiceBlocked: options.onVoiceBlocked,
     composingRef,
     composingEnterSeenRef: ime.composingEnterSeenRef,
@@ -369,6 +376,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     syncHeight,
     updateTrigger,
     refreshDisplays: (host) => refreshChipDisplays(host, resolveDisplay),
+    flushVoiceWrites: voice.flushVoiceWrites,
     onPasteImage,
     onSend,
     onSendNow: options.onSendNow,

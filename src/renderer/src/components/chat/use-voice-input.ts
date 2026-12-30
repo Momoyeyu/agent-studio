@@ -9,8 +9,51 @@ import {
   createVoiceInputController,
   shouldCancelRecordingOnEscape,
   shouldSkipPolishOnEscape,
+  type VoiceInputPhase,
   type VoiceInputSnapshot,
 } from './voice-input-controller.ts'
+
+interface VoiceSessionRegistration {
+  getPhase: () => VoiceInputPhase
+  toggle: () => void
+  discard: () => void
+}
+
+const voiceSessions = new Map<string, VoiceSessionRegistration>()
+
+/**
+ * Publishes the live voice session bound to `nodeId`'s composer. Sibling composer hooks (Enter and
+ * Send gates, provisional-span deletion) and workspace shortcuts read it imperatively at event
+ * time, so no prop drilling and no 10 Hz level/elapsed re-render is needed.
+ */
+export const registerVoiceSession = (
+  nodeId: string,
+  registration: VoiceSessionRegistration
+): (() => void) => {
+  voiceSessions.set(nodeId, registration)
+  return () => {
+    if (voiceSessions.get(nodeId) === registration) voiceSessions.delete(nodeId)
+  }
+}
+
+/** True while `nodeId` has a non-idle dictation (`starting`/`recording`/`transcribing`/`polishing`). */
+export const isVoiceSessionActive = (nodeId: string): boolean => {
+  const registration = voiceSessions.get(nodeId)
+  return registration ? registration.getPhase() !== 'idle' : false
+}
+
+/** Drops `nodeId`'s in-flight dictation without inserting (the user deleted its provisional span). */
+export const discardVoiceSession = (nodeId: string): void => {
+  voiceSessions.get(nodeId)?.discard()
+}
+
+/** Toggles dictation for `nodeId`; returns false when no composer voice session is mounted. */
+export const toggleVoiceSession = (nodeId: string): boolean => {
+  const registration = voiceSessions.get(nodeId)
+  if (!registration) return false
+  registration.toggle()
+  return true
+}
 
 export interface UseVoiceInputOptions {
   nodeId: string
@@ -21,6 +64,7 @@ export interface UseVoiceInputOptions {
 export interface VoiceInputBinding extends VoiceInputSnapshot {
   toggle: () => void
   cancel: () => void
+  skipPolish: () => void
 }
 
 /**
@@ -65,9 +109,17 @@ export const useVoiceInput = ({
   )
 
   useEffect(() => {
+    const unregister = registerVoiceSession(nodeId, {
+      getPhase: () => controller.getSnapshot().phase,
+      toggle: controller.toggle,
+      discard: controller.discard,
+    })
     controller.mount()
-    return () => controller.dispose()
-  }, [controller])
+    return () => {
+      unregister()
+      controller.dispose()
+    }
+  }, [controller, nodeId])
 
   const snapshot = useSyncExternalStore(
     controller.subscribe,
@@ -100,5 +152,10 @@ export const useVoiceInput = ({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [controller, isArmed])
 
-  return { ...snapshot, toggle: controller.toggle, cancel: controller.cancel }
+  return {
+    ...snapshot,
+    toggle: controller.toggle,
+    cancel: controller.cancel,
+    skipPolish: controller.skipPolish,
+  }
 }

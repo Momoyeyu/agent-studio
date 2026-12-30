@@ -953,4 +953,71 @@ describe('voice polish integration', () => {
     await flushPolish()
     expect(h.inserted).toEqual([{ text: '最终', caret: h.caret }])
   })
+
+  describe('discard (user deleted the provisional span)', () => {
+    it('is a no-op while idle', () => {
+      const h = createHarness()
+      h.controller.mount()
+      h.controller.discard()
+      expect(h.controller.getSnapshot().phase).toBe('idle')
+      expect(h.bridge.voiceCancel).not.toHaveBeenCalled()
+      expect(h.order).toEqual([])
+    })
+
+    it('releases a live mic and clears the span when discarded while recording', async () => {
+      const h = createHarness()
+      h.controller.mount()
+      h.controller.toggle()
+      await flush()
+      h.emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '临时' }))
+
+      h.controller.discard()
+      expect(h.controller.getSnapshot().phase).toBe('idle')
+      expect(h.bridge.voiceCancel).toHaveBeenCalledWith('vs-1')
+      expect(h.order).toEqual(['partial:临时', 'clear'])
+      expect(h.inserted).toEqual([])
+    })
+
+    it('drops an in-flight voiceStop transcript without re-cancelling the ended host session', async () => {
+      const lateStop = createDeferred<VoiceTranscript>()
+      const h = createHarness()
+      h.bridge.voiceStop.mockReturnValueOnce(lateStop.promise)
+      h.controller.mount()
+      await startAndStop(h)
+      h.bridge.voiceCancel.mockClear()
+
+      h.controller.discard()
+      expect(h.controller.getSnapshot().phase).toBe('idle')
+      expect(h.bridge.voiceCancel).not.toHaveBeenCalled()
+
+      lateStop.resolve({
+        sessionId: 'vs-1',
+        text: '不该插入',
+        durationMs: 900,
+        elapsedMs: 40,
+      })
+      await flushPolish()
+      expect(h.inserted).toEqual([])
+      expect(h.toast.info).not.toHaveBeenCalled()
+      expect(h.toast.error).not.toHaveBeenCalled()
+      expect(h.controller.getSnapshot().phase).toBe('idle')
+    })
+
+    it('aborts an in-flight polish and drops its result', async () => {
+      const pending = createDeferred<VoicePolishResult>()
+      const polish = createPolishDeps({ polish: vi.fn(() => pending.promise) })
+      const h = createHarness({ polish })
+      h.controller.mount()
+      await reachPolishing(h)
+
+      h.controller.discard()
+      expect(h.controller.getSnapshot().phase).toBe('idle')
+      expect(polish.cancelPolish).toHaveBeenCalledWith('req-1')
+
+      pending.resolve(polished('不该插入'))
+      await flushPolish()
+      expect(h.inserted).toEqual([])
+      expect(h.controller.getSnapshot().phase).toBe('idle')
+    })
+  })
 })

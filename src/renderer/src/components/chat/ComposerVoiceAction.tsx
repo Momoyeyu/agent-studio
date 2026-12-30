@@ -1,17 +1,22 @@
-import { Loader2, Mic, X } from 'lucide-react'
+import { Loader2, Mic, SkipForward, Sparkles, X } from 'lucide-react'
 import { memo, type RefObject } from 'react'
 import { cn, IconButton } from '@/ui'
+import { api } from '../../api.ts'
+import { voiceInputShortcutLabel } from '../workspace-shortcuts.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { useVoiceInput } from './use-voice-input.ts'
 import { formatVoiceElapsed, type VoiceInputPhase } from './voice-input-controller.ts'
 
-const VOICE_TOOLTIP: Record<VoiceInputPhase, string> = {
-  idle: '语音输入',
-  starting: '语音输入',
-  recording: '停止录音',
-  transcribing: '正在识别…',
-  polishing: '正在润色…',
+const voiceTooltip = (phase: VoiceInputPhase, shortcut: string): string => {
+  if (phase === 'recording') return `停止录音（${shortcut}）`
+  if (phase === 'transcribing') return '正在识别…'
+  if (phase === 'polishing') return '正在润色…'
+  return `语音输入（${shortcut}）`
 }
+
+// Clicking a toolbar button would otherwise blur the contentEditable and lose the caret before the
+// action runs; keyboard focus and activation stay untouched.
+const keepComposerFocus = (event: { preventDefault: () => void }) => event.preventDefault()
 
 const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number }) => {
   const clamped = Math.min(1, Math.max(0, level))
@@ -32,9 +37,16 @@ const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number 
   )
 }
 
+const VoiceActionIcon = ({ phase }: { phase: VoiceInputPhase }) => {
+  if (phase === 'polishing') return <Sparkles className="motion-safe:animate-pulse" />
+  if (phase === 'transcribing') return <Loader2 className="motion-safe:animate-spin" />
+  return <Mic />
+}
+
 /**
- * Mic toggle plus recording timer and cancel affordance. Isolated from `ChatComposer` so the ~10 Hz
- * `host://voice-state` level/elapsed updates re-render only this control, never the timeline.
+ * Mic toggle plus recording timer, cancel, and polish-skip affordances. Isolated from `ChatComposer`
+ * so the ~10 Hz `host://voice-state` level/elapsed updates re-render only this control, never the
+ * timeline.
  */
 export const ComposerVoiceAction = memo(function ComposerVoiceAction({
   nodeId,
@@ -45,14 +57,15 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
   disabled: boolean
   composerRef: RefObject<ComposerEditorHandle | null>
 }) {
-  const { phase, elapsedMs, level, toggle, cancel } = useVoiceInput({
+  const { phase, elapsedMs, level, toggle, cancel, skipPolish } = useVoiceInput({
     nodeId,
     disabled,
     composerRef,
   })
   const isRecording = phase === 'recording'
-  const isPending = phase === 'transcribing' || phase === 'polishing'
-  const tooltip = VOICE_TOOLTIP[phase]
+  const isPolishing = phase === 'polishing'
+  const isPending = phase === 'transcribing' || isPolishing
+  const tooltip = voiceTooltip(phase, voiceInputShortcutLabel(api.platform))
 
   return (
     <div
@@ -69,6 +82,7 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
             data-testid="composer-voice-cancel"
             tooltip="取消录音"
             aria-label="取消录音"
+            onMouseDown={keepComposerFocus}
             onClick={cancel}
           >
             <X />
@@ -77,9 +91,21 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
       ) : null}
       {isPending && (
         <span role="status" className="hidden text-[12px] text-muted @[345px]/composer:inline">
-          {phase === 'polishing' ? '润色中 · Esc 跳过' : '正在识别…'}
+          {tooltip}
         </span>
       )}
+      {isPolishing ? (
+        <IconButton
+          size="xs"
+          data-testid="composer-voice-skip-polish"
+          tooltip="跳过润色"
+          aria-label="跳过润色"
+          onMouseDown={keepComposerFocus}
+          onClick={skipPolish}
+        >
+          <SkipForward />
+        </IconButton>
+      ) : null}
       <IconButton
         size="sm"
         data-testid="composer-voice-action"
@@ -87,13 +113,14 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
         tooltip={tooltip}
         aria-label={tooltip}
         disabled={disabled || phase === 'starting' || isPending}
+        onMouseDown={keepComposerFocus}
         onClick={toggle}
         className={cn(
           isRecording &&
             'bg-danger-soft text-danger hover:bg-danger-soft hover:text-danger active:bg-danger-soft'
         )}
       >
-        {isPending ? <Loader2 className="motion-safe:animate-spin" /> : <Mic />}
+        <VoiceActionIcon phase={phase} />
       </IconButton>
     </div>
   )
