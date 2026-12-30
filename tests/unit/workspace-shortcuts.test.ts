@@ -195,6 +195,37 @@ describe('workspace-shortcuts', () => {
     ).toBeNull()
   })
 
+  it('consults the DOM only for the shortcut that needs it', () => {
+    let overlayReads = 0
+    let targetReads = 0
+    const context = {
+      platform: 'darwin',
+      chatActive: true,
+      get overlayOpen() {
+        overlayReads++
+        return false
+      },
+      get targetEditable() {
+        targetReads++
+        return false
+      },
+    }
+    for (const key of ['a', '中', 'Enter', 'Shift'])
+      resolveWorkspaceShortcut(keyEvent(key), context)
+    resolveWorkspaceShortcut(keyEvent('K', { metaKey: true, shiftKey: true }), context)
+    resolveWorkspaceShortcut(
+      keyEvent('M', { metaKey: true, shiftKey: true, repeat: true }),
+      context
+    )
+    expect([overlayReads, targetReads]).toEqual([0, 0])
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), context)
+    ).toBe('toggle-voice-input')
+    expect([overlayReads, targetReads]).toEqual([1, 0])
+    expect(resolveWorkspaceShortcut(keyEvent('/'), context)).toBe('search-agents')
+    expect([overlayReads, targetReads]).toEqual([1, 1])
+  })
+
   it('formats the voice shortcut hint per platform', () => {
     expect(voiceInputShortcutLabel('darwin')).toBe('⌘⇧M')
     expect(voiceInputShortcutLabel('win32')).toBe('Ctrl+Shift+M')

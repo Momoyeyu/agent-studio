@@ -71,8 +71,13 @@ export const resolveWorkspaceShortcut = (
 
   if (primary && !secondary && !event.altKey && event.shiftKey) {
     if (isSingleKey(event, 'f', 'KeyF')) return 'search-agents'
-    const wantsVoice = options.chatActive && !options.overlayOpen && !event.repeat
-    if (wantsVoice && isSingleKey(event, 'm', 'KeyM')) return 'toggle-voice-input'
+    if (
+      options.chatActive &&
+      !event.repeat &&
+      isSingleKey(event, 'm', 'KeyM') &&
+      !options.overlayOpen
+    )
+      return 'toggle-voice-input'
   }
 
   if (

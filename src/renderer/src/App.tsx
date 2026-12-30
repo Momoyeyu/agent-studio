@@ -66,6 +66,8 @@ const useWorkspaceShell = () => {
 
   useWorkspaceShortcuts({
     hasTask: Boolean(selection.task),
+    voiceNodeId:
+      settings.settingsOpen || panels.diffLayout?.overlay ? null : (selection.node?.id ?? null),
     onToggleSidebar: panels.toggleSidebar,
     onToggleReports: panels.toggleReportsPanel,
     onSearchAgents: panels.openSidebarSearch,
