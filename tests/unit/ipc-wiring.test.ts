@@ -17,9 +17,13 @@ const KERNEL_ROUTE_FILES = [
   'kernel/voice-polish/voice-polish-routes.ts',
 ]
 
-// Routes intentionally not called by the renderer: host lifecycle (`shutdown`) and `studio` CLI only.
+// Routes intentionally not called by the renderer: host lifecycle (`shutdown`), `studio` CLI only,
+// and the message.* user-prompt routes until the Chat resend UI maps them.
 const NON_RENDERER_ROUTES = [
+  'message.dismiss',
   'message.inbox',
+  'message.resend',
+  'message.unconfirmed',
   'node.escalate',
   'node.keys',
   'node.peek',

@@ -24,6 +24,7 @@ import {
   startInitialCliProbe,
 } from './service-cli-availability.ts'
 import { syncAgentStudioRuntime } from './skill.ts'
+import { reconcileUserMessageDelivery } from './user-message-reconcile.ts'
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
 
@@ -123,8 +124,11 @@ const openGuardedDatabase = (dbPath: string) => {
   try {
     const { restoredFromBackup } = guardDatabaseBeforeOpen(dbPath)
     db = new StudioDb(dbPath, { resetActiveStatuses: true })
+    // Audit recent user prompts against their session logs before failing leftover `pending` rows,
+    // so a prompt that landed just before exit is confirmed instead of flagged.
+    const flaggedUserMessages = reconcileUserMessageDelivery(db)
     db.failPendingMessagesFromPreviousKernel()
-    return { db, releaseLock, restoredFromBackup }
+    return { db, releaseLock, restoredFromBackup, flaggedUserMessages }
   } catch (error) {
     try {
       db?.close()
@@ -176,6 +180,20 @@ const createKernelService = (
   return service
 }
 
+const createAutoSleep = (db: StudioDb, pty: PtyManager, service: StudioService) =>
+  new AutoSleepController({
+    db,
+    liveNodes: pty.liveNodes,
+    screen: pty.screen,
+    lifecycle: pty.lifecycle,
+    sessions: pty.sessions,
+    wakes: pty.wakes,
+    disconnects: pty.disconnects,
+    hasEscalatedInteraction: (nodeId) => service.getInteraction(nodeId)?.escalated_to_user === true,
+    stopNode: (nodeId) => pty.stop(nodeId),
+    getSettings: () => db.getRecoverySettings(),
+  })
+
 export const bootstrapKernel = async (
   options: {
     dbPath?: string
@@ -198,7 +216,7 @@ export const bootstrapKernel = async (
   const cliAvailability = options.cliAvailability ?? createDefaultCliAvailability(userPathPromise)
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
-  const { db, releaseLock, restoredFromBackup } = openGuardedDatabase(dbPath)
+  const { db, releaseLock, restoredFromBackup, flaggedUserMessages } = openGuardedDatabase(dbPath)
   const syncRuntime = createSyncRuntime(db, cliEntryPath)
   syncRuntime()
 
@@ -228,6 +246,8 @@ export const bootstrapKernel = async (
       onTerminalResize: () => initialViewport.notifyResize(),
       onSessionIssue: (nodeId, issue, holderName) =>
         service.handleSessionIssue(nodeId, issue, holderName),
+      onUserMessageChange: (task_id, node_id) =>
+        bus.broadcast({ type: 'messages', task_id, node_id }),
     },
     createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl),
     { cliAvailability }
@@ -240,18 +260,7 @@ export const bootstrapKernel = async (
   )
   const kernelDeps = { db, pty, bus, recovery, cliAvailability, syncRuntime }
   service = createKernelService(kernelDeps, options.cliInstallerDeps)
-  const autoSleep = new AutoSleepController({
-    db,
-    liveNodes: pty.liveNodes,
-    screen: pty.screen,
-    lifecycle: pty.lifecycle,
-    sessions: pty.sessions,
-    wakes: pty.wakes,
-    disconnects: pty.disconnects,
-    hasEscalatedInteraction: (nodeId) => service.getInteraction(nodeId)?.escalated_to_user === true,
-    stopNode: (nodeId) => pty.stop(nodeId),
-    getSettings: () => db.getRecoverySettings(),
-  })
+  const autoSleep = createAutoSleep(db, pty, service)
   autoSleep.start()
 
   const server = await startControlServer({
@@ -261,6 +270,9 @@ export const bootstrapKernel = async (
   })
   serverUrl = server.url
   bus.bind(server, pty)
+  for (const { task_id, node_id } of flaggedUserMessages) {
+    bus.broadcast({ type: 'messages', task_id, node_id })
+  }
   startInitialCliProbe({ userPathPromise, lifecycle: pty.lifecycle, service, events: bus.events })
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {

@@ -584,22 +584,27 @@ export class StudioDb {
       `INSERT INTO messages (id, task_id, from_node_id, to_node_id, kind, body, delivery, created_at, delivered_at)
          VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL)`
     ).run(id, input.task_id, input.from_node_id, input.to_node_id, input.kind, input.body, now)
-    return { id, ...input, delivery: 'pending', created_at: now, delivered_at: null }
+    return {
+      id,
+      ...input,
+      delivery: 'pending',
+      delivery_reason: null,
+      created_at: now,
+      delivered_at: null,
+    }
   }
 
-  setMessageDelivery(id: string, delivery: MessageDelivery) {
+  setMessageDelivery(id: string, delivery: MessageDelivery, reason: string | null = null) {
     const deliveredAt = delivery === 'delivered' ? Date.now() : null
-    this.prepare('UPDATE messages SET delivery = ?, delivered_at = ? WHERE id = ?').run(
-      delivery,
-      deliveredAt,
-      id
-    )
+    this.prepare(
+      'UPDATE messages SET delivery = ?, delivered_at = ?, delivery_reason = ? WHERE id = ?'
+    ).run(delivery, deliveredAt, reason, id)
   }
 
   // Called only during locked kernel startup, before the live delivery queues exist.
   failPendingMessagesFromPreviousKernel(): void {
     this.prepare(
-      `UPDATE messages SET delivery = 'failed', delivered_at = NULL
+      `UPDATE messages SET delivery = 'failed', delivered_at = NULL, delivery_reason = 'kernel_restart'
        WHERE delivery = 'pending' AND kind <> 'system'
          AND id NOT IN (SELECT message_id FROM pending_handoffs)`
     ).run()

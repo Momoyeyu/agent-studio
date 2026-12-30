@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS messages (
   kind TEXT NOT NULL,
   body TEXT NOT NULL,
   delivery TEXT NOT NULL DEFAULT 'pending',
+  delivery_reason TEXT,
+  dismissed_at INTEGER,
   created_at INTEGER NOT NULL,
   delivered_at INTEGER
 );
@@ -122,7 +124,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_command_presets_order ON command_presets(is_builtin DESC, created_at ASC);
 `
 
-type TableName = 'nodes' | 'nodes_cascade' | 'reports' | 'tasks'
+type TableName = 'nodes' | 'nodes_cascade' | 'reports' | 'tasks' | 'messages'
 
 const tableColumns = (db: DatabaseSync, table: TableName): Set<string> =>
   new Set(
@@ -283,6 +285,13 @@ export const initializeDatabase = (db: DatabaseSync, transaction: Transaction): 
   const taskColumns = tableColumns(db, 'tasks')
   if (!taskColumns.has('pinned_at')) db.exec('ALTER TABLE tasks ADD COLUMN pinned_at INTEGER')
   if (!taskColumns.has('archived_at')) db.exec('ALTER TABLE tasks ADD COLUMN archived_at INTEGER')
+  const messageColumns = tableColumns(db, 'messages')
+  if (!messageColumns.has('delivery_reason')) {
+    db.exec('ALTER TABLE messages ADD COLUMN delivery_reason TEXT')
+  }
+  if (!messageColumns.has('dismissed_at')) {
+    db.exec('ALTER TABLE messages ADD COLUMN dismissed_at INTEGER')
+  }
   db.exec(SCHEMA_INDEXES)
   migrateNodeDrafts(db)
   normalizeTopologyRoles(db)

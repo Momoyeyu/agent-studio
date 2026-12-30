@@ -611,7 +611,7 @@ describe('WakeDelivery on-demand lifecycle', () => {
       delivered_at: null,
     })
     expect(pty.submitPrompt).toHaveBeenCalledOnce()
-    expect(record).toHaveBeenCalledExactlyOnceWith(message.id, 'failed')
+    expect(record).toHaveBeenCalledExactlyOnceWith(message.id, 'failed', 'pasted_before_blocker')
     expect(onInputRejected).not.toHaveBeenCalled()
   })
 

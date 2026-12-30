@@ -169,7 +169,12 @@ describe('cold-start orphaned pending messages (D3)', () => {
 
       const expected = previousRows.map((message) =>
         orphaned.some((orphan) => orphan.id === message.id)
-          ? { ...message, delivery: 'failed', delivered_at: null }
+          ? {
+              ...message,
+              delivery: 'failed',
+              delivered_at: null,
+              delivery_reason: 'kernel_restart',
+            }
           : message
       )
       const first = await boot()
@@ -251,7 +256,12 @@ describe('cold-start orphaned pending messages (D3)', () => {
       try {
         expect(second.db.listMessages(node.task_id, node.id)).toEqual([
           ...expected,
-          { ...sameGeneration, delivery: 'failed', delivered_at: null },
+          {
+            ...sameGeneration,
+            delivery: 'failed',
+            delivered_at: null,
+            delivery_reason: 'kernel_restart',
+          },
         ])
         expect(getPendingHandoff(second.db, node.id)).toEqual(pendingHandoff)
         expect(submit).not.toHaveBeenCalled()
@@ -299,7 +309,7 @@ describe('cold-start orphaned pending messages (D3)', () => {
       const kernel = await boot()
       try {
         expect(kernel.db.listMessages(node.task_id, node.id)).toEqual([
-          { ...pending, delivery: 'failed', delivered_at: null },
+          { ...pending, delivery: 'failed', delivered_at: null, delivery_reason: 'kernel_restart' },
         ])
       } finally {
         await kernel.shutdown()
