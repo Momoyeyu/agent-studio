@@ -4,16 +4,10 @@ import {
   EMPTY_TRANSCRIPT_TOAST,
 } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
 import type { VoiceError, VoiceStateEvent } from '../../src/shared/voice.ts'
-
-const idleState = (overrides: Partial<VoiceStateEvent> = {}): VoiceStateEvent => ({
-  sessionId: null,
-  status: 'idle',
-  elapsedMs: 0,
-  level: 0,
-  partialText: '',
-  error: null,
-  ...overrides,
-})
+import {
+  createHostOrderedVoiceBridge,
+  idleVoiceState as idleState,
+} from './helpers/voice-bridge-fake.ts'
 
 const recordingState = (
   sessionId: string,
@@ -43,24 +37,7 @@ const createDeferred = <T>() => {
 }
 
 const createHarness = () => {
-  let listener: ((event: VoiceStateEvent) => void) | null = null
-  const bridge = {
-    voiceGetState: vi.fn(async () => idleState()),
-    voiceStart: vi.fn(async () => ({ sessionId: 'vs-1' })),
-    voiceStop: vi.fn(async (sessionId: string) => ({
-      sessionId,
-      text: '你好世界',
-      durationMs: 1200,
-      elapsedMs: 80,
-    })),
-    voiceCancel: vi.fn(async () => undefined),
-    onVoiceState: vi.fn((cb: (event: VoiceStateEvent) => void) => {
-      listener = cb
-      return () => {
-        if (listener === cb) listener = null
-      }
-    }),
-  }
+  const { bridge, emit } = createHostOrderedVoiceBridge()
   const partials: string[] = []
   const toast = { info: vi.fn(), error: vi.fn() }
   const insertTranscript = vi.fn()
@@ -78,7 +55,7 @@ const createHarness = () => {
     partials,
     toast,
     insertTranscript,
-    emit: (event: VoiceStateEvent) => listener?.(event),
+    emit,
   }
 }
 
