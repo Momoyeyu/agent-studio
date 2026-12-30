@@ -602,6 +602,7 @@ describe('stage-tauri-runtime staging and self-checks', () => {
         channel: 'stable',
         target: HOST_TARGET,
         checkOnly: true,
+        env: {},
       })
       expect(checked).toEqual(summary)
     }
@@ -617,6 +618,25 @@ describe('stage-tauri-runtime staging and self-checks', () => {
         env: { AGENT_STUDIO_REQUIRE_VOICE: '1' },
       })
     ).toThrow(/Voice model cache missing/)
+  })
+
+  it('checks the staged voice files without rebuilding or falling back to the cache', () => {
+    sandboxRoot = createSandboxRepo().root
+    const config = {
+      repoRoot: sandboxRoot,
+      channel: 'stable',
+      target: HOST_TARGET,
+      bundleNode: false,
+    }
+    stageMod.stageRuntime({ ...config, env: {} })
+    const check = (env: NodeJS.ProcessEnv) =>
+      stageMod.stageRuntime({ ...config, checkOnly: true, env })
+    expect(check({})).toMatchObject({ voiceStaged: false })
+    expect(() => check({ AGENT_STUDIO_REQUIRE_VOICE: '1' })).toThrow(/Staged voice model missing/)
+    const model = '.tauri-staging/runtime/voice/sensevoice/model.int8.onnx'
+    writeFile(sandboxRoot, model, 'truncated')
+    expect(() => check({})).toThrow(/Staged voice model corrupt: model\.int8\.onnx/)
+    expect(readFileSync(join(sandboxRoot, model), 'utf8')).toBe('truncated')
   })
 
   it('requires beta icons on beta, rejects Node < 24, and supports --no-node', () => {

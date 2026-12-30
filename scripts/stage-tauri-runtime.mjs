@@ -296,22 +296,22 @@ const stageStaticAssets = (repoRoot, runtimeDir, channel) => {
   )
 }
 
-const stageVoiceModel = (repoRoot, runtimeDir, env) => {
-  const sensevoiceDir = join(repoRoot, '.voice-model', 'sensevoice')
-  if (!existsSync(sensevoiceDir)) {
+const verifyVoiceModel = (dir, env, label) => {
+  if (!existsSync(dir)) {
     if (env.AGENT_STUDIO_REQUIRE_VOICE?.trim() === '1') {
-      throw new Error('Voice model cache missing (run `node scripts/fetch-voice-model.mjs` first)')
+      throw new Error(
+        `${label} missing at ${dir}. Run node scripts/fetch-voice-model.mjs and re-stage.`
+      )
     }
     return false
   }
   for (const file of SENSEVOICE_FILES) {
-    const { path, state } = cachedFileState(sensevoiceDir, file)
+    const { state } = cachedFileState(dir, file)
     if (state !== 'ok') {
       throw new Error(
-        `Voice model cache corrupt: ${file.name} (${state}); re-run scripts/fetch-voice-model.mjs`
+        `${label} corrupt: ${file.name} (${state}). Run node scripts/fetch-voice-model.mjs and re-stage.`
       )
     }
-    copyFilePreservingMode(path, join(runtimeDir, 'voice', 'sensevoice', file.name))
   }
   return true
 }
@@ -480,10 +480,23 @@ export const stageRuntime = ({
     stageNodeModules(repoRoot, runtimeDir, target)
     stageStaticAssets(repoRoot, runtimeDir, channel)
     if (bundleNode) nodeVersion = stageBundledNode(runtimeDir, target, env)
-    voiceStaged = stageVoiceModel(repoRoot, runtimeDir, env)
+    const cache = join(repoRoot, '.voice-model', 'sensevoice')
+    voiceStaged = verifyVoiceModel(cache, env, 'Voice model cache')
+    if (voiceStaged) {
+      for (const { name } of SENSEVOICE_FILES) {
+        copyFilePreservingMode(join(cache, name), join(runtimeDir, 'voice', 'sensevoice', name))
+      }
+    }
   }
   const { files, bytes } = verifyRuntime({ runtimeDir, channel, target, bundleNode })
-  if (checkOnly && bundleNode) nodeVersion = readStagedNodeVersion(runtimeDir, target)
+  if (checkOnly) {
+    if (bundleNode) nodeVersion = readStagedNodeVersion(runtimeDir, target)
+    voiceStaged = verifyVoiceModel(
+      join(runtimeDir, 'voice', 'sensevoice'),
+      env,
+      'Staged voice model'
+    )
+  }
   return {
     channel,
     target: target.id,
