@@ -3,8 +3,11 @@ import { appendFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { trimOversizedLog } from './pty-log-cap.ts'
 
-const LOG_FLUSH_INTERVAL_MS = 50
 const LOG_FLUSH_BYTES = 32 * 1024
+const TARGET_FLUSHES_PER_SECOND = 100
+
+const flushIntervalMs = (pendingLogs: number) =>
+  Math.min(250, Math.max(50, (pendingLogs * 1000) / TARGET_FLUSHES_PER_SECOND))
 
 interface PendingLog {
   nodeId: string
@@ -48,7 +51,7 @@ export class PtyLogWriter {
     if (log.bytes >= LOG_FLUSH_BYTES) {
       this.flush(nodeId)
     } else if (!log.timer) {
-      log.timer = setTimeout(() => this.flush(nodeId), LOG_FLUSH_INTERVAL_MS)
+      log.timer = setTimeout(() => this.flush(nodeId), flushIntervalMs(this.pending.size))
       log.timer.unref()
     }
   }

@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { LOG_KEEP_BYTES, LOG_MAX_BYTES, trimOversizedLog } from '../../src/kernel/pty-log-cap.ts'
+import { PtyLogWriter } from '../../src/kernel/pty-log-writer.ts'
 import { PtyOutputPipeline } from '../../src/kernel/pty-output.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import {
@@ -96,6 +97,32 @@ const drainRenderer = (
 ) => chunks.map((chunk) => takeNewChunkText(offsets, chunk)).join('')
 
 describe('PTY log cap', () => {
+  it('batches concurrent logs without delaying the first terminal, large writes or shutdown', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-log-flush-'))
+    tempDirs.push(dir)
+    const writer = new PtyLogWriter()
+    const flush = vi.spyOn(writer, 'flush')
+    const file = (id: string) => join(dir, id)
+    vi.useFakeTimers()
+    try {
+      for (let i = 1; i <= 30; i++) writer.queue(String(i), file(String(i)), 'first')
+      vi.advanceTimersByTime(50)
+      expect(flush).toHaveBeenCalledWith('1')
+      expect(flush).not.toHaveBeenCalledWith('30')
+      writer.queue('29', file('29'), 'x'.repeat(32 * 1024))
+      expect(flush).toHaveBeenCalledWith('29')
+      writer.queue('30', file('30'), '-last')
+      vi.advanceTimersByTime(200)
+      expect(flush).toHaveBeenCalledWith('30')
+      writer.queue('31', file('31'), 'before exit')
+    } finally {
+      vi.useRealTimers()
+      await writer.flushPending()
+    }
+    expect(readFileSync(file('30'), 'utf8')).toBe('first-last')
+    expect(readFileSync(file('31'), 'utf8')).toBe('before exit')
+  })
+
   it('keeps notices between the output that preceded and followed them on disk', async () => {
     const { node, live, output, logPath } = setup()
     const first = makeLiveNode(node.id, logPath)
