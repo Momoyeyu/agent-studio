@@ -3,7 +3,7 @@ import type {
   ChatTimelineItem,
   ChatToolCallInfo,
 } from '../../../../shared/chat-types.ts'
-import type { RendererMessageDelivery } from '../../unconfirmed-messages.ts'
+import type { MessageDelivery } from '../../../../shared/types.ts'
 import { briefToolFailure, buildToolErrorInfo } from './chat-errors.ts'
 
 export interface ChatNodeLookup {
@@ -43,7 +43,7 @@ export const chatDeliveryKey = (itemId: string, delivery: ChatDeliveryInfo): str
   `${itemId}:${delivery.from_id ?? delivery.from}:${delivery.kind}:${delivery.body.slice(0, 48)}`
 
 export const outgoingDeliveryStatus = (
-  delivery: RendererMessageDelivery | null
+  delivery: MessageDelivery | null
 ): { label: string; failed: boolean } | null => {
   if (delivery === 'pending') return { label: '排队中', failed: false }
   if (delivery === 'unconfirmed') return { label: '待确认', failed: false }

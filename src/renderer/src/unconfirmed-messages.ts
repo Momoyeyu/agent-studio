@@ -1,24 +1,8 @@
-import type { MessageDelivery, StudioEvent } from '../../shared/types.ts'
+import type { StudioEvent, UnconfirmedUserMessage } from '../../shared/types.ts'
 
-/** Mirrors the Kernel's widened delivery union until `@shared/types` lands it at integration. */
-export type RendererMessageDelivery = MessageDelivery | 'unconfirmed'
+export type { UnconfirmedUserMessage } from '../../shared/types.ts'
 
-/** Row returned by `message.unconfirmed`; fields stay snake_case to match the Kernel DTO. */
-export interface UnconfirmedUserMessage {
-  message_id: string
-  task_id: string
-  node_id: string
-  body: string
-  reason: string | null
-  created_at: number
-}
-
-/** Mirrors the Kernel's `messages` StudioEvent until `@shared/types` lands it at integration. */
-export interface MessagesChangedEvent {
-  type: 'messages'
-  task_id: string
-  node_id?: string
-}
+type MessagesChangedEvent = Extract<StudioEvent, { type: 'messages' }>
 
 /**
  * Reasons where the composer accepted the prompt and it still never reached the agent. Every other
@@ -31,10 +15,7 @@ const SILENT_LOSS_COPY: Record<string, string> = {
 
 const PREVIEW_MAX_CHARS = 28
 
-/** Widens `StudioEvent` locally until `@shared/types` lands `messages` at integration. */
-export type RendererStudioEvent = StudioEvent | MessagesChangedEvent
-
-export const isMessagesChangedEvent = (event: RendererStudioEvent): event is MessagesChangedEvent =>
+export const isMessagesChangedEvent = (event: StudioEvent): event is MessagesChangedEvent =>
   event.type === 'messages'
 
 /** Re-query on task-wide events (`node_id` absent) and on events for the open node only. */

@@ -47,6 +47,7 @@ import type {
   Task,
   TerminalSnapshot,
   UiSettings,
+  UnconfirmedUserMessage,
   UpdateNodeSettingsInput,
   UpdateProjectInput,
   UserReport,
@@ -56,7 +57,6 @@ import type {
   VoiceSettingsView,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
-import type { UnconfirmedUserMessage } from '../unconfirmed-messages.ts'
 
 export type KernelRpcCall = <T>(
   method: string,

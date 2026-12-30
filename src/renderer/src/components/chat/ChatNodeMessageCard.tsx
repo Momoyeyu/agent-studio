@@ -13,8 +13,8 @@ import {
 import { useMemo } from 'react'
 import { cn } from '@/ui'
 import type { ChatDeliveryInfo, ChatOutgoingMessageInfo } from '../../../../shared/chat-types.ts'
+import type { MessageDelivery } from '../../../../shared/types.ts'
 import { formatReportTimestamp } from '../../reports-types.ts'
-import type { RendererMessageDelivery } from '../../unconfirmed-messages.ts'
 import { ChatMarkdown } from './ChatMarkdown.tsx'
 import { useChatRowDisclosure } from './chat-disclosure-scope.ts'
 import {
@@ -55,7 +55,7 @@ const PeerName = ({
   )
 }
 
-const DeliveryStatusIcon = ({ delivery }: { delivery: RendererMessageDelivery | null }) => {
+const DeliveryStatusIcon = ({ delivery }: { delivery: MessageDelivery | null }) => {
   const status = outgoingDeliveryStatus(delivery)
   if (!status) return null
   return (

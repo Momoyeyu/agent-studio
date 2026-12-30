@@ -52,6 +52,7 @@ import type {
   Task,
   TerminalSnapshot,
   UiSettings,
+  UnconfirmedUserMessage,
   UpdateNodeSettingsInput,
   UpdateProjectInput,
   UserReport,
@@ -62,7 +63,6 @@ import type {
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
 import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
-import type { UnconfirmedUserMessage } from '../unconfirmed-messages.ts'
 
 /** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'

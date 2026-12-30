@@ -5,12 +5,12 @@ import {
   describeSilentLoss,
   isMessagesChangedEvent,
   isSilentLossMessage,
-  type RendererStudioEvent,
   selectSilentLossMessages,
   shouldRefreshUnconfirmed,
   summarizeUnconfirmedBody,
   type UnconfirmedUserMessage,
 } from '../../src/renderer/src/unconfirmed-messages.ts'
+import type { StudioEvent } from '../../src/shared/types.ts'
 
 const makeRow = (overrides: Partial<UnconfirmedUserMessage> = {}): UnconfirmedUserMessage => ({
   message_id: 'm-1',
@@ -68,8 +68,8 @@ describe('silent-loss message selection', () => {
 
 describe('messages StudioEvent routing', () => {
   it('narrows messages events without matching other StudioEvents', () => {
-    const messagesEvent: RendererStudioEvent = { type: 'messages', task_id: 't-1', node_id: 'n-1' }
-    const reportsEvent: RendererStudioEvent = { type: 'reports', task_id: 't-1' }
+    const messagesEvent: StudioEvent = { type: 'messages', task_id: 't-1', node_id: 'n-1' }
+    const reportsEvent: StudioEvent = { type: 'reports', task_id: 't-1' }
     expect(isMessagesChangedEvent(messagesEvent)).toBe(true)
     expect(isMessagesChangedEvent(reportsEvent)).toBe(false)
   })
