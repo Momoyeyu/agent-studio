@@ -153,7 +153,18 @@ const move: CommandHandler = async ({ positional, flags, out }) => {
 
 const deleteNode: CommandHandler = async ({ positional, flags, out }) => {
   const target = requireTarget(positional[0], 'Usage: studio delete <target> [--recursive]')
-  const result = await rpc('node.delete', { target, recursive: flags.recursive === true })
+  const result = await rpc<{ deleted_ids: string[]; preserved_messages?: number }>('node.delete', {
+    target,
+    recursive: flags.recursive === true,
+  })
+  const preserved = result.preserved_messages ?? 0
+  if (preserved > 0) {
+    const noun = preserved === 1 ? 'message' : 'messages'
+    const verb = preserved === 1 ? 'was' : 'were'
+    process.stderr.write(
+      `Warning: ${preserved} ${noun} involving the deleted node(s) ${verb} preserved in task history.\n`
+    )
+  }
   out(result, () => printJson(result))
 }
 

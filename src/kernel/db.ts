@@ -474,10 +474,7 @@ export class StudioDb {
   }
 
   deleteNode(id: string) {
-    this.transaction(() => {
-      this.prepare('DELETE FROM messages WHERE to_node_id = ? OR from_node_id = ?').run(id, id)
-      this.prepare('DELETE FROM nodes WHERE id = ?').run(id)
-    })
+    this.prepare('DELETE FROM nodes WHERE id = ?').run(id)
   }
 
   reparentNode(
@@ -616,6 +613,16 @@ export class StudioDb {
     )
       .map(toMessage)
       .reverse()
+  }
+
+  countMessagesForNodes(taskId: string, nodeIds: readonly string[]): number {
+    if (nodeIds.length === 0) return 0
+    const slots = nodeIds.map(() => '?').join(', ')
+    const row = this.prepare(
+      `SELECT COUNT(*) AS total FROM messages
+       WHERE task_id = ? AND (from_node_id IN (${slots}) OR to_node_id IN (${slots}))`
+    ).get(taskId, ...nodeIds, ...nodeIds) as Row | undefined
+    return Number(row?.total ?? 0)
   }
 
   insertUserReport(input: {
