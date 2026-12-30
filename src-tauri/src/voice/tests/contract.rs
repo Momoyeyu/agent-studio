@@ -1,9 +1,12 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use cpal::ErrorKind;
 
 use crate::voice::capture::{
-    measure_speech_activity, normalize_rms, rms_dbfs, MAX_RECORDING_SAMPLES, MIN_SPEECH_DYNAMIC_DB,
-    MIN_SPEECH_FRAME_DBFS,
+    map_cpal_error, measure_speech_activity, normalize_rms, record_stream_error, rms_dbfs,
+    TransientErrorWindow, MAX_RECORDING_SAMPLES, MIN_SPEECH_DYNAMIC_DB, MIN_SPEECH_FRAME_DBFS,
 };
 use crate::voice::types::resolve_model_dir;
 use crate::voice::{
@@ -170,4 +173,81 @@ fn model_dir_prefers_env_override_then_resource_dir() {
     assert_eq!(config.language, "auto");
     assert!(config.use_itn);
     assert_eq!(config.provider, "cpu");
+}
+
+fn feed_runtime_errors(kinds: &[ErrorKind], offsets_ms: &[u64]) -> CaptureBuffer {
+    let start = Instant::now();
+    let mut buffer = CaptureBuffer::default();
+    let mut transients = TransientErrorWindow::default();
+    for (kind, offset) in kinds.iter().zip(offsets_ms) {
+        record_stream_error(
+            &mut buffer,
+            &mut transients,
+            &cpal::Error::new(*kind),
+            start + Duration::from_millis(*offset),
+        );
+    }
+    buffer
+}
+
+#[test]
+fn single_startup_xrun_is_invisible_to_the_recording() {
+    let mut buffer = feed_runtime_errors(&[ErrorKind::Xrun], &[0]);
+    buffer.push_samples(&[0.1; 1_600]);
+    assert!(buffer.failure().is_none());
+    assert_eq!(buffer.sample_count(), 1_600);
+}
+
+#[test]
+fn nine_transient_errors_within_two_seconds_do_not_fail() {
+    let offsets: Vec<u64> = (0..9).map(|i| i * 200).collect();
+    let buffer = feed_runtime_errors(&[ErrorKind::Xrun; 9], &offsets);
+    assert!(buffer.failure().is_none());
+}
+
+#[test]
+fn tenth_transient_error_within_two_seconds_latches_engine_failed() {
+    let offsets: Vec<u64> = (0..10).map(|i| i * 200).collect();
+    let buffer = feed_runtime_errors(&[ErrorKind::Xrun; 10], &offsets);
+    let error = buffer.failure().expect("sustained starvation must fail");
+    assert_eq!(error.code, VoiceErrorCode::EngineFailed);
+}
+
+#[test]
+fn transient_errors_spread_beyond_two_seconds_never_latch() {
+    // 10 xruns at 1.9 s spacing: the window always restarts before reaching the limit.
+    let offsets: Vec<u64> = (0..10).map(|i| i * 1_900).collect();
+    let buffer = feed_runtime_errors(&[ErrorKind::Xrun; 10], &offsets);
+    assert!(buffer.failure().is_none());
+}
+
+#[test]
+fn device_changed_and_device_busy_are_transient_at_runtime() {
+    let buffer = feed_runtime_errors(
+        &[ErrorKind::DeviceChanged, ErrorKind::DeviceBusy],
+        &[0, 100],
+    );
+    assert!(buffer.failure().is_none());
+}
+
+#[test]
+fn fatal_runtime_errors_latch_immediately_with_mapped_codes() {
+    for (kind, expected) in [
+        (ErrorKind::DeviceNotAvailable, VoiceErrorCode::NoInputDevice),
+        (ErrorKind::StreamInvalidated, VoiceErrorCode::NoInputDevice),
+        (
+            ErrorKind::PermissionDenied,
+            VoiceErrorCode::PermissionDenied,
+        ),
+    ] {
+        let buffer = feed_runtime_errors(&[kind], &[0]);
+        let error = buffer.failure().expect("fatal error must latch");
+        assert_eq!(error.code, expected, "{kind:?}");
+    }
+}
+
+#[test]
+fn build_time_mapping_still_treats_device_changed_as_no_input_device() {
+    let error = map_cpal_error(&cpal::Error::new(ErrorKind::DeviceChanged));
+    assert_eq!(error.code, VoiceErrorCode::NoInputDevice);
 }
