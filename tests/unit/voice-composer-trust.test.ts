@@ -17,13 +17,17 @@ import {
   type VoiceInputPhase,
 } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
 import { VOICE_PARTIAL_ATTR } from '../../src/renderer/src/components/chat/voice-provisional-span.ts'
-import type { VoiceStateEvent, VoiceTranscript } from '../../src/shared/voice.ts'
+import type { VoiceTranscript } from '../../src/shared/voice.ts'
 import {
   createFakeComposer,
   type FakeElement,
   FakeRange,
   fakeDomGlobals,
 } from '../fixtures/fake-composer-dom.ts'
+import {
+  createHostOrderedVoiceBridge,
+  idleVoiceState as idleState,
+} from './helpers/voice-bridge-fake.ts'
 
 const mocks = vi.hoisted(() => ({
   toast: { info: vi.fn(), error: vi.fn() },
@@ -138,16 +142,6 @@ const createDeferred = <T>() => {
   return { promise, resolve }
 }
 
-const idleState = (overrides: Partial<VoiceStateEvent> = {}): VoiceStateEvent => ({
-  sessionId: null,
-  status: 'idle',
-  elapsedMs: 0,
-  level: 0,
-  partialText: '',
-  error: null,
-  ...overrides,
-})
-
 type KeyDownEvent = Parameters<ReturnType<typeof buildRichComposerHandlers>['onKeyDown']>[0]
 
 const enterEvent = (mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey', boolean>> = {}) => {
@@ -178,26 +172,11 @@ const mountComposerVoice = (nodeId: string, draft = '前后') => {
   })
   const hostRef = { current: asHost as unknown as HTMLDivElement }
   const composingRef = { current: false }
-  let listener: ((event: VoiceStateEvent) => void) | null = null
-  const bridge = {
-    voiceGetState: vi.fn(async () => idleState()),
-    voiceStart: vi.fn(async () => ({ sessionId: 'vs-1' })),
-    voiceStop: vi.fn(
-      async (sessionId: string): Promise<VoiceTranscript> => ({
-        sessionId,
-        text: '最终',
-        durationMs: 800,
-        elapsedMs: 50,
-      })
-    ),
-    voiceCancel: vi.fn(async () => undefined),
-    onVoiceState: vi.fn((cb: (event: VoiceStateEvent) => void) => {
-      listener = cb
-      return () => {
-        listener = null
-      }
-    }),
-  }
+  const { bridge, emit } = createHostOrderedVoiceBridge({
+    transcript: '最终',
+    durationMs: 800,
+    elapsedMs: 50,
+  })
   const caret = () => captureComposerCaret(asHost)
   const render = () =>
     hookSlots.render(() =>
@@ -243,7 +222,7 @@ const mountComposerVoice = (nodeId: string, draft = '前后') => {
     wire,
     caretAt,
     insertSegments,
-    emit: (event: VoiceStateEvent) => listener?.(event),
+    emit,
     dispose: () => {
       unregister()
       controller.dispose()

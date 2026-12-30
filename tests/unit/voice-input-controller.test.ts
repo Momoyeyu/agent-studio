@@ -12,20 +12,14 @@ import {
 import type { VoicePolishRunnerDeps } from '../../src/renderer/src/components/chat/voice-polish-runner.ts'
 import type { VoiceErrorCode, VoiceStateEvent, VoiceTranscript } from '../../src/shared/voice.ts'
 import type { VoicePolishResult } from '../../src/shared/voice-polish.ts'
+import {
+  createHostOrderedVoiceBridge,
+  idleVoiceState as idleState,
+} from './helpers/voice-bridge-fake.ts'
 
 interface FakeCaret {
   id: string
 }
-
-const idleState = (overrides: Partial<VoiceStateEvent> = {}): VoiceStateEvent => ({
-  sessionId: null,
-  status: 'idle',
-  elapsedMs: 0,
-  level: 0,
-  partialText: '',
-  error: null,
-  ...overrides,
-})
 
 const flush = async () => {
   await Promise.resolve()
@@ -46,25 +40,7 @@ const createDeferred = <T>() => {
 const createHarness = (
   options: { disabled?: boolean; caret?: FakeCaret | null; polish?: VoicePolishRunnerDeps } = {}
 ) => {
-  let listener: ((event: VoiceStateEvent) => void) | null = null
-  const unsubscribe = vi.fn(() => {
-    listener = null
-  })
-  const bridge = {
-    voiceGetState: vi.fn(async () => idleState()),
-    voiceStart: vi.fn(async () => ({ sessionId: 'vs-1' })),
-    voiceStop: vi.fn(async (sessionId: string) => ({
-      sessionId,
-      text: '你好世界',
-      durationMs: 1200,
-      elapsedMs: 80,
-    })),
-    voiceCancel: vi.fn(async () => undefined),
-    onVoiceState: vi.fn((cb: (event: VoiceStateEvent) => void) => {
-      listener = cb
-      return unsubscribe
-    }),
-  }
+  const { bridge, emit, unsubscribe } = createHostOrderedVoiceBridge()
   const inserted: Array<{ text: string; caret: FakeCaret | null }> = []
   const partials: Array<{ text: string; caret: FakeCaret | null }> = []
   const order: string[] = []
@@ -102,7 +78,7 @@ const createHarness = (
     send,
     unsubscribe,
     caret,
-    emit: (event: VoiceStateEvent) => listener?.(event),
+    emit,
   }
 }
 
@@ -845,7 +821,6 @@ describe('voice polish integration', () => {
 
     h.controller.dispose()
     h.controller.mount()
-    h.bridge.voiceStart.mockResolvedValueOnce({ sessionId: 'vs-2' })
     h.controller.toggle()
     await flush()
     h.emit(
@@ -878,7 +853,6 @@ describe('voice polish integration', () => {
 
     h.controller.dispose()
     h.controller.mount()
-    h.bridge.voiceStart.mockResolvedValueOnce({ sessionId: 'vs-2' })
     h.controller.toggle()
     await flush()
     h.emit(

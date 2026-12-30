@@ -7,7 +7,8 @@ import {
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { VoiceStateEvent } from '../../src/shared/voice.ts'
+import type { VoiceBridge } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
+import { createHostOrderedVoiceBridge } from './helpers/voice-bridge-fake.ts'
 
 const TEXT_NODE = 3
 const ELEMENT_NODE = 1
@@ -71,20 +72,14 @@ const harness = vi.hoisted(() => ({
   mouseDowns: new Map<string, (event: { preventDefault: () => void }) => void>(),
   keydownListeners: new Set<(event: Record<string, unknown>) => void>(),
   mentionOpen: false,
-  voiceListener: null as ((event: VoiceStateEvent) => void) | null,
   toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
   api: {
     platform: 'darwin',
-    voiceGetState: vi.fn(),
-    voiceStart: vi.fn(),
-    voiceStop: vi.fn(),
-    voiceCancel: vi.fn(async () => undefined),
-    onVoiceState: vi.fn((cb: (event: VoiceStateEvent) => void) => {
-      harness.voiceListener = cb
-      return () => {
-        harness.voiceListener = null
-      }
-    }),
+    voiceGetState: vi.fn<VoiceBridge['voiceGetState']>(),
+    voiceStart: vi.fn<VoiceBridge['voiceStart']>(),
+    voiceStop: vi.fn<VoiceBridge['voiceStop']>(),
+    voiceCancel: vi.fn<VoiceBridge['voiceCancel']>(),
+    onVoiceState: vi.fn<VoiceBridge['onVoiceState']>(),
     sendMessage: vi.fn(),
     interruptNode: vi.fn(async () => []),
     getLlmConfig: vi.fn(),
@@ -331,17 +326,9 @@ const createComposerHost = () => {
   return { host, before, chip, after, selection, handle }
 }
 
-const idleState: VoiceStateEvent = {
-  sessionId: null,
-  status: 'idle',
-  elapsedMs: 0,
-  level: 0,
-  partialText: '',
-  error: null,
-}
-
+// Drains the host IPC hop plus the real `ensureLlmSettingsLoaded()` chain inside `runVoicePolish`.
 const flush = async () => {
-  for (let i = 0; i < 12; i += 1) await Promise.resolve()
+  for (let i = 0; i < 20; i += 1) await Promise.resolve()
 }
 
 const dispatchEscape = () => {
@@ -363,6 +350,7 @@ const dispatchEscape = () => {
 describe('composer voice input UX', () => {
   let composer: ReturnType<typeof createComposerHost>
   let composerRef: { current: ComposerEditorHandle | null }
+  let voice: ReturnType<typeof createHostOrderedVoiceBridge>
 
   const render = () => {
     harness.clicks.clear()
@@ -377,14 +365,12 @@ describe('composer voice input UX', () => {
     vi.clearAllMocks()
     harness.mentionOpen = false
     harness.keydownListeners.clear()
-    harness.api.voiceGetState.mockResolvedValue(idleState)
-    harness.api.voiceStart.mockResolvedValue({ sessionId: 'vs-1' })
-    harness.api.voiceStop.mockResolvedValue({
-      sessionId: 'vs-1',
-      text: '语音内容',
+    voice = createHostOrderedVoiceBridge({
+      transcript: '语音内容',
       durationMs: 1500,
       elapsedMs: 90,
     })
+    Object.assign(harness.api, voice.bridge)
     harness.api.getLlmConfig.mockResolvedValue({
       base_url: '',
       model: '',
@@ -481,7 +467,7 @@ describe('composer voice input UX', () => {
       expect(preventDefault).toHaveBeenCalledTimes(1)
     }
 
-    harness.voiceListener?.({
+    voice.emit({
       sessionId: 'vs-1',
       status: 'recording',
       elapsedMs: 7_000,
@@ -565,7 +551,7 @@ describe('composer voice input UX', () => {
     await flush()
 
     const setPartial = vi.mocked(composer.handle.setVoicePartial)
-    harness.voiceListener?.({
+    voice.emit({
       sessionId: 'vs-1',
       status: 'recording',
       elapsedMs: 900,
@@ -578,7 +564,7 @@ describe('composer voice input UX', () => {
     expect(render()).toContain('data-voice-state="recording"')
 
     // Duplicate identical partial on the next tick does not re-trigger DOM work.
-    harness.voiceListener?.({
+    voice.emit({
       sessionId: 'vs-1',
       status: 'recording',
       elapsedMs: 1_000,
@@ -604,7 +590,7 @@ describe('composer voice input UX', () => {
     await flush()
     hookRuntime.unmount()
     expect(harness.api.voiceCancel).toHaveBeenCalledWith('vs-1')
-    expect(harness.voiceListener).toBeNull()
+    expect(voice.hasSubscribers()).toBe(false)
     expect(harness.keydownListeners.size).toBe(0)
   })
 
