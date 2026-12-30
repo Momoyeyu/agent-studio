@@ -145,6 +145,7 @@ export interface PtyManagerEvents {
   onInputRejected?: (nodeId: string, message: string) => void
   onTerminalResize?: (nodeId: string, cols: number, rows: number) => void
   onSessionIssue?: (nodeId: string, issue: SessionIssue, holderName?: string) => void
+  onUserMessageChange?: (taskId: string, nodeId: string) => void
 }
 
 export const isCurrentLiveNode = (live: LiveNodeLookup, entry: LiveNode): boolean =>

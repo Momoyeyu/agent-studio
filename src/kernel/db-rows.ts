@@ -196,6 +196,10 @@ export const toMessage = (r: Row): StudioMessage => ({
   kind: String(r.kind) as MessageKind,
   body: String(r.body),
   delivery: String(r.delivery) as MessageDelivery,
+  delivery_reason:
+    r.delivery_reason === null || r.delivery_reason === undefined
+      ? null
+      : String(r.delivery_reason),
   created_at: Number(r.created_at),
   delivered_at:
     r.delivered_at === null || r.delivered_at === undefined ? null : Number(r.delivered_at),

@@ -83,6 +83,7 @@ export class PtyManager {
       emitNodes: events.onNodesChanged,
       onInputRejected: events.onInputRejected,
       onSessionIssue: (id, issue, holder) => events.onSessionIssue?.(id, issue, holder),
+      onUserMessageChange: (taskId, nodeId) => events.onUserMessageChange?.(taskId, nodeId),
     })
     this.output = new PtyOutputPipeline(db, events.onTerminal, (id) => this.liveNodes.get(id))
     const bufferText = (entry: LiveNode) => this.output.bufferText(entry)
