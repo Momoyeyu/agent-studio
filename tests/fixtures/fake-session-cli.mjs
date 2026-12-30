@@ -22,7 +22,6 @@ const sessionIdArg =
     ? (argv[sessionIdIdx + 1] ?? null)
     : (argv.find((a) => a.startsWith('--session-id='))?.slice('--session-id='.length) ?? null)
 const lazyWrite = process.env.FAKE_SESSION_LAZY_WRITE === '1'
-// Real Claude stamps every user/assistant record; opt in so timeline tests can order entries.
 const stampEntries = process.env.FAKE_SESSION_TIMESTAMPS === '1'
 const realisticClear = process.env.FAKE_SESSION_REALISTIC_CLEAR === '1'
 const fixedMtimeMs = Number(process.env.FAKE_SESSION_FIXED_MTIME_MS || 0)
@@ -152,8 +151,6 @@ const writeEntry = (id, event, promptText = null) => {
 
 const writeRealisticClearTranscript = (id) => {
   if (transcriptOff) return
-  // Real Claude /clear starts an unlinked session: mode + snapshot + local-command meta records
-  // only, with no parentUuid/logicalParentUuid pointing back to the previous session.
   appendLine(id, { type: 'mode', sessionId: id, mode: 'normal' })
   appendLine(id, {
     type: 'file-history-snapshot',

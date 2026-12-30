@@ -23,13 +23,9 @@ export interface CliProbeTarget {
   replacePath?: string
   cwd?: string
   unverifiable?: boolean
-  // `startup_command` runs inside a login shell that may define functions/aliases (e.g. `nvm`).
   allowShellFallback?: boolean
 }
 
-// `startup_command` runs through a login shell (`sh -lic` / `cmd /c`). When the first token is a
-// shell builtin or keyword (e.g. `cd /x && claude`, `call wrapper.cmd`), the real CLI cannot be
-// resolved statically, so availability treats it as unverifiable (installed, non-blocking).
 const POSIX_SHELL_BUILTINS = [
   '.',
   ':',
@@ -178,8 +174,6 @@ const CMD_BUILTINS = [
 const POSIX_BUILTIN_SET = new Set(POSIX_SHELL_BUILTINS)
 const CMD_BUILTIN_SET = new Set([...POSIX_SHELL_BUILTINS, ...CMD_BUILTINS])
 
-// `splitCommandLine` splits on whitespace only, so attached shell operators survive inside the
-// first token (`claude;`, `claude&&echo`, `(cd`). Cut them off before looking the token up.
 const stripAttachedShellSyntax = (token: string): string => {
   let out = token
   while (out.startsWith('(')) out = out.slice(1)
@@ -196,7 +190,6 @@ const readEnvKey = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
   return key ? env[key] : undefined
 }
 
-// Matches `buildSpawnEnv` (`pty-process.ts`), which accepts any PATH key casing from preset env.
 export const readExtraPath = (env: Record<string, string> | undefined, pathSep: string): string => {
   if (!env) return ''
   return Object.entries(env)
@@ -205,8 +198,6 @@ export const readExtraPath = (env: Record<string, string> | undefined, pathSep: 
     .join(pathSep)
 }
 
-// Mirrors the real launch PATH (`buildSpawnEnv` + `createNodeEnvProvider`) minus the `studio`
-// shim directory and every `AGENT_STUDIO_*` variable: userPath, then preset PATH, then inherited.
 export const buildCliProbeEnv = (input: {
   userPath: string
   extraPath?: string
@@ -287,7 +278,6 @@ const expandInlinePath = (
       segments.push(segment)
       continue
     }
-    // `~user` cannot be expanded statically; treat the whole command as unverifiable.
     if (segment !== '~' && !/^~[\\/]/.test(segment)) return null
     segments.push(segment === '~' ? homedir() : join(homedir(), segment.slice(2)))
   }
@@ -302,8 +292,6 @@ export const presetProbeTarget = (
   const builtin = Object.hasOwn(PUBLIC_CLI_CAPABILITIES, rootId)
     ? PUBLIC_CLI_CAPABILITIES[rootId]
     : undefined
-  // `buildNodeLaunch` passes `preset.command` verbatim to nodePty.spawn (no shell), so paths with
-  // spaces (`C:\Program Files\nodejs\node.exe`, `/Users/Jane Doe/bin/claude`) must not be re-split.
   const token = (preset.is_builtin && builtin ? builtin.command : preset.command).trim() || null
   return {
     token,

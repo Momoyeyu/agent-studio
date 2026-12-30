@@ -48,7 +48,6 @@ export class ChatTimelineService {
       const current = this.states.get(transition.node_id)
       if (!current) return
       this.flushTailer(current)
-      // Follow the database, not the event: a reverted return has already deleted its segment.
       const { state, latest, rebuilt } = this.refreshState(current)
       state.segmentsDirty = true
       if (!rebuilt && (transition.reason === 'handoff' || transition.reason === 'return')) {
@@ -209,11 +208,6 @@ export class ChatTimelineService {
     this.watchFile(state, file)
   }
 
-  /**
-   * Re-reads the node's segments. One deleted since (a reverted return) leaves items and cursors
-   * read for it behind, so the view is rebuilt as after a kernel restart; the `return` reset makes
-   * clients re-subscribe to it.
-   */
   private refreshState(state: ChatNodeState): {
     state: ChatNodeState
     latest: ChatSessionSegment | undefined

@@ -69,13 +69,10 @@ const parseStoredDraft = (raw: string, now: number): StoredChatDraft | null => {
     ) {
       return { text, updatedAt }
     }
-  } catch {
-    // A malformed record is treated as expired.
-  }
+  } catch {}
   return null
 }
 
-// Undefined is absent or unreadable. Null is an invalid record just removed from storage.
 const readDraftRecord = (name: DraftStorage, key: string, now: number) => {
   const raw = accessDraftStorage(name, (storage) => storage.getItem(key))
   if (raw == null) return undefined
@@ -105,7 +102,6 @@ export const readStoredDraft = (nodeId: string): string => {
   return legacy ?? ''
 }
 
-// The native quit path can tear down the WebView without a renderer flush.
 export const persistChatDraft = (nodeId: string, text: string): void => {
   if (text) {
     writeStoredDraft(nodeId, { text, updatedAt: Date.now() })
@@ -123,7 +119,6 @@ const pushDraftPresence = async (nodeId: string, request: { hasDraft: boolean })
     if (typeof api.syncChatDraft !== 'function') return
     await api.syncChatDraft(nodeId, request.hasDraft)
   } catch {
-    // Roll back so the next draft update retries after a transient IPC/kernel failure.
     if (syncedDraftPresence.get(nodeId) === request) syncedDraftPresence.delete(nodeId)
   }
 }
@@ -135,8 +130,6 @@ export const forgetStoredChatDraft = (nodeId: string): void => {
   presenceSyncTails.delete(nodeId)
 }
 
-// Presence-only (never draft text): fires immediately on empty <-> non-empty transitions,
-// serialized per node so a fast clear/send cannot be overtaken by an earlier "present" sync.
 const announceDraftPresence = (nodeId: string, hasDraft: boolean): void => {
   if (syncedDraftPresence.get(nodeId)?.hasDraft === hasDraft) return
   const request = { hasDraft }
@@ -179,7 +172,6 @@ const listStoredChatDrafts = () => {
   return { present, complete: localIds !== undefined && sessionIds !== undefined }
 }
 
-// Disk-only drafts are scanned again for expiry, separately from open drafts in memory.
 export const syncStoredChatDrafts = (): void => {
   const { present, complete } = listStoredChatDrafts()
   for (const nodeId of present) {
@@ -202,7 +194,6 @@ export const reconcileStoredChatDrafts = (reconnect = false): Promise<void> => {
     else present.delete(nodeId)
   }
   if (!complete || typeof api.reconcileChatDrafts !== 'function') {
-    // An unreadable store leaves the authoritative set unknown. Keep known drafts protected.
     for (const nodeId of present) announceDraftPresence(nodeId, true)
     for (const [nodeId, hasDraft] of draftPresenceByNode) {
       if (!hasDraft) announceDraftPresence(nodeId, false)

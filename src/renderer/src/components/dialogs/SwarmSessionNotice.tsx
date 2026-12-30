@@ -8,7 +8,6 @@ import { resolveSwarmSessionGuard, type SwarmSessionGuard } from '../../node-set
 import { NativeCommandResultCard } from '../native/NativeCommandResult.tsx'
 import type { LaunchConfig } from './LaunchConfigFields.tsx'
 
-/** Wires the node's live status and the dialog's Swarm draft into `SwarmSessionNotice`. */
 export const NodeSettingsSwarmNotice = ({
   node,
   presets,
@@ -46,10 +45,6 @@ export const NodeSettingsSwarmNotice = ({
   />
 )
 
-/**
- * Shown when Swarm is edited on a node that already has a session: restarting resumes that session
- * unchanged, so the live session only changes when the user explicitly sends `/swarm on|off`.
- */
 export const SwarmSessionNotice = ({
   node,
   brand,

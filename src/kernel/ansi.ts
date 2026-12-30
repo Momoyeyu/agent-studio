@@ -11,21 +11,19 @@ const ANSI_PATTERN = new RegExp(
   'g'
 )
 
-// Terminal interrogation sequences that cause xterm.js to emit automatic replies via onData.
 const TERMINAL_QUERY_PATTERN = new RegExp(
   [
-    `${ESC}\\[\\??[56]n`, // DSR status / cursor position query
-    `${ESC}\\[[>=]?0?c`, // DA1 / DA2 / DA3 device attributes
-    `${ESC}\\[\\??\\d+\\$p`, // DECRQM mode query
-    `${ESC}\\[>0?q`, // XTVERSION
-    `${ESC}\\[\\?u`, // Kitty keyboard protocol query
-    `${ESC}\\[(?:14|16|18)t`, // XTWINOPS size queries
-    `${ESC}\\](?:10|11|12|4;\\d+);\\?(?:${BEL}|${ESC}\\\\)`, // OSC color queries
+    `${ESC}\\[\\??[56]n`,
+    `${ESC}\\[[>=]?0?c`,
+    `${ESC}\\[\\??\\d+\\$p`,
+    `${ESC}\\[>0?q`,
+    `${ESC}\\[\\?u`,
+    `${ESC}\\[(?:14|16|18)t`,
+    `${ESC}\\](?:10|11|12|4;\\d+);\\?(?:${BEL}|${ESC}\\\\)`,
   ].join('|'),
   'g'
 )
 
-// Matches an orphaned CSI/OSC fragment at the beginning of a sliced stream (never plain text).
 const ORPHAN_ESCAPE_PREFIX_RE = new RegExp(
   `^(?:\\[[0-9;?<>=:]*[ -/]*[@-~]|[0-9;?<>=:]+[ -/]*[@-~]|\\]\\d+;[^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\))`
 )
@@ -35,7 +33,6 @@ export const stripTerminalQueries = (input: string): string =>
 
 const trimLeadingPartialSequence = (text: string, maxNewlineScan = 8192): string => {
   let out = text
-  // Drop an unpaired leading UTF-16 low surrogate if sliced mid-surrogate-pair.
   if (out.length > 0) {
     const firstCode = out.charCodeAt(0)
     if (firstCode >= 0xdc00 && firstCode <= 0xdfff) {
@@ -62,7 +59,6 @@ const trimLeadingPartialSequence = (text: string, maxNewlineScan = 8192): string
 export const sliceSafeUtf8Tail = (buf: Buffer, truncated: boolean): string => {
   if (!truncated) return buf.toString('utf8')
   let offset = 0
-  // Skip UTF-8 continuation bytes (10xxxxxx) at the start of an arbitrary byte slice.
   while (offset < buf.length && ((buf[offset] ?? 0) & 0xc0) === 0x80) {
     offset += 1
   }
@@ -93,7 +89,6 @@ export const renderCarriageReturns = (input: string): string[] => {
       lines.push(rawLine.trimEnd())
       continue
     }
-    // Each '\r' clears the line buffer, so only the segment after the last '\r' survives.
     let tail = rawLine.slice(lastCr + 1)
     if (tail.includes('\b')) {
       let out = ''

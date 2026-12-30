@@ -27,9 +27,7 @@ afterEach(() => {
   for (const db of dbs.splice(0)) {
     try {
       db.close()
-    } catch {
-      // Already closed by the test.
-    }
+    } catch {}
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -138,7 +136,6 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     db1.updateNode(root.id, { session_id: 'sess-before', status: 'idle' })
 
     const pty1 = stubPtyForHandoff(db1)
-    // Simulate kernel exit while the handoff prompt is still waiting for readiness.
     const pendingDelivery = new Promise<'delivered'>(() => {})
     const submit1 = vi.spyOn(pty1, 'submitPrompt').mockReturnValue(pendingDelivery)
     const service1 = new StudioService(db1, pty1, {
@@ -159,7 +156,6 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     const saved = getPendingHandoff(db1, root.id)
     expect(saved?.prompt).toContain('carry context')
 
-    // An ordinary interaction system notice must never be redelivered as a handoff.
     const notice = db1.insertMessage({
       task_id: 't-1',
       from_node_id: null,
@@ -289,7 +285,6 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     expect(second.message_id).not.toBe(first.message_id)
     expect(submit).toHaveBeenCalledTimes(2)
 
-    // The original verification or partial-paste failure arrives after the replacement is queued.
     if (delivery === 'delivered') firstDelivery.resolve('delivered')
     else {
       submit.mock.calls[0]?.[2]?.onFailed?.(pastedBeforeBlocker)

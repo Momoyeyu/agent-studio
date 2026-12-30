@@ -163,8 +163,6 @@ const lastMatchingIndex = (flags: readonly FlagOccurrence[], required: FlagOccur
       item.flag === required.flag && (required.value === null || item.value === required.value)
   )?.index ?? -1
 
-// Multi-flag capability modes (e.g. Codex `--ask-for-approval never --sandbox workspace-write`)
-// match regardless of argument order; the latest required flag determines precedence.
 const matchCapabilityModes = (
   flags: readonly FlagOccurrence[],
   brand: string

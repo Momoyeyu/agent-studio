@@ -14,24 +14,18 @@ const STOP_BUDGET_RESERVE: Duration = Duration::from_millis(250);
 const LAST_RESORT_STOP_BUDGET: Duration = Duration::from_millis(3_000);
 const HARD_EXIT_GRACE: Duration = Duration::from_millis(250);
 
-// Process-wide mirror of `QuitState::started` so non-managed helpers (navigation opener, window
-// recreation, notification clicks) can refuse work once shutdown begins.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 pub fn is_quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }
 
-// Releases any live microphone stream on app quit (and non-macOS window close) without emitting
-// to a closing WebView, so the OS mic indicator never stays lit after the composer goes away.
 fn release_microphone(app: &AppHandle<Wry>) {
     if let Some(voice) = app.try_state::<Arc<VoiceManager>>() {
         voice.shutdown();
     }
 }
 
-// macOS window-hide keeps the WebView alive: cancel via the emitting path so the live renderer
-// resets to `idle`, and run it off the main thread because `release()` joins any in-flight decode.
 #[cfg(target_os = "macos")]
 fn cancel_microphone_for_hide(app: &AppHandle<Wry>) {
     let Some(voice) = app.try_state::<Arc<VoiceManager>>() else {
@@ -51,8 +45,6 @@ impl QuitState {
         self.started.load(Ordering::SeqCst)
     }
 
-    // Single graceful quit path (no modal, exit code 0). Re-entrant calls are ignored while the
-    // first shutdown runs; a watchdog enforces the 11s hard cap even if the main loop is wedged.
     pub fn request_quit(self: &Arc<Self>, app: &AppHandle<Wry>, kernel: &Arc<KernelManager>) {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
@@ -94,7 +86,6 @@ pub fn handle_run_event(
         RunEvent::Reopen { .. } if !quit.has_started() => {
             window::reopen_or_focus(app);
         }
-        // Last resort for Dock Quit / OS logout paths that bypass `ExitRequested`.
         RunEvent::Exit if !quit.has_started() => {
             QUITTING.store(true, Ordering::SeqCst);
             release_microphone(app);
@@ -104,10 +95,6 @@ pub fn handle_run_event(
     }
 }
 
-// macOS red-button close hides the window so the WebView (and renderer-resident notification
-// controller) stays alive in the Dock; Windows/Linux close the last window into the quit flow.
-// Both release any live microphone stream first; the macOS hide path also emits `idle` so the
-// surviving renderer voice controller resets instead of staying stuck in `recording`.
 #[cfg(target_os = "macos")]
 pub fn handle_window_event(window: &Window<Wry>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {

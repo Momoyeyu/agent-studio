@@ -117,8 +117,6 @@ const wrapDelimited = (
   next: close + delim.length,
 })
 
-// Reference chips are never matched here: only explicit `contentEditable` islands carry chip
-// semantics, so hand-typed `@worker` / `@src/main.ts` stays plain text.
 const tryLinkToken = (text: string, i: number): InlineToken | null => {
   if (text[i] !== '[' || text[i - 1] === '!') return null
   const closeBracket = text.indexOf('](', i + 1)
@@ -162,7 +160,6 @@ const tryInlineToken = (text: string, i: number): InlineToken | null => {
   return null
 }
 
-// Lossless inline segmentation: concatenating segment.text always reproduces the source string.
 export const tokenizeComposerInline = (text: string): ComposerInlineSegment[] => {
   const segments: ComposerInlineSegment[] = []
   let plainStart = 0

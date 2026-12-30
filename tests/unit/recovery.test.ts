@@ -129,9 +129,7 @@ afterEach(() => {
   for (const db of openDbs.splice(0)) {
     try {
       db.close()
-    } catch {
-      // Already closed by the test.
-    }
+    } catch {}
   }
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })

@@ -169,7 +169,12 @@ describe('cold-start orphaned pending messages (D3)', () => {
 
       const expected = previousRows.map((message) =>
         orphaned.some((orphan) => orphan.id === message.id)
-          ? { ...message, delivery: 'failed', delivered_at: null }
+          ? {
+              ...message,
+              delivery: 'failed',
+              delivered_at: null,
+              delivery_reason: 'kernel_restart',
+            }
           : message
       )
       const first = await boot()
@@ -181,7 +186,6 @@ describe('cold-start orphaned pending messages (D3)', () => {
           first.db.listMessages(node.task_id, node.id).find((m) => m.id === notice.id)?.delivery
         ).toBe('pending')
 
-        // Use the real headless screen/readiness and K13 predicate with an otherwise idle node.
         first.db.updateNode(node.id, { status: 'idle' })
         const now = Date.now()
         const cols = 60
@@ -251,7 +255,12 @@ describe('cold-start orphaned pending messages (D3)', () => {
       try {
         expect(second.db.listMessages(node.task_id, node.id)).toEqual([
           ...expected,
-          { ...sameGeneration, delivery: 'failed', delivered_at: null },
+          {
+            ...sameGeneration,
+            delivery: 'failed',
+            delivered_at: null,
+            delivery_reason: 'kernel_restart',
+          },
         ])
         expect(getPendingHandoff(second.db, node.id)).toEqual(pendingHandoff)
         expect(submit).not.toHaveBeenCalled()
@@ -299,7 +308,7 @@ describe('cold-start orphaned pending messages (D3)', () => {
       const kernel = await boot()
       try {
         expect(kernel.db.listMessages(node.task_id, node.id)).toEqual([
-          { ...pending, delivery: 'failed', delivered_at: null },
+          { ...pending, delivery: 'failed', delivered_at: null, delivery_reason: 'kernel_restart' },
         ])
       } finally {
         await kernel.shutdown()
@@ -404,8 +413,6 @@ describe('shutdown and crash recovery snapshot integrity (P1-6)', () => {
     vi.spyOn(kernel.pty, 'captureShutdownRecoverySnapshot').mockReturnValue([
       makeRecoveryEntry(node, projectId),
     ])
-    // Even if something mutates nodes.session_id while PTYs tear down, shutdown must not copy
-    // post-teardown guesses back into recovery_entries.
     vi.spyOn(kernel.pty, 'stopAll').mockImplementation(async () => {
       kernel.db.updateNode(node.id, { session_id: 'sess-mutated-on-exit', status: 'stopped' })
     })
@@ -445,7 +452,6 @@ describe('shutdown and crash recovery snapshot integrity (P1-6)', () => {
     seed.replaceRecoveryEntries([makeRecoveryEntry(nodeA, projectId)])
     seed.close()
 
-    // Boot-time resetActiveStatuses runs captureCrashRecoverySnapshot before marking nodes stopped.
     const db = new StudioDb(dbPath, { resetActiveStatuses: true })
     dbs.push(db)
     expect(db.getRecoveryEntry(nodeA.id)).toMatchObject({
@@ -562,7 +568,6 @@ describe('detected_model stickiness cleanup & brand-scoped env (P1-7)', () => {
     await service.setNodeSession('t-1', node.id, null, false)
     expect(db.getNode(node.id)?.session_id).toBeNull()
 
-    // Live /clear switch: model detected in sess-live-1 must not stick to sess-live-2.
     const liveNode = {
       nodeId: node.id,
       startedAt: Date.now() - 60_000,

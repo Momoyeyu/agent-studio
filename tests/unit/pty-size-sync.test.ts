@@ -187,7 +187,6 @@ describe('PtyManager size reconciliation', () => {
     pty.resize(node.id, 100, 30)
     await pty.start(node.id)
     pty.resize(node.id, 150, 40)
-    // Simulate the PTY drifting out of sync (e.g. missed resize while detached).
     const liveNode = pty.liveNodes.get(node.id)
     expect(liveNode).toBeDefined()
     if (!liveNode) return
@@ -326,7 +325,6 @@ describe('PtyManager size reconciliation', () => {
       procs.get(peer.id)?.resize.mockClear()
       onTerminalResize.mockClear()
 
-      // Transient foreground frames resize only the foreground PTY and leave no background timer.
       for (const cols of [130, 123, 130]) {
         pty.resize(node.id, cols, 36, false)
         vi.advanceTimersByTime(40)
@@ -337,7 +335,6 @@ describe('PtyManager size reconciliation', () => {
       expect(procs.get(peer.id)?.resize).not.toHaveBeenCalled()
       expect(vi.getTimerCount()).toBe(0)
 
-      // Settled foreground report converges background cols once, preserving each node's rows.
       pty.resize(node.id, 130, 36, true)
       expect(peerLive.cols).toBe(70)
       vi.advanceTimersByTime(250)
@@ -350,7 +347,6 @@ describe('PtyManager size reconciliation', () => {
       expect(peerLive.headless.rows).toBe(30)
       expect(procs.get(peer.id)?.resize).toHaveBeenCalledTimes(1)
       expect(procs.get(peer.id)?.resize).toHaveBeenLastCalledWith(130, 30)
-      // Background convergence must not notify resize listeners or re-enter viewport sync.
       expect(onTerminalResize).toHaveBeenCalledTimes(4)
       expect(onTerminalResize).toHaveBeenLastCalledWith(node.id, 130, 36)
       expect(onTerminalResize.mock.calls.filter((call) => call[0] === peer.id)).toEqual([])
@@ -359,7 +355,6 @@ describe('PtyManager size reconciliation', () => {
       vi.useRealTimers()
     }
 
-    // New spawns inherit the foreground's last-known grid (130x36), never a background node's rows.
     await pty.start(third.id)
     expect(procs.get(third.id)?.cols).toBe(130)
     expect(procs.get(third.id)?.rows).toBe(36)

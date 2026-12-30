@@ -62,7 +62,6 @@ export const subscribeToStudio = (
 ): (() => void) => {
   const { onReady, onError, onBootId, onReconnectHydrated } = callbacks
   let disposed = false
-  // Overlapping initial/reconnect hydrations: only the newest request may apply its results.
   let hydrateSeq = 0
   const unsubscribe = api.onEvent((event) => {
     dispatchStudioEvent(collections, event, handlers)
@@ -112,7 +111,6 @@ export const subscribeToStudio = (
       })
   }
   hydrate(false)
-  // Direct-WS reconnect re-pulls snapshot + recovery with the same revision guards.
   const unsubscribeReconnect = onKernelReconnect(() => hydrate(true))
   const unbindPresetRefresh = bindPresetRefreshSink({
     captureToken: () => collections.revisions.presets,

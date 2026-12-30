@@ -30,7 +30,6 @@ const finiteNumber = (value: unknown): number | null => {
   return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : null
 }
 
-/** Agents may only read their own history; the desktop may read any node of the task. */
 const resolveHistoryNode = (
   ctx: CallerContext,
   body: RpcBody,
@@ -46,7 +45,6 @@ const resolveHistoryNode = (
   return { task, node }
 }
 
-/** Regular files only: a symlinked sibling could point anywhere, so it is never offered. */
 const regularFile = (path: string): string | null => {
   try {
     return lstatSync(path).isFile() ? path : null
@@ -55,7 +53,6 @@ const regularFile = (path: string): string | null => {
   }
 }
 
-/** `<stamp>-<node id>` plus the optional random suffix that `mkdtemp` appends. */
 const isArtifactDirOf = (name: string, nodeId: string): boolean => {
   const stamp = /^\d{8}T\d{6}Z-/.exec(name)?.[0]
   if (!stamp) return false
@@ -64,11 +61,6 @@ const isArtifactDirOf = (name: string, nodeId: string): boolean => {
   return rest.startsWith(`${nodeId}-`) && /^[A-Za-z0-9]+$/.test(rest.slice(nodeId.length + 1))
 }
 
-/**
- * Accepts only `<task storage>/handoffs/<stamp>-<node id>-<suffix>/handoff.md` as the kernel wrote
- * it. Neither the file nor its directory may be a symlink swapped in later, and the parent is
- * compared by canonical key, so Windows separators and drive-letter case cannot split one path.
- */
 const validateHandoffBrief = (task: Task, nodeId: string, file: string | null): string | null => {
   if (!file || !isAbsolute(file) || basename(file) !== 'handoff.md') return null
   try {
@@ -143,7 +135,6 @@ export const sessionHistoryRoutes: Record<string, RpcHandler> = {
       entries: page.entries,
       next_before_seq: page.nextBeforeSeq,
     }
-    // Only the desktop's first page carries eligibility; it checks the latest segment alone.
     if (ctx.isMaster && beforeSeq === null) {
       result.return_eligibility = getHandoffReturnEligibility(service, node)
     }

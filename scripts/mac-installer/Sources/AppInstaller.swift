@@ -2,7 +2,6 @@ import AppKit
 import Darwin
 import Foundation
 
-/// Immutable description of what this installer bundle carries and where it installs.
 struct InstallerConfiguration {
   let productName: String
   let bundleIdentifier: String
@@ -30,8 +29,6 @@ struct InstallerConfiguration {
   }
 }
 
-/// Advisory `flock` guard keyed by target bundle id so two copies of the same installer
-/// cannot race on `/Applications`, while Stable and Beta installers stay independent.
 final class SingleInstanceLock {
   private var descriptor: Int32 = -1
 
@@ -60,7 +57,6 @@ final class SingleInstanceLock {
   deinit { release() }
 }
 
-/// Transactional install into `/Applications` with same-volume staging and rollback.
 final class AppInstaller {
   let configuration: InstallerConfiguration
   private let fileManager = FileManager.default
@@ -119,8 +115,6 @@ final class AppInstaller {
     return layout.target
   }
 
-  /// Launches the freshly installed app via LaunchServices (clean login environment, no
-  /// installer env leakage) and schedules a background eject of the source DMG.
   func finishAndLaunch(installedApp: URL) {
     let openConfiguration = NSWorkspace.OpenConfiguration()
     openConfiguration.activates = true
@@ -185,8 +179,6 @@ final class AppInstaller {
     }
   }
 
-  /// When launched from a mounted read-only DMG under `/Volumes/`, detach that volume in a
-  /// detached helper after this process exits. Never forces unmount.
   private func ejectSourceVolumeIfNeeded() {
     let bundlePath = Bundle.main.bundleURL.resolvingSymlinksInPath().path
     guard bundlePath.hasPrefix("/Volumes/") else { return }

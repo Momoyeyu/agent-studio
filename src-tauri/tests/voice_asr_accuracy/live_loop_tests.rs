@@ -67,7 +67,7 @@ fn recording_engine_counts_attempts_skips_completions_and_delegates_nonblocking(
     assert_eq!(s.partial_completed, 1);
     assert_eq!(s.last_partial_decoded_samples, 8000);
     assert_eq!(s.final_calls, 1);
-    assert!(s.partial_decode_ms_sum < 5); // non-blocking inner calls did not block on sleep
+    assert!(s.partial_decode_ms_sum < 5);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn immediate_stop_mode_uses_sample_limit_without_700ms_pre_stop_sleep() {
         0,
         LiveLoopOptions {
             pace: Duration::ZERO,
-            feed_limit_samples: Some(32_000), // exactly 2 s of audio
+            feed_limit_samples: Some(32_000),
             wait_min_partial_decodes: 0,
             extra_wait_after_feed_ms: 0,
             max_wait_ms: 3_000,

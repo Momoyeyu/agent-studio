@@ -107,7 +107,7 @@ const createHarness = (
   return { transport, requests, fetchFn, timers, runNextTimer }
 }
 
-describe('kernel HTTP RPC mapping (74 methods)', () => {
+describe('kernel HTTP RPC mapping (77 methods)', () => {
   it('maps every HTTP member to its exact Kernel route and payload keys', async () => {
     const { transport, requests } = createHarness({ responder: () => ({ ok: true }) })
     const api = transport.api
@@ -293,6 +293,14 @@ describe('kernel HTTP RPC mapping (74 methods)', () => {
         { task_id: 't1', targets: ['n1'], body: 'hi' },
       ],
       [
+        'listUnconfirmedMessages',
+        () => api.listUnconfirmedMessages({ nodeId: 'n1' }),
+        'message.unconfirmed',
+        { nodeId: 'n1' },
+      ],
+      ['resendMessage', () => api.resendMessage('m1'), 'message.resend', { messageId: 'm1' }],
+      ['dismissMessage', () => api.dismissMessage('m1'), 'message.dismiss', { messageId: 'm1' }],
+      [
         'interruptNode',
         () => api.interruptNode('t1', 'n1'),
         'node.interrupt',
@@ -418,7 +426,7 @@ describe('kernel HTTP RPC mapping (74 methods)', () => {
         { request_id: 'req-1' },
       ],
     ]
-    expect(cases).toHaveLength(74)
+    expect(cases).toHaveLength(77)
     for (const [label, invoke, route, body] of cases) {
       requests.length = 0
       await invoke()
@@ -617,7 +625,6 @@ describe('kernel WebSocket client', () => {
     const { transport, requests } = createHarness()
     const ws = FakeWebSocket.instances[0]
     ws?.open()
-    // Raw length ~200 KiB (< 1 MiB), but each ESC expands to 6 chars in JSON (~1.2 MiB frame).
     const escapeHeavy = '\u001b'.repeat(200 * 1024)
     await transport.api.terminalInput('n-1', escapeHeavy)
     expect(ws?.sent.filter((frame) => frame.includes('terminal_input'))).toHaveLength(0)
@@ -639,7 +646,6 @@ describe('kernel WebSocket client', () => {
     const second = FakeWebSocket.instances[1]
     second?.open()
 
-    // Calling connect() while open closes the prior socket without scheduling a stray reconnect.
     transport.connect()
     expect(second?.closed).toBe(true)
     expect(timers.size).toBe(0)
@@ -668,7 +674,6 @@ describe('kernel WebSocket client', () => {
     })
     expect(onReconnect).toHaveBeenCalledTimes(1)
 
-    // Stale socket close after replacement must not schedule another reconnect.
     first?.onclose?.()
     expect(timers.size).toBe(0)
     transport.dispose()
@@ -721,7 +726,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 18 host members into the exact 96-member AgentStudioBridge surface', () => {
+  it('composes with the 18 host members into the exact 99-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -764,7 +769,7 @@ describe('kernel WebSocket client', () => {
       onVoiceState: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(96)
+    expect(Object.keys(composed)).toHaveLength(99)
     transport.dispose()
   })
 })

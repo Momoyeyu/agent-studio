@@ -36,8 +36,6 @@ const readSessionPromptSample = (file: string, brand: string): string[] => {
     )
     if (size <= PROMPT_SAMPLE_HEAD_BYTES) return headPrompts
 
-    // Resumed sessions carry their opening prompts in the head and the latest recovery / user
-    // prompt in the tail; sample both so either end can prove ownership.
     const tailLen = Math.min(size - PROMPT_SAMPLE_HEAD_BYTES, PROMPT_SAMPLE_TAIL_BYTES)
     const tailBuf = Buffer.alloc(tailLen)
     const tailRead = readSync(fd, tailBuf, 0, tailLen, size - tailLen)
@@ -183,8 +181,6 @@ export interface GlobProbeContext {
   hooks: SessionProbeHooks
 }
 
-// Returns 'deferred' when candidates were held back for same-cwd peers, 'emitted' on a new
-// capture, or 'none' when nothing new was accepted.
 export const scanGlobSessionFiles = (
   ctx: GlobProbeContext,
   fresh: boolean
@@ -236,8 +232,6 @@ const evaluateCandidate = (
     lineageMatch = match
   }
 
-  // Allow a 2s skew because CLIs often flush the outgoing transcript right after
-  // creating the new session file on /clear or /resume.
   if (hooks.isStaleCandidate(id, mtimeMs)) {
     ctx.seenFiles.set(file, mtimeMs)
     return false
@@ -313,8 +307,6 @@ const collectAcceptedFiles = (ctx: GlobProbeContext, fresh: boolean) => {
     }
     const { id } = inspected
     const captured = ctx.getCaptured()
-    // Codex keeps the logical thread_id across `codex resume` while writing a new rollout file;
-    // track the newest rollout as the bound file rather than treating the thread as unavailable.
     if (
       brand === 'codex' &&
       captured &&

@@ -43,9 +43,7 @@ const readKimiCodeIndexEntries = (
             workDir: normalizePathKey(parsed.workDir),
           })
         }
-      } catch {
-        // Skip malformed trailing line during concurrent writes.
-      }
+      } catch {}
     }
     return out
   } catch {
@@ -77,7 +75,6 @@ export const readKimiSessionDirAndCwd = (file: string): { id: string; cwd: strin
   return { id: resolvedId, cwd: resolvedCwd }
 }
 
-// Kimi Code 2.9+ records sessions in session_index.jsonl with an exact workDir.
 export const probeKimiIndex = (
   files: string[],
   seenIds: Set<string>,

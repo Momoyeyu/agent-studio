@@ -24,8 +24,6 @@ import { StudioRpcError, userTypingError } from './rpc-error.ts'
 const SETTLE_POLL_MS = 60
 const UNKNOWN_CLI_SETTLE_MS = 500
 const CONDITIONAL_STOP_RETRY_MS = 1500
-// A just-submitted turn may not have painted its busy frame yet: wait briefly for explicit busy
-// evidence before sending Ctrl-S (longer) or Esc (shorter, so finished fast turns get no Esc).
 export const RECENT_SUBMIT_BUSY_MS = 800
 const FAST_TURN_GRACE_MS = 200
 
@@ -41,8 +39,6 @@ export interface SubmitPromptOutcome {
   delivery: 'delivered' | 'queued'
   action?: UrgentAction
   reason?: QueuedReason
-  // True once bytes reached the PTY (native CLI queue fallback or unsubmitted paste before a
-  // dialog), so Studio must not blindly re-defer and duplicate the prompt.
   written?: boolean
 }
 
@@ -209,15 +205,11 @@ const steerBusy = async (
   let steered = false
   const result = await writeUrgentPrompt(liveNode, text, options, async (screen) => {
     let state = screen
-    // Full-screen TUIs can drop the spinner for a frame while redrawing (e.g. Kimi switching
-    // from its moon spinner to "Working for Ns"); re-check briefly before downgrading to Enter.
     if (needsExplicitBusy && !state.busy && liveNode.status === 'running') {
       state = await waitForBusyEvidence(live, liveNode, 300)
       if (state.blocker) return ''
     }
     if (!isLive(live, liveNode)) return ''
-    // Non-Enter steer chords (e.g. Ctrl-S) require explicit busy evidence so the TUI is
-    // definitely in raw mode (no IXON XOFF risk) and still mid-turn.
     steered = needsExplicitBusy ? state.busy : isBusyState(liveNode, state)
     return steered ? steerKeys : '\r'
   })
@@ -248,8 +240,6 @@ const interruptThenSubmit = async (
   const stoppedBy = await stopTurn()
   if (stoppedBy) return stoppedBy
   let settled = await waitForSettled(live, liveNode, timeoutMs)
-  // A first Esc may only dismiss an autocomplete popup, overlay, or shell mode while the turn keeps
-  // running. Retry once only if the screen is busy right now, never against an idle prompt.
   if (settled === 'busy' && capability.stop_keys.length === 1) {
     const current = await writer.settledScreenState()
     if (current.blocker) return blockedOutcome(options, current.blocker)
@@ -265,8 +255,6 @@ const interruptThenSubmit = async (
   if (settled === 'ready' || settled === 'timeout') {
     return submitNow(liveNode, text, options, markSubmitted, 'interrupted')
   }
-  // Turn did not stop within the bounded wait: hand the message to the CLI's own queue so it is
-  // never lost, and report queued/still_busy instead of claiming a successful interrupt.
   const fallback = await writeUrgentPrompt(liveNode, text, { ...options, verifySubmit: false })
   if (fallback.blockedBy) return mapBlockedSubmit(options, fallback)
   markSubmitted()
@@ -384,8 +372,6 @@ export const interruptLiveNode = async (
   const liveNode = host.live.get(nodeId)
   if (!liveNode || liveNode.userStopped) return 'not_running'
   liveNode.writer.preemptWaits()
-  // Esc stops the running turn but keeps composer text, so draft/typing tracking stays intact
-  // (clearing userTyping here would let queued prompts overwrite a half-typed draft like `/mod`).
   const outcome = await liveNode.writer.interrupt({
     assumeBusy: () => isRecentlySubmitted(liveNode),
     hasRunningTurn: () => liveNode.status === 'running' && liveNode.lastSubmitAt > 0,

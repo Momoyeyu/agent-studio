@@ -21,9 +21,6 @@ const useSettingsShortcuts = (
   const wasSettingsOpenRef = useRef(false)
   useEffect(() => api.onOpenSettings(() => toggleSettings()), [toggleSettings])
 
-  // xterm's helper textarea stops keydown propagation in bubble phase; intercept Cmd/Ctrl+, in capture phase.
-  // On macOS the native menu owns Cmd+, and emits `host://open-settings`, so only Cmd+, is skipped here
-  // (Ctrl+, stays captured); Windows/Linux capture both.
   useEffect(() => {
     const deferCmdToNativeMenu = shouldDeferSettingsShortcutToNativeMenu(
       getHostBridgeOrNull()?.platform
@@ -39,9 +36,6 @@ const useSettingsShortcuts = (
     return () => window.removeEventListener('keydown', onKeyDownCapture, true)
   }, [settingsOpen, toggleSettings])
 
-  // Attached only while Settings is open so no global listeners linger. `requestCloseSettings` changes
-  // identity when the form dirty flag flips (e.g. first IME keystroke), so read it via ref and keep the
-  // tracker alive across dirty toggles.
   const requestCloseRef = useRef(requestCloseSettings)
   requestCloseRef.current = requestCloseSettings
   useEffect(() => {

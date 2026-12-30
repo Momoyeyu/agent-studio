@@ -10,8 +10,6 @@ import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { RecoveryManager } from '../../src/kernel/recovery.ts'
 import type { AgentNode, NodeStatus, ResolvedLaunch } from '../../src/shared/types.ts'
 
-// Synthetic UUIDs only: reproduces the three cross-task / cross-project session misbinding waves
-// from the CUA forensic report without embedding any real transcript ids.
 const S_VOXT = '11111111-1111-4111-8111-111111111111'
 const S_CUA_TRUE = '22222222-2222-4222-8222-222222222222'
 const S_RELEASE = '33333333-3333-4333-8333-333333333333'
@@ -189,8 +187,6 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
   it('Wave 1: unbound node on cold restore never steals a sibling fresh transcript by mtime across tasks/projects', async () => {
     const h = setupHarness()
 
-    // Voxt (Project A / Task A) and CUA (Project B / Task B) share the exact same cwd. Voxt's
-    // pre-crash CLI had not flushed its first line yet, so both are queued with session_id=null.
     const pVoxt = h.addProjectTask('p-research', 't-voxt', 'n-voxt-root', h.cwd, {
       status: 'running' as NodeStatus,
     })
@@ -236,16 +232,13 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
     ])
     h.db.resetActiveStatuses()
 
-    // CUA restores while Voxt is still queued in recovery_entries (live/provisional maps empty).
     const cold = h.makePty()
     await cold.pty.start('n-cua-root')
-    // Voxt's pre-crash CLI flushes its first transcript line only now, after CUA's snapshot.
     h.writeTranscript(S_VOXT, 'voxt research prompt')
     cold.pty.flushSessionCapture('n-cua-root')
     expect(h.db.getNode('n-cua-root')?.session_id).not.toBe(S_VOXT)
     expect(cold.spawned.get('n-cua-root')?.args).not.toContain(S_VOXT)
 
-    // Even after the full recovery wave, CUA must bind only its own session, never Voxt's.
     const recovery = new RecoveryManager(h.db, cold.pty, () => undefined, {
       concurrency: 4,
       staggerMs: 0,
@@ -272,7 +265,6 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
     h.addProjectTask('p-b', 't-intruder', 'n-intruder', h.cwd, { session_id: null })
     h.db.close()
 
-    // Simulate a polluted pre-fix DB: drop unique indexes and insert a dangling open duplicate.
     const legacy = new DatabaseSync(dbPath)
     legacy.exec('DROP INDEX IF EXISTS idx_node_session_segments_open_session_unique')
     legacy.exec('DROP INDEX IF EXISTS idx_nodes_active_session_unique')
@@ -295,7 +287,6 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
     expect(openOwner.node_id).toBe('n-owner')
     expect(migrated.getNode('n-owner')?.session_id).toBe(S_WAVE2)
 
-    // Reopening is idempotent; explicit claim of another node's session is refused.
     const claim = claimNodeSession(migrated, 'n-intruder', S_WAVE2)
     expect(claim).toMatchObject({ ok: false, reason: 'claimed', holder: { id: 'n-owner' } })
     expect(openSegmentCount(migrated, S_WAVE2)).toBe(1)
@@ -307,15 +298,12 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
     const pCua = h.addProjectTask('p-cua', 't-cua', 'n-cua-worker', h.cwd, { session_id: null })
     h.writeTranscript(S_RELEASE, 'release engineering private context')
 
-    // Release-Eng legitimately captures S_RELEASE first (persists owner fingerprint + open segment).
     const first = h.makePty()
     await first.pty.start('n-release-eng')
     first.pty.flushSessionCapture('n-release-eng')
     await first.pty.stop('n-release-eng')
     expect(h.db.getNode('n-release-eng')?.session_id).toBe(S_RELEASE)
 
-    // Pollute the CUA worker exactly as in the 21:25 wave: nodes.session_id, recovery_entries,
-    // and its own historical segment all point at S_RELEASE.
     h.db.db.prepare('UPDATE nodes SET session_id = ? WHERE id = ?').run(S_RELEASE, 'n-cua-worker')
     h.db.db
       .prepare('UPDATE node_session_segments SET ended_at = 1, session_id = ? WHERE node_id = ?')
@@ -363,7 +351,6 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
     h.addProjectTask('p-voxt', 't-voxt', 'n-lost', h.cwd, { session_id: S_LOST })
     h.addProjectTask('p-voxt', 't-voxt-fresh', 'n-fresh', h.cwd, { session_id: null })
 
-    // n-lost previously captured a real transcript on disk, then the file was moved/lost.
     const lostFile = h.writeTranscript(S_LOST, 'captured voxt turn')
     const first = h.makePty()
     await first.pty.start('n-lost')
@@ -380,8 +367,6 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
     expect(h.db.getNode('n-lost')?.status).toBe('stopped')
     expect(sessionIssueOf(h.db, 'n-lost')).toBe('missing_transcript')
 
-    // A pinned fresh UUID that never materialized on disk (stopped before first write) is NOT
-    // a lost session: it still starts with --session-id <same uuid>.
     h.db.updateNode('n-fresh', { session_id: S_UNMATERIALIZED })
     await cold.pty.start('n-fresh')
     const freshArgs = cold.spawned.get('n-fresh')?.args ?? []
@@ -397,12 +382,9 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
     h.addProjectTask('p-b', 't-victim', 'n-victim', h.cwd, { session_id: null })
     h.addProjectTask('p-c', 't-third', 'n-third', h.cwd, { session_id: S_RELEASE })
 
-    // Legacy polluted DB: n-thief holds S_CUA_TRUE and registered the earliest surviving segment;
-    // n-victim also points at S_CUA_TRUE (stopped) with a later segment.
     h.db.db
       .prepare('UPDATE nodes SET session_id = ?, status = ? WHERE id = ?')
       .run(S_CUA_TRUE, 'stopped', 'n-victim')
-    // Close the thief's open segment so the partial unique index admits the polluted late segment.
     h.db.db
       .prepare('UPDATE node_session_segments SET ended_at = started_at WHERE node_id = ?')
       .run('n-thief')
@@ -425,8 +407,6 @@ describe('CUA cross-task / cross-project session isolation (3-wave replay)', () 
       session_issue: 'owner_conflict',
     })
 
-    // Even if the thief later stops and an unrelated sibling transcript has a newer mtime,
-    // the blocked victim never turns unbound and adopts S_RELEASE.
     cold.pty.flushSessionCapture('n-victim')
     expect(h.db.getNode('n-victim')?.session_id).toBe(S_CUA_TRUE)
     expect(h.db.getNode('n-third')?.session_id).toBe(S_RELEASE)

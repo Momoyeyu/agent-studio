@@ -89,7 +89,6 @@ export const useHandoffForm = ({
 }) => {
   const sourcePresetId = effectivePresetId(node)
   const fallbackPreset = pickHandoffPresetId(presets, sourcePresetId)
-  // Like the kernel, the same preset inherits effort and swarm; another starts from defaults.
   const nativeBaseline = (id: string) =>
     id === sourcePresetId ? nativeDraftOf(node) : DEFAULT_NATIVE_DRAFT
   const [presetId, setPresetId] = useState(fallbackPreset)

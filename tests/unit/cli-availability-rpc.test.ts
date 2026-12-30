@@ -110,7 +110,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     expect(claude1).toMatchObject({ installed: false, install_hint: CLI_INSTALL_HINTS.claude })
     expect(list1.find((p) => p.id === 'node-fake')?.installed).toBe(true)
 
-    // Installing into a directory only visible after forced login PATH re-discovery.
     writeFakeCli(refreshedBin, 'claude')
     const emitPresets = vi.spyOn(kernel.service.emit, 'presetsAvailability')
     const stale = (await rpcRaw('preset.list')).body.data as CommandPreset[]
@@ -168,7 +167,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
       preset_id: 'ok-cli',
     })
     const before = kernel.db.listNodes(task.id).length
-    // Message/command mentions "permissions" and "token": must stay HTTP 400, never 401.
     const badRecruit = await rpcRaw('node.recruit', {
       task_id: task.id,
       parent_id: root.id,
@@ -183,7 +181,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     })
     expect(kernel.db.listNodes(task.id)).toHaveLength(before)
 
-    // start:false creates a stopped node; startNode/restartNode then refuse with the same code.
     const stopped = await kernel.service.recruit(
       { task_id: task.id, parent_id: root.id, name: 'later', preset_id: 'claude', start: false },
       root.id
@@ -204,7 +201,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     })
     expect(kernel.db.getNode(stopped.id)?.status).toBe('stopped')
 
-    // Installed CLI still starts normally (zero regression), including right after install.
     const okRecruit = await rpcRaw('node.recruit', {
       task_id: task.id,
       parent_id: root.id,
@@ -221,7 +217,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     })
     expect(nowInstalled.status).toBe(200)
 
-    // `recruit --no-start --brief` auto-starts via the brief: must fail up-front, no orphan node.
     const briefRecruit = await rpcRaw('node.recruit', {
       task_id: task.id,
       parent_id: root.id,
@@ -234,7 +229,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     expect(briefRecruit.body).toMatchObject({ code: CLI_NOT_INSTALLED_CODE })
     expect(kernel.db.listNodes(task.id).some((n) => n.name === 'briefed')).toBe(false)
 
-    // Relative `startup_command` is resolved against the recruit's own `--cwd`, not the parent's.
     const otherDir = realpathSync(makeDir('studio-cli-rpc-other-'))
     writeFakeCli(otherDir, 'local-agent')
     const relRecruit = await rpcRaw('node.recruit', {
@@ -360,7 +354,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
       expect(last?.every((p) => typeof p.installed === 'boolean')).toBe(true)
     })
 
-    // Editing an existing alias's command during a forced refresh also converges to the new state.
     kernel.service.upsertPreset({
       id: 'editable',
       base_preset_id: 'kimi',
@@ -413,7 +406,6 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     })
     expect(kernel.pty.isLive(root.id)).toBe(true)
 
-    // Simulate uninstalling the CLI while the node is running.
     rmSync(exe)
     const stopSpy = vi.spyOn(kernel.pty, 'stop')
     await expect(kernel.service.restartNode(task.id, root.id)).rejects.toMatchObject({

@@ -92,7 +92,6 @@ describe('llm provider store', () => {
       })
       expect(getLlmProviderConfig(db).api_key).toBe(SECRET)
 
-      // Omitted api_key keeps the stored secret; model-only patch leaves base_url untouched.
       const kept = updateLlmProviderConfig(db, { model: 'gpt-4o-mini-2' })
       expect(kept.has_api_key).toBe(true)
       expect(kept.base_url).toBe('https://api.openai.com/v1')
@@ -104,7 +103,6 @@ describe('llm provider store', () => {
       expect(cleared.configured).toBe(false)
       expect(getLlmProviderConfig(db).api_key).toBe('')
 
-      // Loopback counts as configured without a key; '' clears the endpoint.
       const local = updateLlmProviderConfig(db, { base_url: 'http://127.0.0.1:11434/v1' })
       expect(local).toMatchObject({ endpoint_kind: 'loopback', configured: true })
       const wiped = updateLlmProviderConfig(db, { base_url: '' })

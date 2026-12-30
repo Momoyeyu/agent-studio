@@ -14,7 +14,6 @@ export interface OrgTreeIndex {
 const isSameNodeList = (a: AgentNode[] | undefined, b: AgentNode[]): a is AgentNode[] =>
   Boolean(a && a.length === b.length && a.every((node, index) => node === b[index]))
 
-// Reuse unchanged child lists so memoized OrgTreeNode rows skip rendering when a sibling's status flips.
 export const buildOrgTreeIndex = (
   nodes: AgentNode[],
   rootNodeId: string | undefined,

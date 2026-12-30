@@ -115,7 +115,6 @@ pub struct VoiceStateEvent {
     pub status: VoiceStatus,
     pub elapsed_ms: u64,
     pub level: f32,
-    // Provisional live transcript while `recording`; always empty on transcribing, idle, or error.
     pub partial_text: String,
     pub cap_reached: bool,
     pub error: Option<VoiceError>,
@@ -135,8 +134,6 @@ impl VoiceStateEvent {
     }
 }
 
-// Single source of truth for offline ASR model layout and decode parameters; swapping SenseVoice
-// for another offline recognizer only touches this struct and `voice/engine.rs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceModelConfig {
     pub model_dir: PathBuf,
@@ -184,10 +181,6 @@ impl VoiceModelConfig {
         self.model_dir.join(&self.vad_file)
     }
 
-    // Preflighted before opening the mic so a missing bundle fails fast as `model-missing`
-    // instead of recording audio that can never be decoded. `vad_path()` is deliberately not
-    // required: a missing or corrupt VAD model degrades to the energy gate instead of failing
-    // voice input.
     pub fn check_files(&self) -> Result<(), VoiceError> {
         for path in [self.model_path(), self.tokens_path()] {
             if !path.is_file() {

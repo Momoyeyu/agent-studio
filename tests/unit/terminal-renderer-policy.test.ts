@@ -40,10 +40,8 @@ describe('createRendererCircuitBreaker', () => {
     expect(breaker.recordFailure(T0 + 30_000)).toBe(true)
     expect(breaker.canAttempt(T0 + 30_001)).toBe(false)
     expect(breaker.canAttempt(T0 + 329_999)).toBe(false)
-    // Extra failures while open neither extend the cooldown nor grow state.
     expect(breaker.recordFailure(T0 + 100_000)).toBe(true)
     expect(breaker.canAttempt(T0 + 330_000)).toBe(true)
-    // After cooldown the window starts fresh.
     expect(breaker.recordFailure(T0 + 330_000)).toBe(false)
     expect(breaker.canAttempt(T0 + 330_001)).toBe(true)
   })

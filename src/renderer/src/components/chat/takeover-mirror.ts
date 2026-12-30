@@ -4,8 +4,6 @@ import { syncTerminalBootId, takeNewChunkText } from '../terminal-write-batch.ts
 
 type Output = Extract<StudioEvent, { type: 'terminal' }>
 
-// Native PTY rows must stay fixed for cursor-addressed TUIs. Follow the last painted row,
-// including a trailing input line, rather than the unused bottom of the terminal grid.
 export const takeoverContentRows = (buffer: IBuffer, rows: number): number => {
   const cursor = buffer.baseY + buffer.cursorY - buffer.viewportY
   for (let row = rows - 1; row >= 0; row--) {
@@ -34,8 +32,6 @@ export const followTakeoverOutput = (term: Terminal, scroller: HTMLElement) => {
   }
 }
 
-// History and real-time output overlap while the snapshot is in flight. Use the same
-// monotonic character offsets as the main terminal, including on a kernel restart.
 export const createTakeoverOutput = (write: (data: string) => void) => {
   const offsets = { bootId: null as string | null, consumedCharOffset: 0, queuedEndOffset: 0 }
   let pending: Output[] | null = []

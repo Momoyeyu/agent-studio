@@ -122,8 +122,6 @@ describe('reports scope and overlay layout', () => {
   })
 
   it('keeps TerminalView mounted and never triggers xterm fit() or terminalResize across overlay transitions', () => {
-    // Contract harness mirroring WorkspaceBody's flex row:
-    // [sidebar (276)] [stage (flex-1)] [spacer (dockedWidth while overlay)] [ReportsPanel]
     const workspaceWidth = 1600
     const sidebarWidth = 276
     const dockedWidth = REPORTS_PANEL_DEFAULT_WIDTH
@@ -176,7 +174,6 @@ describe('reports scope and overlay layout', () => {
     let resizeObserverCallbacks = 0
     let observedWidth = stageElement.clientWidth
 
-    // ResizeObserver in TerminalView fires only when the stage's DOM box actually changes.
     const checkResizeObserver = () => {
       if (stageElement.clientWidth !== observedWidth) {
         observedWidth = stageElement.clientWidth
@@ -201,18 +198,15 @@ describe('reports scope and overlay layout', () => {
     const initialStageWidth = stageElement.clientWidth
     expect(initialStageWidth).toBe(1600 - 276 - 360)
 
-    // 1. Click Maximize2: docked -> overlay (spacer preserves the 360px slot).
     reportsMode = 'overlay'
     expect(getReportsStageSpacerWidth(reportsOpen, reportsMode, dockedWidth)).toBe(360)
     checkResizeObserver()
 
-    // 2. Drag overlay wider (780 -> 1200): only the absolute overlay changes size.
     overlayWidth = 780
     checkResizeObserver()
     overlayWidth = 1200
     checkResizeObserver()
 
-    // 3. Press Esc / Minimize2: overlay -> docked 360.
     reportsMode = 'docked'
     expect(getReportsStageSpacerWidth(reportsOpen, reportsMode, dockedWidth)).toBe(0)
     checkResizeObserver()
@@ -225,8 +219,6 @@ describe('reports scope and overlay layout', () => {
     expect(terminalMounts).toBe(1)
     expect(terminalUnmounts).toBe(0)
 
-    // Sanity check: without the spacer, switching to overlay would widen the stage by 360px
-    // and fire ResizeObserver -> fit() -> terminalResize (SIGWINCH).
     const widthWithoutSpacer =
       workspaceWidth - sidebarWidth - getReportsStageSpacerWidth(false, 'overlay', dockedWidth)
     expect(widthWithoutSpacer).toBe(initialStageWidth + 360)

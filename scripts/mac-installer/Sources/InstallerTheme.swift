@@ -1,7 +1,5 @@
 import AppKit
 
-/// Palette and geometry shared with the DMG background plate. Coordinates are top-left origin
-/// (`isFlipped == true`) on a 440x500pt window so they match the design spec 1:1.
 enum InstallerTheme {
   static let windowSize = NSSize(width: 440, height: 500)
 
@@ -54,8 +52,6 @@ enum InstallerTheme {
   }
 }
 
-/// Paints the dark-glass backdrop: navy gradient, faint isometric hierarchy grid, luminous
-/// pedestal glow and the isometric plinth the app icon sits on.
 final class BackdropView: NSView {
   override var isFlipped: Bool { true }
 
@@ -155,7 +151,6 @@ final class BackdropView: NSView {
   }
 }
 
-/// Rounded pill button with hover/press feedback, keyboard focus ring and Return support.
 final class PillButton: NSButton {
   enum Style { case primary, secondary }
 

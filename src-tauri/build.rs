@@ -14,9 +14,6 @@ fn main() {
     tauri_build::build()
 }
 
-// Prevents hybrid builds where Rust (`AGENT_STUDIO_CHANNEL`) and the Tauri bundle identity
-// (`identifier`, switched via `tauri.beta.conf.json`) disagree, which would break Stable/Beta
-// data and single-instance isolation.
 fn assert_channel_matches_identifier() {
     let channel = std::env::var("AGENT_STUDIO_CHANNEL").unwrap_or_default();
     let is_beta = channel.trim().eq_ignore_ascii_case("beta");

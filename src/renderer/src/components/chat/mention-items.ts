@@ -152,10 +152,6 @@ const imageItems = (query: string, attachments: readonly MentionAttachment[]): M
   return items.slice(0, MAX_IMAGE_RESULTS).map((entry) => entry.item)
 }
 
-/**
- * Builds the unified `@` picker sections. With an empty query, folders and files are omitted (a
- * 20k-file repo has no useful "first 12"); nodes and attached images are listed immediately.
- */
 export const buildMentionSections = (query: string, sources: MentionSources): MentionSection[] => {
   const trimmed = query.trim()
   const sections: MentionSection[] = [

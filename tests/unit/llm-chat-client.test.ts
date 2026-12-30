@@ -189,13 +189,10 @@ describe('streamChatCompletion (injected fetch + fake timers)', () => {
 
     await vi.advanceTimersByTimeAsync(1000)
     manual.push(deltaFrame('答'))
-    // t=1000: idle deadline moves to 2500.
     await vi.advanceTimersByTimeAsync(1000)
     manual.push(reasoningFrame('hidden chain of thought'))
-    // t=2000: idle deadline moves to 3500.
     await vi.advanceTimersByTimeAsync(1000)
     manual.push(reasoningFrame('more hidden reasoning'))
-    // t=3000: idle deadline moves to 4500.
     await vi.advanceTimersByTimeAsync(1499)
     let settled = false
     void pending.then(() => {
@@ -730,7 +727,6 @@ describe('streamChatCompletion finish_reason capture', () => {
       expect(outcome).toMatchObject({ ok: true, text: '完整', finish_reason: reason })
     }
 
-    // Final finish_reason frame flushed at EOF without a trailing newline.
     const noNewline = createManualStream()
     noNewline.push(`${deltaFrame('完整')}${finishFrame('stop').trimEnd()}`)
     noNewline.close()

@@ -24,16 +24,12 @@ afterEach(() => {
   for (const db of dbs.splice(0)) {
     try {
       db.close()
-    } catch {
-      // already closed by the test
-    }
+    } catch {}
   }
   for (const dir of tempDirs.splice(0)) {
     try {
       execFileSync('git', ['-C', dir, 'worktree', 'prune'], { stdio: 'ignore' })
-    } catch {
-      // not a git repo
-    }
+    } catch {}
     rmSync(dir, { recursive: true, force: true })
   }
 })
@@ -66,8 +62,6 @@ const git = (cwd: string, ...args: string[]): string =>
     }
   ).trim()
 
-// Git for Windows may expand short names and return forward slashes. Compare the
-// actual directory on disk, including the expected main repository for linked worktrees.
 const expectRepoRoot = (actual: string | null | undefined, expected: string) => {
   expect(actual).toBeTruthy()
   expect(realpathSync.native(actual!)).toBe(realpathSync.native(expected))
@@ -480,7 +474,6 @@ describe('managed worktree cleanup on node/task deletion', () => {
     )
     rmSync(first.cwd, { recursive: true, force: true })
 
-    // Move the second worktree so its recorded branch is checked out elsewhere and cannot be -D'd.
     const movedDir = join(makeTempDir('studio-wt-moved-'), 'moved')
     git(repo, 'worktree', 'move', second.cwd, movedDir)
 

@@ -140,9 +140,7 @@ const modelFromJsonlTail = (
           fromCommand: brand === 'claude' && (record.type === 'user' || record.isMeta === true),
         }
       }
-    } catch {
-      // Skip partially flushed trailing line.
-    }
+    } catch {}
   }
   return null
 }
@@ -193,9 +191,6 @@ const SGR_SOURCE = `${ESC}\\[[0-?]*[ -/]*m`
 const OSC_SOURCE = `${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)`
 const DCS_SOURCE = `${ESC}[PX^_][^${ESC}]*${ESC}\\\\`
 
-// Ink full-screen repaints separate visual rows with cursor moves / erases (CSI H, K, J, A-F,
-// ?25l, ...) rather than CR/LF. Turn those into newlines while keeping SGR styling and OSC
-// hyperlinks inline so styled phrases are never split mid-sentence.
 const TUI_ROW_BREAK_RE = new RegExp(
   `${ESC}\\[[0-?]*[ -/]*[@-ln-~]|${ESC}[DEHM7-8c=><NO]|[\\u0000-\\u0007\\u000b\\u000c\\u000e-\\u001a\\u001c-\\u001f\\u007f]`,
   'g'
@@ -247,7 +242,6 @@ const shouldJoinWrapLine = (current: string, next: string): boolean => {
   )
 }
 
-// Rejoin confirmation sentences that soft-wrapped across terminal rows at spaces or hyphens.
 const unwrapSwitchLines = (text: string): string => {
   const out: string[] = []
   let joins = 0

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  CircleDashed,
   Clock,
   CornerUpRight,
   FileText,
@@ -12,6 +13,7 @@ import {
 import { useMemo } from 'react'
 import { cn } from '@/ui'
 import type { ChatDeliveryInfo, ChatOutgoingMessageInfo } from '../../../../shared/chat-types.ts'
+import type { MessageDelivery } from '../../../../shared/types.ts'
 import { formatReportTimestamp } from '../../reports-types.ts'
 import { ChatMarkdown } from './ChatMarkdown.tsx'
 import { useChatRowDisclosure } from './chat-disclosure-scope.ts'
@@ -53,7 +55,7 @@ const PeerName = ({
   )
 }
 
-const DeliveryStatusIcon = ({ delivery }: { delivery: ChatOutgoingMessageInfo['delivery'] }) => {
+const DeliveryStatusIcon = ({ delivery }: { delivery: MessageDelivery | null }) => {
   const status = outgoingDeliveryStatus(delivery)
   if (!status) return null
   return (
@@ -64,6 +66,9 @@ const DeliveryStatusIcon = ({ delivery }: { delivery: ChatOutgoingMessageInfo['d
       className="inline-flex shrink-0"
     >
       {delivery === 'pending' && <Clock size={12} className="text-faint" aria-hidden="true" />}
+      {delivery === 'unconfirmed' && (
+        <CircleDashed size={12} className="text-faint" aria-hidden="true" />
+      )}
       {delivery === 'delivered' && (
         <CheckCheck size={12} className="text-faint" aria-hidden="true" />
       )}

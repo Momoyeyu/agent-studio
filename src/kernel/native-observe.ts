@@ -8,10 +8,8 @@ import { nodePresetBrand } from './preset-resolution.ts'
 import { hasProtectedInput, type LiveNode } from './pty-types.ts'
 import type { StudioService } from './service.ts'
 
-/** A palette entry as the CLI showed it. */
 export type ObservedCommand = Pick<NativeCommandInfo, 'name' | 'argument_hint' | 'description'>
 
-/** Entries are valid only for the live process (`incarnation`) that showed them. */
 export type PaletteObservation =
   | { incarnation: number; commands: ObservedCommand[]; evidence: string[] }
   | { blocked: string; evidence: string[] }
@@ -20,7 +18,6 @@ const FIELD_CHARS = 200
 const PALETTE_ROW_RE = /^\s*(?:[❯›>▶▸•*]\s+)?(\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\s+(.+))?$/
 const HINT_RE = /^(?:[<[]|--?[A-Za-z]|\S*\|\S*)/
 
-/** Palette rows (`/name  [hint]  description`) among the lines that appeared after typing `/`. */
 export const parsePaletteRows = (lines: readonly string[]): ObservedCommand[] => {
   const seen = new Map<string, ObservedCommand>()
   for (const line of lines) {
@@ -57,7 +54,6 @@ const ESC = '\u001b'
 const BACKSPACE = '\u007f'
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** Predicates over one live process, checked again before every key this observation sends. */
 const paletteProbe = (
   service: StudioService,
   node: AgentNode,
@@ -71,14 +67,12 @@ const paletteProbe = (
     live.incarnation === incarnation &&
     !live.userStopped
   const untouched = () => isSame() && live.userInputSeq === userInputSeq
-  // A prompt or detected interaction is never ours; our palette is only a local menu.
   const hasForeignDialog = () =>
     Boolean(
       live.activeInteraction || service.getInteraction(node.id) || writer.screenState().prompt
     )
   const hasDialog = () => hasForeignDialog() || Boolean(writer.screenState().contentBlocker)
   const composerClean = () => !probeComposerDraft(live.headless).hasDraft
-  // The node row, its CLI and the caller's scope as requested; `--refresh` may have awaited.
   const isSameTarget = () => {
     const current = service.db.getNode(node.id)
     return Boolean(
@@ -101,7 +95,6 @@ const paletteProbe = (
       !hasProtectedInput(live) &&
       !hasNodeDraft(service.db.db, node.id) &&
       composerClean(),
-    // Cleanup touches only what we typed: never a new dialog, another process or human input.
     mayClean: () => untouched() && !hasProtectedInput(live) && !hasForeignDialog(),
     isOnlyOurSlash: () => hasLoneSlashDraft(live.headless),
     lines: async () => {
@@ -133,7 +126,6 @@ const readPalette = async (probe: PaletteProbe, before: Set<string>) => {
   return { fresh, commands }
 }
 
-/** Esc closes only our open palette; a lone `/` left behind is removed with one Backspace. */
 const dismissOwnPalette = async (live: LiveNode, probe: PaletteProbe, hasPalette: boolean) => {
   const { writer } = live
   if (hasPalette || writer.screenState().localMenu) writer.writeKey(ESC)
@@ -149,13 +141,6 @@ const dismissOwnPalette = async (live: LiveNode, probe: PaletteProbe, hasPalette
   return clean
 }
 
-/**
- * Explicit, guarded live observation of a node's command palette. Type `/` only after rechecking
- * the target, its CLI, the caller's scope and the composer right before the key. Read the screen,
- * then clean up only what we typed: one Esc for our open palette and at most one Backspace for a
- * lone `/`. Never Enter or a second Esc (Claude rewinds, Codex backtracks). A new dialog, user
- * input or a replaced process means blocked, and nothing is answered or dismissed.
- */
 export const observeNativePalette = async (
   service: StudioService,
   node: AgentNode,
@@ -184,7 +169,6 @@ export const observeNativePalette = async (
   return live.writer.enqueue(async (): Promise<PaletteObservation> => {
     if (!probe.canType()) return changed
     const before = new Set(await probe.lines())
-    // The settled-screen wait can let input, a dialog, a restart or a scope change arrive.
     if (!probe.canType()) return changed
     if (!live.writer.writeKey('/')) {
       return { blocked: 'The target CLI is not running.', evidence: [] }

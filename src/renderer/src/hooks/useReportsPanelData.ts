@@ -26,7 +26,6 @@ const isSameSender = (a: ReportSender, b: ReportSender) =>
   a.presetId === b.presetId &&
   a.startupCommand === b.startupCommand
 
-// Keep sender identities stable across status/unread flips so memoized ReportCards skip re-parsing.
 export const useReportSenders = (nodes: AgentNode[]) => {
   const cacheRef = useRef(new Map<string, ReportSender>())
   return useMemo(() => {

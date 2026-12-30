@@ -200,7 +200,6 @@ describe('same-cwd contested session arbitration', () => {
     const w2 = mkSwitching('w2', ID_C)
 
     const emptyCandidate = (id: string) => ({ id, mtimeMs: clearAt + 100, userPrompts: [] })
-    // All three see three empty lineage-less files: nobody grabs one by mtime.
     for (const self of [root, w1, w2]) {
       const others = [root, w1, w2].filter((p) => p !== self)
       expect(
@@ -211,7 +210,6 @@ describe('same-cwd contested session arbitration', () => {
       ).toBe(true)
     }
 
-    // w2 submits its post-/clear prompt and w2's transcript lands first.
     w2.recentPrompts = [{ text: 'post clear charlie MAPLE-5518', submittedAt: clearAt + 400 }]
     const w2Candidate = {
       id: 'new-2',
@@ -228,7 +226,6 @@ describe('same-cwd contested session arbitration', () => {
       false
     )
 
-    // w2 binds; w1 submits and its transcript lands next.
     w2.boundSessionId = 'new-2'
     w2.boundAt = clearAt + 560
     w2.pendingSwitchAt = 0
@@ -245,8 +242,6 @@ describe('same-cwd contested session arbitration', () => {
       false
     )
 
-    // w1 binds; root (bound to its own session) may bind its own promptless post-/clear file
-    // once competing peers have settled, rather than staying unbound forever.
     w1.boundSessionId = 'new-1'
     w1.boundAt = clearAt + 660
     w1.pendingSwitchAt = 0
@@ -277,15 +272,12 @@ describe('same-cwd contested session arbitration', () => {
         t0 + offsetMs
       )
 
-    // A sibling's brand-new transcript inside 10s must not be stolen on mtime alone.
     expect(defersAt(restarted, 9_999)).toBe(true)
     expect(defersAt(restarted, 10_000)).toBe(true)
     expect(defersAt({ ...restarted, hasCapturedSessionSinceStart: true }, 1_000)).toBe(true)
-    // Positive transcript lineage or fork parentId proves ownership immediately.
     expect(defersAt(restarted, 1_000, { lineageMatch: true })).toBe(false)
     expect(defersAt(restarted, 1_000, { parentId: ID_A })).toBe(false)
     expect(defersAt(restarted, 1_000, { parentId: ID_C })).toBe(true)
-    // A unique prompt submitted by this node also proves ownership; a shared prompt does not.
     const prompted = {
       ...restarted,
       recentPrompts: [{ text: 'continue', submittedAt: t0 + 200 }],
@@ -301,11 +293,9 @@ describe('same-cwd contested session arbitration', () => {
       }),
     ]
     expect(defersAt(prompted, 1_000, { userPrompts: ['continue'] }, bothPrompted)).toBe(true)
-    // With no same-cwd peers, a bound node still requires lineage/parentId proof rather than mtime.
     expect(defersAt(restarted, 5_000, {}, [])).toBe(true)
     expect(defersAt(restarted, 5_000, { lineageMatch: true }, [])).toBe(false)
     expect(defersAt(restarted, 5_000, { parentId: ID_A }, [])).toBe(false)
-    // In-place brands (agy/gemini/kimi) never enter a startup resume window for new files.
     expect(defersAt({ ...restarted, brand: 'agy' }, 1_000)).toBe(true)
   })
 
@@ -332,8 +322,6 @@ describe('same-cwd contested session arbitration', () => {
         t0 + offsetMs
       )
     expect(defersForeignAt(14_999)).toBe(true)
-    // Past 15s, an expected --session-id launch still never guesses a foreign file on mtime alone;
-    // only an exclusive user prompt (e.g. a wrapper dropped --session-id) proves ownership.
     expect(defersForeignAt(15_000)).toBe(true)
     expect(defersForeignAt(15_000, fresh, ['continue'])).toBe(true)
     const promptedFresh: SessionPeerState = {

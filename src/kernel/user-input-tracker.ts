@@ -127,10 +127,6 @@ export class UserInputTracker {
     this.armUnknownDraftRecheck(liveNode)
   }
 
-  // Once a nav key (Cmd+Left/Right, Ctrl+A/E/W, history Up/Down, modified arrows) drops cursor
-  // tracking, keystrokes can no longer prove the composer is empty. Re-sync against the rendered
-  // composer after a short keystroke pause so a deleted draft never latches `userTyping` forever,
-  // while a genuinely recalled or edited draft keeps its protection.
   private armUnknownDraftRecheck(liveNode: LiveNode): void {
     if (!liveNode.userTyping || liveNode.draftCursor !== null) return
     clearTimer(liveNode, 'userIdleTimer')
@@ -162,8 +158,6 @@ export class UserInputTracker {
     liveNode.lastUserKeyAt = Date.now()
   }
 
-  // Composing clears `userIdleTimer`; if the user had just deleted a draft to empty before
-  // composing, re-arm the empty-draft grace so `userTyping` cannot stay stuck after composing ends.
   endComposing(liveNode: LiveNode): void {
     clearComposing(liveNode)
     if (!liveNode.userTyping) {
@@ -199,7 +193,6 @@ export class UserInputTracker {
   private trackKey(liveNode: LiveNode, data: string): 'submit' | 'clear' | null {
     if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return null
 
-    // Shortcut prefixes can bring up a session picker. Probe without enabling weak claims.
     if (data.includes('\x0e') || data.includes('\x18') || isCtrlNSeq(data) || isCtrlXSeq(data)) {
       this.sessions.noteSessionProbe(liveNode)
     }
@@ -209,8 +202,6 @@ export class UserInputTracker {
       liveNode.pendingCtrlXAt > 0 && now - liveNode.pendingCtrlXAt <= CTRL_X_CHORD_WINDOW_MS
     liveNode.pendingCtrlXAt = isCtrlXSeq(data) ? now : 0
 
-    // Ctrl+Enter, Ctrl+X Ctrl+S, or Ctrl+X Enter submits/flushes the CLI queue immediately
-    // rather than stashing the draft like standalone Ctrl+S.
     if (
       isCtrlEnterSeq(data) ||
       isCtrlXSubmitSeq(data) ||
@@ -220,7 +211,6 @@ export class UserInputTracker {
       return 'submit'
     }
 
-    // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
     const submitPrefix = extractDirectSubmitText(data)
     if (submitPrefix !== null) {
       insertDraft(liveNode, submitPrefix)
@@ -228,22 +218,18 @@ export class UserInputTracker {
       return 'submit'
     }
 
-    // Ctrl+C / Ctrl+U / Ctrl+D / Ctrl+S / standalone Esc (legacy or Kitty CSI u) clears/stashes draft.
     if (isDraftClearControlSeq(data)) {
       this.resetDraft(liveNode)
       this.flushIfQueued(liveNode, FLUSH_AFTER_CLEAR_MS)
       return 'clear'
     }
 
-    // Shift+Enter / Alt+Enter / Ctrl+J adds a newline inside the active draft.
     if (isModifiedNewlineSeq(data)) {
       this.markDraftActive(liveNode)
       insertDraft(liveNode, '\n')
       return null
     }
 
-    // Word deletes (Option+Backspace, modified Backspace/Delete) remove an unknown span: keep
-    // protection, drop exact cursor tracking, and let the screen recheck release an empty composer.
     if (isWordDeleteSeq(data)) {
       this.markDraftActive(liveNode)
       liveNode.draftCursor = null
@@ -257,7 +243,6 @@ export class UserInputTracker {
       return null
     }
 
-    // Arrow/cursor navigation (Up arrow can recall shell/CLI history into the input box).
     if (CURSOR_NAV_RE.test(data)) {
       this.trackCursorNav(liveNode, data)
       return null

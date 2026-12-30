@@ -83,7 +83,6 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
                 == super::normalize_for_compare(expected),
         });
 
-        // Feed the REAL ASR output into the loopback harness with ideal scripted polish output.
         let ideal = sse_response(expected, 0, 2, "stop");
         polish_cases.push(super::polish::PolishMockCase {
             id: format!("real_asr_{name}_ideal_polish"),
@@ -125,7 +124,6 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
     };
     write_report_if_requested(&report);
 
-    // Sanity assertions on baseline integrity (baseline numbers themselves reported in JSON).
     assert_eq!(report.reference_asr_scores.len(), 3);
     assert!(!report.stress_and_m1.realtime_m1_runs.is_empty());
     for run in &report.stress_and_m1.realtime_m1_runs {

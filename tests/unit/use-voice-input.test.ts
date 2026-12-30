@@ -65,7 +65,6 @@ vi.mock('../../src/renderer/src/components/chat/voice-input-controller.ts', asyn
   }
 })
 
-// Non-literal specifier: `tsconfig.node.json` has no `@/ui` alias, so TS must not resolve it.
 const useVoiceInputSpecifier = '../../src/renderer/src/components/chat/use-voice-input.ts'
 const {
   discardVoiceSession,
@@ -224,7 +223,6 @@ describe('voice session registry', () => {
     unregister()
     expect(isVoiceSessionActive('n-phases')).toBe(false)
 
-    // Mounting the hook registers the live controller for its node; `idle` reads as inactive.
     renderHook('idle')
     expect(isVoiceSessionActive('n-1')).toBe(false)
     harness.state.phase = 'recording'

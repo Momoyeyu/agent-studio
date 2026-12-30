@@ -18,7 +18,6 @@ const RULE = '─'.repeat(118)
 const TOP_RULE = '▔'.repeat(118)
 const DASH_RULE = '╌'.repeat(118)
 
-// QA Repro A (Kimi 2.11.1 Bash permission prompt), machine-specific paths/models scrubbed.
 const KIMI_PERMISSION_SCREEN = [
   ' │                                                                                                                    │',
   ' │  Directory: /workspace/demo                                                                                        │',
@@ -54,7 +53,6 @@ const KIMI_PERMISSION_SCREEN = [
   ` ${RULE}`,
 ].join('\n')
 
-// QA Repro B (Kimi /permissions "Select permission mode" menu).
 const KIMI_PERMISSION_MODE_SCREEN = [
   ' ❯ /permissions',
   '   /check-kimi-code-docs /permission-mode',
@@ -79,7 +77,6 @@ const KIMI_PERMISSION_MODE_SCREEN = [
   '                                                                                                 context: 2% (16.6k/1M)',
 ].join('\n')
 
-// QA Extra (Kimi /model chooser with a live spinner above it and a scrollbar on the right).
 const KIMI_SELECT_MODEL_SCREEN = [
   ' ❯ /model',
   ' ',
@@ -108,8 +105,6 @@ const KIMI_SELECT_MODEL_SCREEN = [
   '                                                                                                 context: 2% (16.6k/1M)',
 ].join('\n')
 
-// Deliberately outside analyzeInputScreen's vocabulary (no permission/approve/reject words, header
-// ends in "?" so it is not a local settings menu): only the fail-closed backstop can stop it.
 const UNRECOGNIZED_CHOOSER_SCREEN = [
   ` ${RULE}`,
   '  Apply workspace changes?',
@@ -120,8 +115,6 @@ const UNRECOGNIZED_CHOOSER_SCREEN = [
   '  status: ready',
 ].join('\n')
 
-// Unnumbered `❯` options satisfy Claude's `prompt_ready` regex, so promptRegion is
-// true and the old backstop returned null immediately despite the `esc to close` menu footer.
 const CLAUDE_UNNUMBERED_CHOOSER_SCREEN = [
   '  Choose how to handle the merge conflict',
   '  ❯ Keep current branch',
@@ -129,8 +122,6 @@ const CLAUDE_UNNUMBERED_CHOOSER_SCREEN = [
   '  space to toggle · esc to close',
 ].join('\n')
 
-// Word-wrapped Ink picker footer: neither line matches PICKER_BLOCKER_RE on its own, and the
-// unnumbered `❯` option cursor again fakes promptRegion.
 const CLAUDE_WRAPPED_PICKER_CHOOSER_SCREEN = [
   '  Pick your preferred region',
   '  ❯ Staging east',
@@ -139,7 +130,6 @@ const CLAUDE_WRAPPED_PICKER_CHOOSER_SCREEN = [
   '  select · ↑/↓ to navigate',
 ].join('\n')
 
-// Codex `›` option rows likewise match Codex's prompt_ready; `Press enter to` / `continue` wraps.
 const CODEX_WRAPPED_FOOTER_CHOOSER_SCREEN = [
   '  Choose sandbox policy',
   '› Read only workspace',
@@ -148,8 +138,6 @@ const CODEX_WRAPPED_FOOTER_CHOOSER_SCREEN = [
   '  continue',
 ].join('\n')
 
-// Same wrapped picker as emitted by an ANSI-styling TUI (dim footer split across the wrap, colored
-// cursor); xterm strips SGR codes into viewport text.
 const CLAUDE_ANSI_WRAPPED_CHOOSER_SCREEN = [
   '  \x1b[1mChoose cache policy\x1b[0m',
   '  \x1b[36m❯\x1b[0m Keep cached artifacts',
@@ -158,8 +146,6 @@ const CLAUDE_ANSI_WRAPPED_CHOOSER_SCREEN = [
   '  \x1b[2mselect · ↑/↓ to navigate\x1b[0m',
 ].join('\n')
 
-// Unnumbered `▶` rows match neither prompt_ready nor NUMBERED_CURSOR_RE, so urgent sends reach the
-// pre-paste backstop directly; only the word-wrapped footer identifies the chooser.
 const KIMI_WRAPPED_CONFIRM_CHOOSER_SCREEN = [
   '  Apply workspace changes',
   '  ▶ Proceed with update',
@@ -176,8 +162,6 @@ const KIMI_ANSI_WRAPPED_CANCEL_CHOOSER_SCREEN = [
   '  \x1b[2mcancel\x1b[0m',
 ].join('\n')
 
-// Visible unboxed `>` draft composer (Gemini/Qwen style) above its status bar: old menu/picker
-// chrome from command results or a dismissed /config panel above it must not block sends.
 const GEMINI_IDLE_SCREEN = [
   '╭──────────────────────────────────────╮',
   '│ >                                    │',
@@ -204,7 +188,6 @@ const GEMINI_DRAFT_BELOW_STALE_PANEL_SCREEN = [
   '~/proj (main)  gemini-2.5-pro',
 ].join('\n')
 
-// QA contrast: Claude /model picker (already caught before this change; must stay caught).
 const CLAUDE_MODEL_MENU_SCREEN = [
   ' ▐▛███▛█   Claude Code v2.1.358',
   '▝▜██████▀  Opus 5.6 · API Usage Billing',
@@ -225,7 +208,6 @@ const CLAUDE_MODEL_MENU_SCREEN = [
   '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel',
 ].join('\n')
 
-// Cross-CLI audit: Claude first-run theme picker (dashed preview rule ╌, unnumbered cursor rows).
 const CLAUDE_ONBOARDING_THEME_SCREEN = [
   " Let's get started.",
   '',
@@ -247,7 +229,6 @@ const CLAUDE_ONBOARDING_THEME_SCREEN = [
   '  Syntax theme: Monokai Extended (ctrl+t to disable)',
 ].join('\n')
 
-// Cross-CLI audit: Claude tabbed full-screen panels (/config, /permissions, /status).
 const CLAUDE_CONFIG_PANEL_SCREEN = [
   '  ⎿  Kept model as Opus 5.5 (default)',
   TOP_RULE,
@@ -298,7 +279,6 @@ const CLAUDE_STATUS_PANEL_SCREEN = [
   '  Model:                      Default (claude-opus-5-5)',
 ].join('\n')
 
-// Cross-CLI audit: Claude first-run security notes gate ("Press Enter to continue", no options).
 const CLAUDE_SECURITY_NOTES_SCREEN = [
   'Welcome to Claude Code v2.1.346',
   '',
@@ -313,7 +293,6 @@ const CLAUDE_SECURITY_NOTES_SCREEN = [
   ' Press Enter to continue',
 ].join('\n')
 
-// Cross-CLI audit: Codex login chooser ("> 1." cursor + "Press enter to continue").
 const CODEX_LOGIN_SCREEN = [
   "  Welcome to Codex, OpenAI's command-line coding agent",
   ' ',
@@ -328,8 +307,6 @@ const CODEX_LOGIN_SCREEN = [
   '  Press enter to continue',
 ].join('\n')
 
-// Cross-CLI audit: Claude real Bash permission prompt. The REPL banner's "API Usage Billing" hits
-// LOGIN_BLOCKER_RE (prio 4 > permission prio 3), so a nearer permission prompt must still win.
 const CLAUDE_BASH_PERMISSION_SCREEN = [
   '',
   ' ▐▛███▛█   Claude Code v2.1.346',
@@ -359,8 +336,6 @@ const CLAUDE_BASH_PERMISSION_SCREEN = [
   ' tab to amend · esc to cancel',
 ].join('\n')
 
-// Cross-CLI audit: Codex /permissions picker. The "› 1." cursor also satisfies Codex's
-// prompt_ready regex, so classification must beat promptRegion.
 const CODEX_PERMISSIONS_SCREEN = [
   ' ',
   '  >_ OpenAI Codex (v0.179.0)',
@@ -379,7 +354,6 @@ const CODEX_PERMISSIONS_SCREEN = [
   '  enter select · esc back',
 ].join('\n')
 
-// Cross-CLI audit: Codex /experimental toggle list (same "›" prompt_ready collision as /permissions).
 const CODEX_EXPERIMENTAL_SCREEN = [
   ' ',
   '  >_ OpenAI Codex (v0.179.0)',
@@ -401,7 +375,6 @@ const CODEX_EXPERIMENTAL_SCREEN = [
   '  space toggle · enter save · esc cancel',
 ].join('\n')
 
-// Cross-CLI audit: Claude OAuth code prompt (OAuth URL challenge redacted).
 const CLAUDE_OAUTH_CODE_SCREEN = [
   'Welcome to Claude Code v2.1.346',
   '..........................................................',
@@ -418,7 +391,6 @@ const CLAUDE_OAUTH_CODE_SCREEN = [
   ' esc to go back',
 ].join('\n')
 
-// Cross-CLI audit: agy `login --no-browser` authorization-code prompt (OAuth URL redacted).
 const AGY_AUTH_CODE_SCREEN = [
   'Open this URL in a browser to sign in with Google:',
   '',
@@ -466,7 +438,6 @@ const KIMI_BUSY_TOOL_SCREEN = [
   ' Demo Model thinking: max  …/workspace/demo  v2.11.1',
 ].join('\n')
 
-// QA negative: Claude idle composer with "Not logged in" status bar.
 const CLAUDE_NOT_LOGGED_IN_IDLE_SCREEN = [
   ' ▐▛███▛█   Claude Code v2.1.358',
   '▝▜██████▀  Opus 5.6 · API Usage Billing',
@@ -478,7 +449,6 @@ const CLAUDE_NOT_LOGGED_IN_IDLE_SCREEN = [
   '  ⏵⏵ auto mode on (shift+tab to cycle)                                                      Not logged in · run /login',
 ].join('\n')
 
-// QA negative: Claude after a message with "Not logged in · Please run /login" and placeholder.
 const CLAUDE_NOT_LOGGED_IN_AFTER_SEND_SCREEN = [
   ' ▐▛███▛█   Claude Code v2.1.358',
   '▝▜██████▀  Opus 5.6 · API Usage Billing',
@@ -519,8 +489,6 @@ const dirs: string[] = []
 const dbs: StudioDb[] = []
 const managers: PtyManager[] = []
 
-// Same-cwd startup locks (Kimi does not pin --session-id) and paste verification poll on timers,
-// so advance fake time until the promise settles instead of guessing a fixed delay.
 const settleWithTimers = async <T>(pending: Promise<T>): Promise<T> => {
   let settled = false
   const markSettled = () => {

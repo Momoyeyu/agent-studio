@@ -104,8 +104,6 @@ fn persists_into_home_or_custom_storage_without_gitignore_or_relative_path() {
     }
     assert!(!dir.0.join(".agent-studio").exists());
 
-    // Under the Stable home, a real legacy `<repo>/.agent-studio/tasks/<id>` still keeps `.gitignore`
-    // and the repo-relative `@` mention path.
     let repo = dir.0.join("repo");
     let legacy_dir = repo.join(".agent-studio/tasks/t-1");
     let legacy = persist_clipboard_image(
@@ -133,8 +131,6 @@ fn persists_into_home_or_custom_storage_without_gitignore_or_relative_path() {
 
 #[test]
 fn legacy_project_root_requires_agent_studio_tasks_id_under_non_root() {
-    // A leading slash alone is drive-relative on Windows. The caller passes
-    // absolute storage directories to legacy_project_root on every platform.
     let root = Path::new(if cfg!(windows) { "C:/" } else { "/" });
     let repo = root.join("repo");
     let home = root.join("home/dev");

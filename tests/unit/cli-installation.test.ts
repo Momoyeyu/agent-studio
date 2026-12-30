@@ -91,8 +91,6 @@ describe('extractExecutableToken', () => {
   })
 })
 
-// Clean-room allowlist: only official vendor hosts and official public npm packages may ever
-// appear; any other domain (e.g. an internal mirror or wrapper host) fails these guards.
 const OFFICIAL_INSTALL_HOSTS = new Set([
   'claude.ai',
   'code.claude.com',
@@ -399,9 +397,7 @@ describe('findCliExecutable & buildCliProbeEnv', () => {
     writeFileSync(join(binA, 'tool.ps1'), 'Write-Output hi\r\n')
     mkdirSync(join(binA, 'fake.exe'))
     const env = { Path: `${binA};${binB}`, PATHEXT: '.COM;.EXE;.BAT;.CMD;.PS1' }
-    // Directory order wins across PATH entries (matching CreateProcess / resolveLaunchForPlatform)...
     expect(findCliExecutable('claude', env, 'win32')).toBe(join(binA, 'claude.cmd'))
-    // ...and within one directory `.exe` takes priority over `.cmd`.
     writeFileSync(join(binA, 'claude.exe'), '')
     expect(findCliExecutable('claude', env, 'win32')).toBe(join(binA, 'claude.exe'))
     expect(findCliExecutable('gemini', env, 'win32')).toBe(join(binA, 'gemini.bat'))
@@ -589,7 +585,6 @@ describe('CliAvailability', () => {
       expect(afterTtl.presets[0]?.installed).toBe(true)
       expect(afterTtl.changed).toBe(true)
 
-      // refresh bypasses TTL and forces login PATH re-discovery.
       rmSync(join(bin, 'codex'))
       now += 100
       expect((await availability.refreshPresets([codex])).presets[0]?.installed).toBe(true)
@@ -597,14 +592,12 @@ describe('CliAvailability', () => {
       expect(refreshed.presets[0]?.installed).toBe(false)
       expect(getUserPath).toHaveBeenLastCalledWith({ force: true })
 
-      // Start-time assertion never trusts a stale negative cache entry.
       expect((await availability.refreshPresets([codex])).presets[0]?.installed).toBe(false)
       writeExecutable(bin, 'codex')
       await expect(
         availability.assertNodeCliInstalled({ preset: codex, presets: [codex] })
       ).resolves.toBeUndefined()
 
-      // A slow earlier refresh must not overwrite a newer refresh result.
       let releaseSlow = () => {}
       const slow = new Promise<string>((resolve) => {
         releaseSlow = () => resolve('')
@@ -747,7 +740,6 @@ describe('CliAvailability', () => {
     const passedEnv = shellResolve.mock.calls[0]?.[1] as NodeJS.ProcessEnv
     const passedPath = passedEnv.PATH ?? passedEnv.Path ?? ''
     expect(passedPath.split(sep)[0]).toBe(emptyBin)
-    // Windows temporary paths may contain short names such as RUNNER~1.
     expect(passedPath.split(sep)).not.toContainEqual(expect.stringMatching(/^~(?:[\\/]|$)/))
     expect(shellResolve.mock.calls[0]?.[3]).toEqual({ cwd: home })
   })
@@ -815,7 +807,6 @@ describe('CliAvailability', () => {
     let table = [codex]
     const forced = availability.refreshPresets(() => table, { refresh: true })
     const plain = availability.refreshPresets(() => table)
-    // A preset saved while the login shell probe is running is included in both results.
     table = [codex, makePreset({ id: 'node-fake', command: process.execPath })]
     releaseForced()
     const [forcedResult, plainResult] = await Promise.all([forced, plain])

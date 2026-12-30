@@ -86,7 +86,6 @@ fn enforces_utf16_length_boundary() {
     );
     assert_eq!(classify_external_url(&format!("{exact}a")), None);
     assert_eq!(classify_external_url(&format!("  {exact}a  ")), None);
-    // 4096 emoji = 8192 UTF-16 code units (passes), +1 more exceeds 8192.
     let emoji_prefix = "https://example.com/";
     let pad = MAX_EXTERNAL_URL_LENGTH - emoji_prefix.len();
     let emoji_ok = format!("{emoji_prefix}{}", "😀".repeat(pad / 2));

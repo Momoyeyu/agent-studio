@@ -63,8 +63,6 @@ impl CleanupQueue {
 
 static CLEANUP_QUEUE: OnceLock<Option<Arc<CleanupQueue>>> = OnceLock::new();
 
-// Single detached worker thread (equivalent to Node `setTimeout(...).unref()`): bounded memory,
-// deduplicated by path, never blocks process exit, and never spawns per-call OS threads.
 pub fn schedule_delayed_delete(target: PathBuf, delay: Duration) {
     let queue = CLEANUP_QUEUE.get_or_init(|| {
         let queue = Arc::new(CleanupQueue::default());
@@ -84,9 +82,6 @@ pub fn schedule_delayed_delete(target: PathBuf, delay: Duration) {
     }
 }
 
-// Best-effort age + count cap run on each new clipboard write (no background timer). Only regular
-// files matching Studio's managed clipboard PNG name are eligible: non-image files, subdirectories,
-// and symlinks are never deleted or followed, and a symlinked clipboard dir is refused outright.
 pub fn prune_clipboard_dir(clipboard_dir: &Path, now: SystemTime) {
     let Ok(dir_meta) = std::fs::symlink_metadata(clipboard_dir) else {
         return;

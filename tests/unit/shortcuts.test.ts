@@ -160,11 +160,10 @@ describe('shared/terminal: Kitty CSI u & input sequence classifiers', () => {
   })
 
   it('ignores CapsLock/NumLock modifiers while still detecting Shift+CapsLock as modified newline', () => {
-    // Kitty modifier = 1 + bitmask (CapsLock=64, NumLock=128, Shift=1).
     expect(isSubmitEnterSeq('\u001b[13;193u')).toBe(true)
     expect(isModifiedNewlineSeq('\u001b[13;193u')).toBe(false)
-    expect(isDraftClearControlSeq('\u001b[99;69u')).toBe(true) // Ctrl+C with CapsLock
-    expect(isSubmitEnterSeq('\u001b[13;66u')).toBe(false) // Shift+Enter with CapsLock
+    expect(isDraftClearControlSeq('\u001b[99;69u')).toBe(true)
+    expect(isSubmitEnterSeq('\u001b[13;66u')).toBe(false)
     expect(isModifiedNewlineSeq('\u001b[13;66u')).toBe(true)
     expect(isKittyKeyReleaseSeq('\u001b[13;193:3u')).toBe(true)
   })
@@ -189,14 +188,14 @@ describe('shared/terminal: Kitty CSI u & input sequence classifiers', () => {
 
   it('resets leaked TUI modes without erasing scrollback, and clears screen only on session reset', () => {
     for (const seq of [
-      '\u001b[?1049l', // leave alternate screen
-      '\u001b[?2004l', // bracketed paste off
-      '\u001b[?1000l', // mouse tracking off
-      '\u001b[<u', // pop Kitty keyboard flags
-      '\u001b[=0;1u', // set Kitty keyboard flags to 0
-      '\u001b[>4m', // disable modifyOtherKeys
-      '\u001b[?25h', // show cursor
-      '\u001b[0m', // reset SGR
+      '\u001b[?1049l',
+      '\u001b[?2004l',
+      '\u001b[?1000l',
+      '\u001b[<u',
+      '\u001b[=0;1u',
+      '\u001b[>4m',
+      '\u001b[?25h',
+      '\u001b[0m',
     ]) {
       expect(TERMINAL_MODE_RESET).toContain(seq)
     }
@@ -412,7 +411,6 @@ describe('terminal-shortcuts: Kitty state machine', () => {
       altStack: [0, 9],
     })
 
-    // Re-asserting ?1049h while already in alt buffer must not swap main/alt flags.
     swapKittyKeyboardBuffer(state, true, true)
     expect(state.flags).toBe(13)
     expect(state.mainFlags).toBe(7)
@@ -443,7 +441,6 @@ describe('terminal-shortcuts: Kitty state machine', () => {
     expect(state.flags).toBe(9)
     applyKittyKeyboardPop(state, 1, false)
     expect(state.flags).toBe(5)
-    // Only popping PAST an empty stack resets flags to 0.
     applyKittyKeyboardPop(state, 1, false)
     expect(state.flags).toBe(0)
   })
@@ -1140,7 +1137,6 @@ describe('terminal link activation & unpaired Kitty keyup guards', () => {
       ).toBe(true)
     }
 
-    // Outside composition, Shift keydown is still tracked so flags=31 release stays paired.
     trackTerminalKeydown(
       { type: 'keydown', key: 'Shift', code: 'ShiftLeft', keyCode: 16, isComposing: false },
       tracker
@@ -1158,12 +1154,10 @@ describe('terminal link activation & unpaired Kitty keyup guards', () => {
     const tracker = createHandledShortcutTracker()
     trackTerminalKeydown(key('keydown', 'KeyC'), tracker)
     markShortcutKeyHandled(key('keydown', 'KeyC'), tracker)
-    // Keyup lost without blur (e.g. menu bar tracking); the next plain press must not be swallowed.
     trackTerminalKeydown(key('keydown', 'KeyC'), tracker)
     expect(shouldSuppressFollowUpKeyEvent(key('keyup', 'KeyC'), tracker)).toBe(false)
     expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyC'), tracker, 7)).toBe(false)
 
-    // Auto-repeat of a Studio-handled shortcut re-marks and still suppresses the final keyup.
     trackTerminalKeydown(key('keydown', 'KeyV'), tracker)
     markShortcutKeyHandled(key('keydown', 'KeyV'), tracker)
     trackTerminalKeydown(key('keydown', 'KeyV'), tracker)

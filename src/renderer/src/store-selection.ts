@@ -75,9 +75,7 @@ export const useSelectionMemory = () => {
     memoryRef.current = next
     try {
       window.localStorage.setItem(SELECTION_MEMORY_STORAGE_KEY, serializeSelectionMemory(next))
-    } catch {
-      // Storage may be unavailable or full in restricted contexts.
-    }
+    } catch {}
   }, [])
 
   const getMemory = useCallback((): SelectionMemory => {
@@ -124,8 +122,6 @@ export const useSelectionSync = (
   } = selection
   const { getMemory, commitMemory } = memory
 
-  // A nodes event can render just before the recruit RPC selects the new Agent.
-  // Reconcile during that commit so a pending effect cannot replay the old task.
   useLayoutEffect(() => {
     if (!ready) return
     const selectedTask = tasks.find(({ id }) => id === selectedTaskId)

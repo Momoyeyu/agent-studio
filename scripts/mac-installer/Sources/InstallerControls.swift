@@ -1,6 +1,5 @@
 import AppKit
 
-/// Rounded gradient progress bar matching the DMG pedestal accent colors.
 final class GradientProgressBar: NSView {
   var fraction: Double = 0 {
     didSet { needsDisplay = true }
@@ -25,8 +24,6 @@ final class GradientProgressBar: NSView {
   }
 }
 
-/// Tinted notice card used for the "app is running" and error states. Sizes itself from the
-/// wrapped height of its copy so longer English strings never clip inside a fixed frame.
 final class NoticeCardView: NSView {
   static let cardWidth: CGFloat = 336
   private static let horizontalInset: CGFloat = 18
@@ -101,8 +98,6 @@ final class NoticeCardView: NSView {
     setFrameSize(NSSize(width: Self.cardWidth, height: contentHeight))
   }
 
-  /// Measures with the cell's own metrics rather than `NSString.boundingRect`: `.usesFontLeading`
-  /// under-reports a two-line 10.5pt label by 2pt (24 vs 26), which makes AppKit drop line 2.
   private static func wrappedHeight(of field: NSTextField, width: CGFloat) -> CGFloat {
     guard !field.stringValue.isEmpty, let cell = field.cell else { return 0 }
     let bounds = NSRect(x: 0, y: 0, width: width, height: 10_000)
@@ -110,7 +105,6 @@ final class NoticeCardView: NSView {
   }
 }
 
-/// Green completion badge with a drawn checkmark.
 final class DoneBadgeView: NSView {
   override var isFlipped: Bool { true }
 

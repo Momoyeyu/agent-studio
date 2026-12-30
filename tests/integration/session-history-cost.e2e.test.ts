@@ -13,7 +13,6 @@ import { bootstrapKernel } from '../../src/kernel/index.ts'
 type Kernel = Awaited<ReturnType<typeof bootstrapKernel>>
 
 const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
-// Set to write the raw measurements, e.g. for the 0.8.13 kernel evidence.
 const EVIDENCE_DIR = process.env.STUDIO_KERNEL_EVIDENCE_DIR?.trim() || null
 const tempDirs: string[] = []
 const kernels: Kernel[] = []
@@ -50,7 +49,6 @@ interface Executed {
   ms: number
 }
 
-/** Records every statement execution, cached statements included, with its duration. */
 const recordStatements = () => {
   const executed: Executed[] = []
   const proto = StatementSync.prototype as unknown as Record<
@@ -191,7 +189,6 @@ describe('handoff history cost on real SQLite and PTYs', () => {
     for (const phase of ['task_root_launch', 'recruit_launch', 'restart'] as const) {
       expect(phases[phase]?.link_statements, phase).toBe(0)
     }
-    // A plain switch writes and reads no link; today it still settles one by key (0 rows).
     expect(phases.plain_switch).toMatchObject({ link_insert: 0, link_select: 0, link_delete: 0 })
     expect(phases.plain_switch?.link_update).toBeLessThanOrEqual(1)
     expect(phases.context_handoff).toMatchObject({
@@ -243,7 +240,6 @@ describe('handoff history cost on real SQLite and PTYs', () => {
       for (let seq = 1; seq <= count; seq += 1) {
         const kind = seq === 1 ? 'launch' : (KINDS[seq % KINDS.length] ?? 'launch')
         const id = `${nodeId}-seg-${seq}`
-        // A return reuses the session two segments back, like a real one-step return.
         const session = kind === 'return' ? `${nodeId}-s-${seq - 2}` : `${nodeId}-s-${seq}`
         insertSegment.run(
           id,
@@ -351,7 +347,6 @@ describe('handoff history cost on real SQLite and PTYs', () => {
       ),
       history_max_page: timeIt(200, () => listSessionHistory(db, root.id, { limit: 50 })),
       latest_segment: timeIt(200, () => latestSegment(db, root.id)),
-      // The chat timeline re-reads the full list on every 500 ms poll of a subscribed node.
       timeline_segments_2500: timeIt(100, () => listSessionSegments(db, root.id)),
       shared_session_windows_2500: timeIt(100, () => sharedSessionWindows(segments)),
     }

@@ -2,23 +2,17 @@ import { execFile } from 'node:child_process'
 import type { IPty } from '@lydell/node-pty'
 import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 
-// Only signal a PTY leader we spawned (its pid doubles as the POSIX process group id); never
-// broadcast to our own pid/group or pid 0/1.
 export const isValidSpawnedPid = (pid: number): boolean =>
   Number.isInteger(pid) && pid > 1 && pid !== process.pid
 
 export const isEsrchError = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | undefined)?.code === 'ESRCH'
 
-// POSIX force-kill: target the leader's process group so same-pgid descendants die with it. ESRCH
-// means the group is already empty, so do not fall back to signalling the leader again.
 export const signalProcessGroupSigkill = (proc: IPty): void => {
   if (!isValidSpawnedPid(proc.pid)) {
     try {
       proc.kill('SIGKILL')
-    } catch {
-      // Already reaped.
-    }
+    } catch {}
     return
   }
   try {
@@ -27,14 +21,10 @@ export const signalProcessGroupSigkill = (proc: IPty): void => {
     if (isEsrchError(error)) return
     try {
       proc.kill('SIGKILL')
-    } catch {
-      // Already reaped.
-    }
+    } catch {}
   }
 }
 
-// Descendants that ignored SIGHUP/SIGTERM stay in the leader's process group after the leader
-// exits (reparented to PID 1 but keeping the pgid), so sweep survivors once with SIGKILL.
 export const sweepProcessGroup = (proc: IPty): void => {
   if (process.platform === 'win32' || !isValidSpawnedPid(proc.pid)) return
   try {
@@ -48,9 +38,7 @@ export const sweepProcessGroup = (proc: IPty): void => {
     if (isEsrchError(error)) return
     try {
       proc.kill('SIGKILL')
-    } catch {
-      // Already reaped.
-    }
+    } catch {}
   }
 }
 

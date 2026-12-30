@@ -10,8 +10,6 @@ export interface NodePathListing {
 
 const EMPTY_LISTING: NodePathListing = { files: [], dirs: [] }
 
-// The kernel already caches listings by directory. Retain only the current editor's
-// result, coalescing repeated opens while the same directory is being scanned.
 export const createNodeFileSource = (nodeId: string, cwd: string) => {
   let pending: Promise<NodePathListing> | undefined
   let listing = EMPTY_LISTING

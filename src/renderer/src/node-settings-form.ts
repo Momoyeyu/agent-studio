@@ -104,7 +104,6 @@ export const startupCommandSpecifiesModel = (
   return Boolean(extractModelFromArgs(tokenizeStartupCommand(trimmed), brand))
 }
 
-/** Only orphaned aliases carry resolved_brand. Keep every configured alias distinct. */
 export const effectivePresetId = (node: Pick<AgentNode, 'preset_id' | 'resolved_brand'>): string =>
   node.resolved_brand ?? node.preset_id
 
@@ -121,7 +120,6 @@ export interface NodeSettingsDraft {
   mode: PermissionMode
   startupCommand: string
   keepAwake: boolean
-  /** Effort and swarm the user changed; omitted fields keep the current value. */
   launch?: NativeLaunchOptions
 }
 
@@ -194,11 +192,6 @@ export interface SwarmBadgeState {
   tooltip: string
 }
 
-/**
- * Header Swarm pill for a swarm-capable CLI. `node.swarm` is the stored launch setting (a live
- * session's swarm mode is not observable), so `null`/`undefined` and custom startup commands
- * render nothing, while an explicit `false` stays visible as a muted "off" pill.
- */
 export const resolveSwarmBadge = (
   node: Pick<
     AgentNode,
@@ -225,9 +218,7 @@ export const resolveSwarmBadge = (
 export type SwarmSessionCommand = '/swarm on' | '/swarm off'
 
 export interface SwarmSessionGuard {
-  /** Explain that the launch setting cannot change an existing session by restarting. */
   showNotice: boolean
-  /** Explicit in-session toggle to offer, or `null` when the choice has no `/swarm` spelling. */
   command: SwarmSessionCommand | null
   send: SessionModelSendGuard
 }
@@ -243,11 +234,6 @@ const supportsSessionSwarmCommand = (brand: string): boolean => {
   return Boolean(args?.includes('on') && args.includes('off'))
 }
 
-/**
- * Changing Swarm on a node that already has a session is a no-op on restart: Kimi reads
- * `KIMI_CODE_SWARM` only when creating a session and replays the recorded mode on resume.
- * Surface that fact and offer an explicit `/swarm on|off` for a live session; never auto-send.
- */
 export const resolveSwarmSessionGuard = (input: {
   brand: string
   swarmChanged: boolean

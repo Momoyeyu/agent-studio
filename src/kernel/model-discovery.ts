@@ -94,8 +94,6 @@ const readDiskModels = (
   paths: DiscoveryPaths,
   defaultOnly: boolean
 ): DiskModelsResult => {
-  // Node static-model probes run per recruited node; reuse resolved config reads briefly across a
-  // batch. Explicit UI model-list requests (defaultOnly=false) always read fresh from disk.
   const key = defaultOnly ? JSON.stringify([brand, paths]) : ''
   const now = Date.now()
   const cached = defaultOnly ? defaultModelCache.get(key) : undefined
@@ -180,9 +178,6 @@ export const discoverPresetModels = (
   }
 }
 
-// Only forward config-location variables from the inherited process env; model env vars are
-// matched per-brand above so a generic shell `MODEL=...` or another provider's key never leaks
-// into unrelated CLIs.
 const FORWARDED_DISCOVERY_ENV_KEYS = new Set<string>([
   ...EXPLICIT_DIR_ENV_KEYS,
   'XDG_CONFIG_HOME',
@@ -284,9 +279,7 @@ export const createSessionModelCatalog = (
         cached = discoverPresetModels(preset).models
         cachedAt = now
         return cached
-      } catch {
-        // Fall back to builtin IDs when discovery fails.
-      }
+      } catch {}
     }
     return (BUILTIN_MODELS[brand] ?? []).map((id) => ({ id, source: 'builtin' as const }))
   }

@@ -13,10 +13,8 @@ const VOICE_ERROR_COPY: Record<Exclude<VoiceErrorCode, 'busy' | 'engine-failed'>
   'model-missing': '语音模型缺失，请重新安装或更新应用',
 }
 
-// Placeholder strings produced by `parseVoiceError` when the host sent no user-facing text.
 const INTERNAL_ERROR_MESSAGES = new Set(['engine-failed', 'Voice input failed'])
 
-/** Concise Chinese toast copy for a frozen `VoiceError`; `engine-failed` prefers a host message. */
 export const voiceErrorToast = (
   error: VoiceError
 ): { variant: 'info' | 'error'; message: string } => {
@@ -29,7 +27,6 @@ export const voiceErrorToast = (
   return { variant: 'error', message: VOICE_ERROR_COPY[error.code] }
 }
 
-/** The host reserves an id and emits recording before opening the input device. */
 export interface VoiceStartAttempt {
   sessionId: string | null
   stopRequested: boolean

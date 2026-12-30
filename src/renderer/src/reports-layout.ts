@@ -26,9 +26,6 @@ export const clampReportsOverlayWidth = (
   return Math.min(max, Math.max(REPORTS_PANEL_MIN_WIDTH, width))
 }
 
-// In overlay mode the drawer is absolutely positioned above the stage. Keeping an in-flow
-// spacer equal to the docked width preserves the terminal's exact DOM width so xterm's
-// ResizeObserver never fires fit() / terminalResize when toggling or resizing the overlay.
 export const getReportsStageSpacerWidth = (
   open: boolean,
   mode: ReportsPanelMode,

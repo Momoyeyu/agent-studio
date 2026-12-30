@@ -169,7 +169,6 @@ describe('terminal-webgl cleanup, fallback, and WKWebView circuit breaker', () =
     expect(refs.activeWebglSessionRef.current).toBeNull()
     expect(onChanged).toHaveBeenCalledTimes(1)
 
-    // Circuit breaker applies on every Tauri webview (no __TAURI_INTERNALS__ check needed).
     await attachWebgl(session, 'node-a', refs, onChanged)
     expect(addon.instances).toHaveLength(1)
     expect(onChanged).toHaveBeenCalledTimes(1)
@@ -458,13 +457,11 @@ describe('attachActiveTerminal onRendererChanged resize re-sync', () => {
     expect(captured.onRendererChanged).toBeTypeOf('function')
     terminalResize.mockClear()
 
-    // WebGL -> DOM fallback widens cell metrics slightly (120 -> 118 cols).
     cols = 118
     captured.onRendererChanged?.()
     flushFrames()
     expect(terminalResize).toHaveBeenLastCalledWith(nodeId, 118, 32, true)
 
-    // Even with unchanged cols, invalidate() + schedule(true) re-reports once.
     terminalResize.mockClear()
     captured.onRendererChanged?.()
     flushFrames()

@@ -1,7 +1,5 @@
 import { useEffect } from 'react'
 
-// Warm lazily rendered chunks after first paint so opening Settings, dialogs, or a
-// terminal never waits on disk I/O while keeping them out of the entry bundle.
 export const useIdlePreload = (loaders: readonly (() => Promise<unknown>)[]) => {
   useEffect(() => {
     let cancelled = false

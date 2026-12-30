@@ -127,10 +127,6 @@ export const ReferencePreview = ({
   return <ImagePreview label={display.label} filePath={imagePath ?? target.attachmentId} />
 }
 
-/**
- * Inline reference chip for rendered Markdown (sent bubbles, reports). Plain `inline` box keeps the
- * label on the paragraph baseline while the icon optically centers against CJK and Latin text.
- */
 export const ReferenceChip = ({
   target,
   imageCount,

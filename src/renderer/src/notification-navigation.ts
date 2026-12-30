@@ -26,7 +26,6 @@ export const revealNodeInSidebar = (
   const ancestorIds = collectAncestorIds(new Map(nodes.map((node) => [node.id, node])), nodeId)
   clearAgentSidebarFilter(taskId)
   try {
-    // Persist attention-filter reset too so cross-task jumps reveal the node before React re-renders.
     window.localStorage.removeItem(sidebarAttentionStorageKey(taskId))
     window.localStorage.setItem(
       orgCollapsedStorageKey(taskId),
@@ -35,9 +34,7 @@ export const revealNodeInSidebar = (
         ancestorIds
       )
     )
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
+  } catch {}
   window.dispatchEvent(
     new CustomEvent<RevealNodeDetail>(REVEAL_NODE_EVENT, {
       detail: { taskId, nodeId, ancestorIds },

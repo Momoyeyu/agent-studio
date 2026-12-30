@@ -97,7 +97,6 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
     )
   } else if (event.type === 'chat_reset') {
     const subscription = subscriptions.get(nodeId)
-    // A return resumes an older native session; take the kernel's fresh view instead of merging.
     if (event.reason === 'return' && subscription) {
       void subscribeChat(nodeId, subscription.readers)
       return
@@ -114,7 +113,6 @@ const applySubscribeResult = (nodeId: string, result: ChatSubscribeResult) => {
   const current = getNodeChatState(nodeId)
   const page = result.page
   const capability = current.capability === 'jsonl' ? current.capability : result.capability
-  // The tail establishes the cursor. Updates received during its request take precedence by ID.
   const items = mergeChatItems(page?.items ?? [], current.items)
   patchChatNode(nodeId, {
     capability,
@@ -145,7 +143,6 @@ const resetChatTimeline = (nodeId: string, loading = false) => {
     ...EMPTY_CHAT_TIMELINE,
     reason: undefined,
     loading,
-    // Sequence numbers are local to a subscription. Keep the stable item ID as the echo anchor.
     echoes: echoes.map((echo) =>
       echo.afterSeq === undefined ? echo : { ...echo, afterSeq: undefined }
     ),
@@ -320,8 +317,6 @@ export const addChatAttachment = (nodeId: string, attachment: ChatAttachment): v
 export const removeChatAttachment = (nodeId: string, filePath: string): void => {
   const draft = getChatDraftSnapshot(nodeId)
   if (!draft.attachments.some((attachment) => attachment.filePath === filePath)) return
-  // Draft text is left untouched: image chips bind the attachment's filePath, so removed-image
-  // chips render invalid in place and remaining chips renumber live instead of silently rebinding.
   setChatDraftSnapshot(nodeId, {
     ...draft,
     attachments: draft.attachments.filter((a) => a.filePath !== filePath),

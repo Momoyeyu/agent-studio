@@ -37,8 +37,6 @@ const columnsOf = (db: DatabaseSync, table: string) =>
       .map((r) => String(r.name))
   )
 
-// Sort keys only. Even on a schema without a matching index, large payloads stay out of the sort.
-// All identifiers come from the fixed table and field lists below.
 const readWindow = (db: DatabaseSync, query: WindowQuery) => {
   const { table, columns, fields, order, where, values, limit } = query
   const sort = order.find((name) => columns.has(name))
@@ -63,7 +61,6 @@ const readWindow = (db: DatabaseSync, query: WindowQuery) => {
     `SELECT rowid AS rid, ${names.join(', ')}, ${size} AS bytes FROM "${table}"
      WHERE rowid = ? AND (${size}) <= ?`
   )
-  // Spend each budget from the outside in so a burst of large records cannot crowd out either end.
   const read = (ids: typeof selected, budget: number) => {
     let remaining = budget
     const rows = []
@@ -135,7 +132,6 @@ const readOpenCode = (db: DatabaseSync, sessionId: string): Evidence => {
       const data = jsonRecord(row.data)
       if (!data || hidden(data)) continue
       const role = asString(data.role).toLowerCase()
-      // The chat parser treats every non-user message as assistant. Only pass public roles.
       if (role !== 'user' && role !== 'assistant') continue
       if (data.type && data.type !== 'message' && data.type !== 'text') continue
       const id = row.id == null ? `message:${row.rid}` : String(row.id)
@@ -179,7 +175,6 @@ const readOpenCodeParts = (
   }
   const scoped = columns.has('session_id')
   const placeholders = ids.map(() => '?').join(',')
-  // Old parts without a session key are usable only when their parent is unambiguous.
   const where = scoped
     ? `message_id IN (${placeholders}) AND session_id = ?`
     : `message_id IN (SELECT id FROM "${messageTable}" WHERE id IN (${placeholders})
@@ -213,7 +208,6 @@ const parseStep = (row: AgyStepRow): ParsedChatItem[] => {
     asString(userInput?.userResponse) ||
     publicText(userInput?.items) ||
     asString(data.text)
-  // The native parser also accepts untyped userInput.items. Pass only the filtered text.
   return parseAgyStepRow({ ...row, ...data, step_payload: null, userInput: null, content })
 }
 
@@ -221,7 +215,6 @@ const readAgy = (db: DatabaseSync, sessionId: string): Evidence => {
   for (const table of ['steps', 'conversation_steps']) {
     const columns = columnsOf(db, table)
     if (!['step_payload', 'content', 'text', 'response'].some((name) => columns.has(name))) continue
-    // Native conversations/<id>.db files are single-session. Scope shared tables explicitly.
     const scope = ['session_id', 'conversation_id'].find((name) => columns.has(name))
     if (scope && !sessionId) continue
     const page = readWindow(db, {
@@ -255,7 +248,6 @@ const readAgy = (db: DatabaseSync, sessionId: string): Evidence => {
   return { items: [], sampled: false }
 }
 
-/** Read both ends of one native session in the same SQLite snapshot. */
 export const readHandoffSqlite = (file: string, brand: string, sessionId: string): Evidence => {
   if (brand !== 'agy' && (brand !== 'opencode' || !sessionId)) return { items: [], sampled: false }
   let db: DatabaseSync | undefined
@@ -268,7 +260,6 @@ export const readHandoffSqlite = (file: string, brand: string, sessionId: string
     )
     return { items, sampled: page.sampled || items.some((item) => item.truncated) }
   } catch {
-    // The handoff can still use a companion database or transcript.
     return { items: [], sampled: false }
   } finally {
     db?.close()

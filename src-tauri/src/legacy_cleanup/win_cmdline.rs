@@ -41,11 +41,6 @@ pub(super) fn powershell_command(pid: u32) -> String {
     format!("(Get-CimInstance Win32_Process -Filter \"ProcessId = {pid}\").CommandLine")
 }
 
-// Tiered verification so PowerShell cold starts cannot stall or fail-close normal Windows checks:
-// 1. `QueryFullProcessImageNameW` rejects recycled non-`node.exe` PIDs in <1ms (even elevated ones).
-// 2. Native PEB `CommandLine` read (same source WMI uses) on the same handle.
-// 3. Only if native inspection is unavailable (e.g. WoW64 or denied `PROCESS_VM_READ`), fall back to
-//    `powershell.exe` bounded by `remaining`; every failure is fail-closed (never kill).
 #[cfg(any(windows, test))]
 pub(super) fn verify_legacy_kernel(
     pid: u32,
@@ -138,8 +133,6 @@ pub(super) const fn remote_address(base: u64, offset: u64) -> Option<u64> {
     }
 }
 
-// Parses a 64-bit `UNICODE_STRING` (`Length`, `MaximumLength`, 4B pad, `Buffer`). Returns
-// `Ok(None)` for an empty command line.
 #[cfg(any(windows, test))]
 pub(super) fn parse_unicode_string(
     buffer: &[u8],

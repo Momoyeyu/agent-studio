@@ -611,8 +611,6 @@ describe('stage-tauri-runtime staging and self-checks', () => {
     expect(() =>
       stageMod.stageRuntime({ repoRoot: sandbox.root, channel: 'beta', bundleNode: false })
     ).toThrow(/icon-beta\.png/)
-    // Run the real host executable on every platform. Windows cannot execute a shell script
-    // named node.exe. Only the child version probe sees the older version.
     const fixture = join(sandbox.root, 'node-version.cjs')
     writeFileSync(fixture, "Object.defineProperty(process.versions, 'node', { value: '22.11.0' })")
     vi.stubEnv('NODE_OPTIONS', `--require="${fixture.replaceAll('\\', '/')}"`)

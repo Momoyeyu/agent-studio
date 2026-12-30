@@ -24,6 +24,7 @@ import {
   startInitialCliProbe,
 } from './service-cli-availability.ts'
 import { syncAgentStudioRuntime } from './skill.ts'
+import { reconcileUserMessageDelivery } from './user-message-reconcile.ts'
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
 
@@ -87,23 +88,17 @@ const createShutdown = (input: {
   let shutdownPromise: Promise<void> | null = null
   return () => {
     shutdownPromise ??= (async () => {
-      // Flip the shutdown guard and capture the recovery snapshot in the same synchronous turn
-      // so no PTY onExit can slip between the snapshot and stopAll and be misrecorded as a crash.
       input.autoSleep.stop()
       input.pty.lifecycle.beginShutdown()
       let snapshot: ReturnType<PtyManager['captureShutdownRecoverySnapshot']> = []
       try {
-        // Pre-stop snapshot covers the 8.5s SIGKILL fallback if graceful teardown stalls.
         snapshot = input.pty.captureShutdownRecoverySnapshot()
         input.db.replaceRecoveryEntries(snapshot, { preserveUnresolvedFailed: true })
-      } catch {
-        // Best-effort recovery snapshot before graceful teardown.
-      }
+      } catch {}
       input.recovery.stop()
       const disposingInstalls = input.service.cliInstaller?.dispose()
       disposeInspectionServices(input.service)
       input.service.voicePolish.dispose()
-      // Stop accepting new RPC/WS connections before tearing down PTYs.
       const closingServer = input.server.close()
       await input.pty.stopAll({ graceful: true, permanent: true })
       await Promise.all([closingServer, disposingInstalls])
@@ -123,8 +118,9 @@ const openGuardedDatabase = (dbPath: string) => {
   try {
     const { restoredFromBackup } = guardDatabaseBeforeOpen(dbPath)
     db = new StudioDb(dbPath, { resetActiveStatuses: true })
+    const flaggedUserMessages = reconcileUserMessageDelivery(db)
     db.failPendingMessagesFromPreviousKernel()
-    return { db, releaseLock, restoredFromBackup }
+    return { db, releaseLock, restoredFromBackup, flaggedUserMessages }
   } catch (error) {
     try {
       db?.close()
@@ -139,9 +135,7 @@ const openGuardedDatabase = (dbPath: string) => {
 const createSyncRuntime = (db: StudioDb, cliEntryPath: string) => () => {
   try {
     syncAgentStudioRuntime({ presets: db.listPresets(), cliEntryPath })
-  } catch {
-    // Never let Skill/CLI shim sync failures block kernel startup, preset updates, or installs.
-  }
+  } catch {}
 }
 
 const createKernelService = (
@@ -176,6 +170,20 @@ const createKernelService = (
   return service
 }
 
+const createAutoSleep = (db: StudioDb, pty: PtyManager, service: StudioService) =>
+  new AutoSleepController({
+    db,
+    liveNodes: pty.liveNodes,
+    screen: pty.screen,
+    lifecycle: pty.lifecycle,
+    sessions: pty.sessions,
+    wakes: pty.wakes,
+    disconnects: pty.disconnects,
+    hasEscalatedInteraction: (nodeId) => service.getInteraction(nodeId)?.escalated_to_user === true,
+    stopNode: (nodeId) => pty.stop(nodeId),
+    getSettings: () => db.getRecoverySettings(),
+  })
+
 export const bootstrapKernel = async (
   options: {
     dbPath?: string
@@ -192,13 +200,11 @@ export const bootstrapKernel = async (
   const masterToken =
     options.masterToken ?? process.env.AGENT_STUDIO_MASTER_TOKEN ?? randomBytes(32).toString('hex')
 
-  // Login-shell PATH discovery takes hundreds of ms; overlap it with startup and only
-  // await it when the first PTY actually needs its environment.
   const userPathPromise = discoverUserPath().catch(() => '')
   const cliAvailability = options.cliAvailability ?? createDefaultCliAvailability(userPathPromise)
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
-  const { db, releaseLock, restoredFromBackup } = openGuardedDatabase(dbPath)
+  const { db, releaseLock, restoredFromBackup, flaggedUserMessages } = openGuardedDatabase(dbPath)
   const syncRuntime = createSyncRuntime(db, cliEntryPath)
   syncRuntime()
 
@@ -228,6 +234,8 @@ export const bootstrapKernel = async (
       onTerminalResize: () => initialViewport.notifyResize(),
       onSessionIssue: (nodeId, issue, holderName) =>
         service.handleSessionIssue(nodeId, issue, holderName),
+      onUserMessageChange: (task_id, node_id) =>
+        bus.broadcast({ type: 'messages', task_id, node_id }),
     },
     createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl),
     { cliAvailability }
@@ -240,18 +248,7 @@ export const bootstrapKernel = async (
   )
   const kernelDeps = { db, pty, bus, recovery, cliAvailability, syncRuntime }
   service = createKernelService(kernelDeps, options.cliInstallerDeps)
-  const autoSleep = new AutoSleepController({
-    db,
-    liveNodes: pty.liveNodes,
-    screen: pty.screen,
-    lifecycle: pty.lifecycle,
-    sessions: pty.sessions,
-    wakes: pty.wakes,
-    disconnects: pty.disconnects,
-    hasEscalatedInteraction: (nodeId) => service.getInteraction(nodeId)?.escalated_to_user === true,
-    stopNode: (nodeId) => pty.stop(nodeId),
-    getSettings: () => db.getRecoverySettings(),
-  })
+  const autoSleep = createAutoSleep(db, pty, service)
   autoSleep.start()
 
   const server = await startControlServer({
@@ -261,6 +258,9 @@ export const bootstrapKernel = async (
   })
   serverUrl = server.url
   bus.bind(server, pty)
+  for (const { task_id, node_id } of flaggedUserMessages) {
+    bus.broadcast({ type: 'messages', task_id, node_id })
+  }
   startInitialCliProbe({ userPathPromise, lifecycle: pty.lifecycle, service, events: bus.events })
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
@@ -314,7 +314,6 @@ const writeLinesAndExit = (code: number, stdoutLine: string, stderrLine?: string
 }
 
 if (isMain) {
-  // Consume the bootstrap credential before any auxiliary process can start.
   const masterToken = process.env.AGENT_STUDIO_MASTER_TOKEN
   delete process.env.AGENT_STUDIO_MASTER_TOKEN
   process.stdout.on('error', () => undefined)

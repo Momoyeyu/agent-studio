@@ -57,8 +57,6 @@ interface CtrlCWireOptions {
   latePartAfterCancel?: boolean
 }
 
-// Mirrors the 33-line Kimi 2.10.1 wire type sequence captured by QA (C3 OC-09),
-// with synthetic ids, paths, and prompt text.
 const kimi2101CtrlCWire = (
   turn1PromptFrames: readonly JsonObject[],
   options: CtrlCWireOptions = {}

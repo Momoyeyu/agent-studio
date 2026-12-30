@@ -18,18 +18,10 @@ const CLEAR_SESSION_MODEL = `
   detected_model = CASE WHEN detected_model_source = 'session' THEN NULL ELSE detected_model END,
   detected_model_source = CASE WHEN detected_model_source = 'session' THEN NULL ELSE detected_model_source END`
 
-// Early local_service exits record spawn_fault right before onExit's final session flush; session
-// claims never clear it. Only a successful explicit spawn (clearSpawnFaultAfterSpawn) or a fresh
-// session reset clears it, so the UI keeps the recovery hint.
 const CLEAR_RECOVERABLE_SESSION_ISSUE = `
   session_issue = CASE WHEN session_issue = 'spawn_fault' THEN session_issue ELSE NULL END,
   session_issue_detail = CASE WHEN session_issue = 'spawn_fault' THEN session_issue_detail ELSE NULL END`
 
-// Global ownership: session_id is a UUID, so any surviving node holding it via nodes.session_id,
-// a pending/starting recovery entry, or an open segment that still legitimately belongs to it
-// owns it regardless of task, cwd, or brand. Zombie open segments (holder no longer bound and no
-// pending/starting recovery, with exactly one other bound owner) are closed by the shared helper
-// before selection. The earliest segment among legal owners is the persistent owner fingerprint.
 export const findSessionOwnerConflict = (
   db: StudioDb,
   nodeId: string,
@@ -138,9 +130,6 @@ export const sanitizeInsertNodeSession = (
   }
 }
 
-// Never silently NULL a victim's session_id on wake: losing the pointer turns the rightful owner
-// into an unbound node that steals a third session by mtime. Keep session_id, flag the conflict,
-// and let the caller force status='stopped' until explicit resolution.
 export const clearConflictingSessionOnActivation = (
   db: StudioDb,
   nodeId: string,

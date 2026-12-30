@@ -104,7 +104,6 @@ describe('StudioDb legacy schema migrations', () => {
            VALUES (?, ?, 'root', 'worker', 'claude', ?, ?, 'tok', 10, 20)`
         )
         .run(root.id, root.task_id, cwd, root.session_id)
-      // Recreate each release's tasks table layout while retaining its related tables.
       seed.db.exec('ALTER TABLE tasks DROP COLUMN archived_at')
       if (version === '0.8.8') seed.db.exec('ALTER TABLE tasks DROP COLUMN pinned_at')
     } finally {

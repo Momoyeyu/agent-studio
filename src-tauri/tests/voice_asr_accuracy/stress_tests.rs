@@ -19,13 +19,11 @@ fn click_generator_places_exact_loud_frames_and_matches_p95_knee() {
     }
     assert!((rms_dbfs(&pcm[1_600..3_200]) - -50.0).abs() < 1.0);
 
-    // At 3 s (N=30) exact p95 math: 1 loud frame fails, 2 loud frames pass.
     let k1 = click_train_with_floor(3, &[0], -20.0, -50.0);
     let k2 = click_train_with_floor(3, &[0, 1], -20.0, -50.0);
     assert!(!measure_speech_activity(&k1).is_speech);
     assert!(measure_speech_activity(&k2).is_speech);
 
-    // At 1 s (N=10) 1 loud frame suffices.
     let k1_at_1s = click_train_with_floor(1, &[0], -20.0, -50.0);
     assert!(measure_speech_activity(&k1_at_1s).is_speech);
 }
@@ -33,7 +31,6 @@ fn click_generator_places_exact_loud_frames_and_matches_p95_knee() {
 #[test]
 fn two_frame_burst_latch_releases_at_exact_32_frame_boundary() {
     let base = click_train_with_floor(4, &[0, 1], -20.0, -50.0);
-    // Verified p95 index math: N=30 and N=31 have min_loud=2; N=32 needs 3 loud frames.
     for n in [30_usize, 31] {
         assert!(
             measure_speech_activity(&base[..n * 1_600]).is_speech,

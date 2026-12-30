@@ -28,8 +28,6 @@ const BETA_DEFS = `    <linearGradient id="betaRibbon" x1="140" y1="910" x2="900
     </filter>
   </defs>`
 
-// Left-low -> right-high diagonal sash clipped by #tileClip; at x=622 its top edge (y=828)
-// stays 25px below the teal worker tile bottom (y=803), leaving all leader/worker tiles intact.
 const BETA_RIBBON = `    <g>
       <path d="M80 876L944 800V944H80V876Z" fill="url(#betaRibbon)"/>
       <path d="M80 876L944 800" stroke="#4ED7CA" stroke-opacity=".22" stroke-width="10" filter="url(#glow)"/>
@@ -154,8 +152,6 @@ const encodePng = ({ width, height, rgba }) => {
   ])
 }
 
-// qlmanage composites SVGs onto opaque white; diffing beta vs orig isolates the ribbon,
-// which is applied only onto fully opaque pixels of the stable icon to preserve alpha/shadows.
 const compositeBetaPng = (stablePng, origPng, betaPng) => {
   const stable = decodePng(stablePng)
   const orig = decodePng(origPng)

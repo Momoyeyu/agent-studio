@@ -128,7 +128,6 @@ const NodeSettingsFooter = ({
   </>
 )
 
-/** Launch config of the node; effort and swarm follow the CLI brand, like the kernel. */
 const useNodeLaunchConfig = (node: AgentNode, presets: CommandPreset[]) =>
   useLaunchConfig(presets, {
     presetId:
@@ -167,7 +166,6 @@ const useNodeSettingsForm = (
       ? buildNodeSettingsPatch({
           name,
           emoji,
-          // Saving unrelated fields must not rewrite an orphaned alias to its displayed base.
           presetId: config.presetId === node.resolved_brand ? undefined : config.presetId,
           model: config.model,
           mode: config.permissionMode,
@@ -182,7 +180,6 @@ const useNodeSettingsForm = (
         })
       : null
 
-  // Saving defaults never launches a process (next launch stays kernel-guarded); restarting does.
   const save = async (restartAfter: boolean) => {
     const patch = buildPatch()
     if (!patch || busy || (restartAfter && config.presetInstallBlocked)) return

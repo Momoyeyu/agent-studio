@@ -1,7 +1,5 @@
-// #3 Stage 1 pause-aligned segment commit accuracy gate against the real bundled
-// SenseVoiceSmall-int8 + Silero VAD models. Multi-sentence clips are built in memory from the
-// pinned fixtures, fed through `VoiceManager` at 2x real time, and compared against an
-// unsegmented full-buffer decode of the same PCM. Opens zero audio devices.
+// Pause-aligned segment commit accuracy gate against the bundled SenseVoiceSmall-int8 + Silero
+// VAD models, fed through `VoiceManager` from in-memory PCM. Opens zero audio devices.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

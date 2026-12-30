@@ -91,7 +91,6 @@ const startKernel = async (useDefaultAvailability = false) => {
   const projectRoot = makeDir('studio-oneclick-proj-')
   vi.stubEnv('AGENT_STUDIO_HOME', home)
   vi.stubEnv('AGENT_STUDIO_SKILL_HOME', join(home, 'skills'))
-  // Models `discoverUserPath`: a forced discovery refreshes the cached login PATH for later reads.
   let currentPath = initialBin
   const getUserPath = vi.fn(async (opts?: { force?: boolean }) => {
     if (opts?.force) currentPath = refreshedBin
@@ -218,7 +217,6 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
           : 'curl -fsSL https://claude.ai/install.sh | bash',
     })
 
-    // Idempotent while running.
     const dup = await rpcRaw('preset.install', { id: 'claude', action: 'update' })
     expect((dup.body.data as CliInstallJob).started_at).toBe(job.started_at)
     expect((dup.body.data as CliInstallJob).action).toBe('install')
@@ -227,7 +225,6 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
     const statusRunning = (await rpcRaw('preset.installStatus')).body.data as CliInstallJob[]
     expect(statusRunning).toMatchObject([{ preset_id: 'claude', status: 'running' }])
 
-    // Simulate the installer writing the binary into a dir only visible after forced PATH refresh.
     const shim = join(kernel.binDir, process.platform === 'win32' ? 'studio.cmd' : 'studio')
     rmSync(shim, { force: true })
     expect(existsSync(shim)).toBe(false)
@@ -246,7 +243,6 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
       const last = presetsEvents.at(-1)
       expect(last?.presets.find((p) => p.id === 'claude')?.installed).toBe(true)
     })
-    // Non-master WS clients still get `presets`, but never `cli_install`.
     expect(nodeEvents.some((e) => e.type === 'presets')).toBe(true)
     expect(nodeEvents.some((e) => e.type === 'cli_install')).toBe(false)
 
@@ -255,7 +251,6 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
       { preset_id: 'claude', status: 'succeeded', output: 'Installing Claude Code...' },
     ])
 
-    // Default action flips to `update` now that `claude` is installed.
     const upd = await rpcRaw('preset.install', { id: 'claude' })
     expect(upd.body.data).toMatchObject({ action: 'update', command: 'claude update' })
     children[1]?.close(0)
@@ -296,7 +291,6 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
       expect(res.status, id).toBe(400)
       expect(res.body).toMatchObject({ ok: false, code: CLI_INSTALL_UNSUPPORTED_CODE })
     }
-    // Even an action string containing auth keywords stays 400 because a structured code is set.
     const badAction = await rpcRaw('preset.install', {
       id: 'claude',
       action: 'grant-permissions-token',
@@ -374,7 +368,6 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
     }
     expect(kernel.pty.isLive(root.id)).toBe(true)
 
-    // A later unsuccessful preflight must still preserve the healthy predecessor.
     rmSync(executable)
     const stop = vi.spyOn(kernel.pty, 'stop')
     const missing = await rpcRaw('node.restart', { task_id: task.id, target: root.id })

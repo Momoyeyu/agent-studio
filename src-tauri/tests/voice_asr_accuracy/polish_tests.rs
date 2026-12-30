@@ -148,7 +148,7 @@ pub(super) fn default_loopback_cases() -> Vec<PolishMockCase> {
         &[],
         vec![sse_response("超时不应提交这部分。", 3_300, 0, "stop")],
     );
-    timeout_case.run_runner = false; // runner timeout passthrough already covered by unit tests
+    timeout_case.run_runner = false;
     cases.push(timeout_case);
     cases
 }
@@ -238,8 +238,6 @@ fn loopback_sse_mock_polish_scorecard_is_deterministic_and_safe() {
     assert_eq!(keep_id.identifier_after_committed.matched, 2);
     assert!(keep_id.preservation_rpc.digit_runs_equal);
 
-    // Post-D4 guards: identifier corruption and negation/digit flips are rejected kernel-side
-    // (reason = guard_rejected) and fall back to exact raw on both RPC and committed runner output.
     let bad_id = &result.scorecard.cases[by_id("tech_identifier_corrupted")];
     assert!(!bad_id.polished_rpc);
     assert_eq!(bad_id.reason.as_deref(), Some("guard_rejected"));
@@ -338,7 +336,6 @@ fn loopback_sse_mock_polish_scorecard_is_deterministic_and_safe() {
     }
     assert!(result.scorecard.aggregate.fallback_wasted_ms_total >= 3_000);
 
-    // Determinism check on the fast cases (skip repeating the 3.1s timeout twice): identical text/reason/CER.
     let fast_indices: Vec<usize> = (0..cases.len()).filter(|&i| i != timeout_idx).collect();
     let fast_cases: Vec<PolishMockCase> = fast_indices.iter().map(|&i| cases[i].clone()).collect();
     let second = run_loopback_harness(&fast_cases).expect("second run");

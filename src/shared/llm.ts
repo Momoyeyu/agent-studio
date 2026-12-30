@@ -1,6 +1,3 @@
-// Generic bring-your-own-key LLM provider contract (OpenAI-compatible Chat Completions).
-// Feature-agnostic: consumers such as voice polish read this config without owning it.
-
 export type LlmEndpointKind = 'unset' | 'loopback' | 'cloud' | 'invalid'
 
 export type LlmEndpointResolution =
@@ -11,11 +8,9 @@ export type LlmEndpointResolution =
 export interface LlmProviderConfig {
   base_url: string
   model: string
-  /** Kernel-only secret. Never serialized into an RPC response, event, or log. */
   api_key: string
 }
 
-/** Renderer-safe projection of `LlmProviderConfig`; structurally has no `api_key`. */
 export interface LlmConfigView {
   base_url: string
   model: string
@@ -26,10 +21,8 @@ export interface LlmConfigView {
 }
 
 export interface LlmConfigPatch {
-  /** `''` clears the endpoint; invalid non-empty values are rejected by the kernel. */
   base_url?: string
   model?: string
-  /** Write-only: a string sets, `null` clears, `undefined` keeps the stored key only at the same endpoint. */
   api_key?: string | null
 }
 
@@ -50,7 +43,6 @@ export type LlmErrorCode =
 export interface LlmTestInput {
   base_url?: string
   model?: string
-  /** Stored key is used only when omitted AND the normalized endpoint matches stored config. */
   api_key?: string
 }
 
@@ -59,7 +51,6 @@ export interface LlmTestResult {
   latency_ms: number
   status?: number
   error_code?: LlmErrorCode
-  /** Fixed template plus status; never echoes the provider body and always redacts the key. */
   message?: string
 }
 
@@ -94,10 +85,6 @@ const normalizeChatPath = (pathname: string): string => {
   return `${trimmed}/v1/chat/completions`
 }
 
-/**
- * Validates a user-entered base URL and resolves the Chat Completions endpoint.
- * Loopback hosts accept `http:` or `https:`; remote hosts require `https:` and carry no URL credentials.
- */
 export const resolveLlmEndpoint = (raw: string): LlmEndpointResolution => {
   const trimmed = raw.trim()
   if (!trimmed) return { kind: 'unset' }
@@ -117,7 +104,6 @@ export const resolveLlmEndpoint = (raw: string): LlmEndpointResolution => {
   return { kind: loopback ? 'loopback' : 'cloud', url: parsed.toString() }
 }
 
-/** Credentials belong to one normalized destination, including its port and API path. */
 export const sameLlmEndpoint = (a: string, b: string): boolean => {
   const left = resolveLlmEndpoint(a)
   const right = resolveLlmEndpoint(b)
@@ -126,7 +112,6 @@ export const sameLlmEndpoint = (a: string, b: string): boolean => {
 
 export const classifyLlmEndpoint = (raw: string): LlmEndpointKind => resolveLlmEndpoint(raw).kind
 
-/** Loopback endpoints may run without a key; remote endpoints require both `https:` and a key. */
 export const isLlmConfigured = (config: LlmProviderConfig): boolean => {
   const endpoint = resolveLlmEndpoint(config.base_url)
   if (endpoint.kind === 'unset' || endpoint.kind === 'invalid') return false
@@ -134,7 +119,6 @@ export const isLlmConfigured = (config: LlmProviderConfig): boolean => {
   return endpoint.kind === 'loopback' || config.api_key.trim().length > 0
 }
 
-/** Reveals the last 4 characters only for keys long enough that doing so is safe. */
 export const maskApiKey = (apiKey: string): string | null => {
   const trimmed = apiKey.trim()
   if (!trimmed) return null

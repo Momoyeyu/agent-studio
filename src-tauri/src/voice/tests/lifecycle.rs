@@ -5,7 +5,6 @@ use std::time::Duration;
 use super::{harness, wait_until, FakeCapture, FakeEngine};
 use crate::voice::{VoiceErrorCode, VoiceStateEvent, VoiceStatus, VoiceTranscript};
 
-// `fail_recording` drops the stream just before emitting `Idle`, so wait for the event as well.
 fn wait_for_idle_event(events: &Arc<Mutex<Vec<VoiceStateEvent>>>) -> bool {
     wait_until(Duration::from_secs(2), || {
         events
@@ -14,6 +13,30 @@ fn wait_for_idle_event(events: &Arc<Mutex<Vec<VoiceStateEvent>>>) -> bool {
             .last()
             .is_some_and(|event| event.status == VoiceStatus::Idle)
     })
+}
+
+#[test]
+fn device_failure_reaches_the_editor_before_a_slow_partial_finishes() {
+    let capture = FakeCapture::ok();
+    let (engine, entered, release) = FakeEngine::gated();
+    let (manager, events, _dir) = harness(Arc::clone(&capture), engine);
+    let started = manager.start().expect("start");
+    capture.push_audio(16_000);
+    entered
+        .recv_timeout(Duration::from_secs(3))
+        .expect("partial started");
+    capture.push_error(VoiceErrorCode::NoInputDevice);
+    let notified = wait_for_idle_event(&events);
+    let released = capture.is_released();
+    release.send(()).expect("release partial");
+    assert!(notified && released);
+    let events = events.lock().expect("events");
+    let last = events.last().expect("idle");
+    assert_eq!(last.session_id.as_ref(), Some(&started.session_id));
+    assert_eq!(
+        last.error.as_ref().map(|e| e.code),
+        Some(VoiceErrorCode::NoInputDevice)
+    );
 }
 
 #[test]
@@ -85,7 +108,18 @@ fn stop_after_cap_transcribes_captured_audio_instead_of_discarding_it() {
     let (manager, events, _dir) = harness(Arc::clone(&capture), Arc::clone(&engine));
     let started = manager.start().expect("start");
     capture.fill_to_cap();
-    assert!(wait_for_cap_event(&events), "cap tick must arrive");
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            events
+                .lock()
+                .expect("events")
+                .iter()
+                .filter(|e| e.cap_reached)
+                .count()
+                >= 4
+        }),
+        "a delayed renderer should still be able to stop at the cap"
+    );
 
     let transcript = manager.stop(&started.session_id).expect("stop at cap");
     assert!(transcript.cap_reached);
@@ -111,7 +145,7 @@ fn short_recording_returns_empty_transcript_without_calling_engine() {
     let engine = FakeEngine::ok("should not run");
     let (manager, _events, _dir) = harness(Arc::clone(&capture), Arc::clone(&engine));
     let started = manager.start().expect("start");
-    capture.push_audio(3_999); // < 250 ms at 16 kHz
+    capture.push_audio(3_999);
     let transcript = manager.stop(&started.session_id).expect("stop");
     assert_eq!(transcript.text, "");
     assert_eq!(transcript.duration_ms, 249);
@@ -293,7 +327,6 @@ fn amplitude_for_dbfs(dbfs: f32) -> f32 {
     10.0_f32.powf(dbfs / 20.0)
 }
 
-// 30 interleaved 100 ms frames (3 s): 20 quiet + 10 loud, so p50 == quiet_dbfs and p95 == loud_dbfs.
 fn two_level_buffer(quiet_dbfs: f32, loud_dbfs: f32) -> Vec<f32> {
     const FRAME: usize = 1_600;
     let quiet = amplitude_for_dbfs(quiet_dbfs);
@@ -303,7 +336,6 @@ fn two_level_buffer(quiet_dbfs: f32, loud_dbfs: f32) -> Vec<f32> {
         .collect()
 }
 
-// Deterministic broadband noise scaled so whole-buffer RMS sits at `dbfs`.
 fn steady_noise(samples: usize, dbfs: f32) -> Vec<f32> {
     let mut state = 0x2545_F491_u32;
     let raw: Vec<f32> = (0..samples)
@@ -317,7 +349,6 @@ fn steady_noise(samples: usize, dbfs: f32) -> Vec<f32> {
     raw.into_iter().map(|s| s * gain).collect()
 }
 
-// Steady 60 Hz mains hum + harmonics: flat envelope, but SenseVoice decodes it into words.
 fn mains_hum(samples: usize, dbfs: f32) -> Vec<f32> {
     let raw: Vec<f32> = (0..samples)
         .map(|i| {
@@ -348,7 +379,7 @@ fn stop_with_engine(samples: &[f32], engine: Arc<FakeEngine>) -> (VoiceTranscrip
 
 #[test]
 fn digital_silence_skips_engine_and_returns_empty_transcript() {
-    let (transcript, calls) = stop_with_samples(&vec![0.0_f32; 51_200]); // 3.2 s, QA repro length
+    let (transcript, calls) = stop_with_samples(&vec![0.0_f32; 51_200]);
     assert_eq!(transcript.text, "");
     assert_eq!(transcript.duration_ms, 3_200);
     assert_eq!(transcript.elapsed_ms, 0);
@@ -357,8 +388,6 @@ fn digital_silence_skips_engine_and_returns_empty_transcript() {
 
 #[test]
 fn steady_room_noise_above_minus_45_dbfs_skips_engine() {
-    // A1 regression: built-in mic room noise at -40..-30 dBFS passed the old whole-buffer -45 dBFS
-    // gate and SenseVoice inserted "." / "。". Steady noise has no speech dynamics at any level.
     for seconds in [3_usize, 14] {
         let len = seconds * 16_000;
         for dbfs in [-50.0_f32, -45.0, -40.0, -35.0, -30.0] {
@@ -377,8 +406,6 @@ fn steady_room_noise_above_minus_45_dbfs_skips_engine() {
 
 #[test]
 fn speech_gate_enforces_frame_level_and_dynamic_range() {
-    // `FakeEngine` provides no VAD, so `VoiceManager` exercises `EnergySpeechDetector` here.
-    // Loud frames just below MIN_SPEECH_FRAME_DBFS (-40 dBFS) are rejected even with dynamics.
     let (quiet_speech, calls) = stop_with_samples(&two_level_buffer(-70.0, -41.0));
     assert_eq!(quiet_speech.text, "");
     assert_eq!(calls, 0);
@@ -387,7 +414,6 @@ fn speech_gate_enforces_frame_level_and_dynamic_range() {
     assert_eq!(audible_speech.text, "transcribed");
     assert_eq!(calls, 1);
 
-    // Loud frames with < MIN_SPEECH_DYNAMIC_DB (4 dB) of p95-p50 spread are steady noise, not speech.
     let (flat, calls) = stop_with_samples(&two_level_buffer(-23.5, -20.0));
     assert_eq!(flat.text, "");
     assert_eq!(calls, 0);

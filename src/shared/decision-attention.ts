@@ -131,7 +131,6 @@ export class DecisionAttentionTracker {
     for (const interaction of snapshot.interactions ?? []) {
       this.interactions.set(interaction.node_id, interaction)
     }
-    // Startup/reconnect hydration restores the badge count without replaying backlog notifications.
     const result = this.evaluate(now, true)
     this.hydrated = true
     return result

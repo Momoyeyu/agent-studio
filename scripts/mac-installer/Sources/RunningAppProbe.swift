@@ -2,12 +2,9 @@ import AppKit
 import Darwin
 import Foundation
 
-/// Read-only detection of processes executing from inside an app bundle. This probe never
-/// signals, terminates, or otherwise touches any process.
 enum RunningAppProbe {
   private static let maxPathSize = 4096
 
-  /// True when `candidatePath` is the bundle's main executable or any helper inside it.
   static func path(_ candidatePath: String, isInsideBundle bundlePath: String) -> Bool {
     let bundle = bundlePath.hasSuffix("/") ? String(bundlePath.dropLast()) : bundlePath
     guard !bundle.isEmpty else { return false }
@@ -32,8 +29,6 @@ enum RunningAppProbe {
     return paths
   }
 
-  /// Combines LaunchServices' view of the GUI app with a raw executable-path scan so helper
-  /// children (the bundled Node kernel, PTYs) also block a bundle swap.
   static func runningProcesses(inBundle bundlePath: String, bundleIdentifier: String) -> [String] {
     let selfPid = ProcessInfo.processInfo.processIdentifier
     var hits = executablePaths(ofAllProcessesExcepting: selfPid).filter {

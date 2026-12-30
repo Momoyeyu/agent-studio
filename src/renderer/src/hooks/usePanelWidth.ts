@@ -39,9 +39,7 @@ export const usePanelWidth = ({
   useEffect(() => {
     try {
       window.localStorage.setItem(storageKey, String(width))
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
+    } catch {}
   }, [storageKey, width])
 
   useEffect(() => () => stopRef.current?.(), [])

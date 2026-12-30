@@ -62,6 +62,7 @@ export interface WakeDeliveryDeps {
   emitNodes: (taskId: string) => void
   onInputRejected?: PtyManagerEvents['onInputRejected']
   onSessionIssue?: (nodeId: string, issue: SessionIssue, holderName?: string) => void
+  onUserMessageChange?: (taskId: string, nodeId: string) => void
 }
 
 export interface DeliverMessageInput {
@@ -137,8 +138,6 @@ export class WakeDelivery {
     return this.liveOwner(nodeId) === target.owner ? { ok: true } : STOPPED
   }
 
-  // A live node still `starting` can fail the recovery readiness wait for reasons `submitPrompt`
-  // owns: the user typed in the PTY, or an unsent draft hides the CLI's prompt_ready rule.
   private shouldDeferToSubmit(nodeId: string, reason: string): boolean {
     if (!this.liveOwner(nodeId)) return false
     if (reason === 'user_input') return true
@@ -184,11 +183,9 @@ export class WakeDelivery {
     if (this.liveOwner(nodeId) !== started.owner || this.inflight.get(nodeId) !== attempt)
       return STOPPED
     const readiness = await this.deps.pty.waitUntilReadyForRecovery(nodeId, timeoutMs)
-    if (
-      this.inflight.get(nodeId) !== attempt ||
-      started.owner.incarnation !== readiness.incarnation
-    )
-      return STOPPED
+    const stale =
+      this.inflight.get(nodeId) !== attempt || started.owner.incarnation !== readiness.incarnation
+    if (stale) return STOPPED
     if (readiness.ready) return started
     return { ok: false, delivery: 'failed', reason: readiness.reason ?? 'timeout' }
   }
@@ -196,6 +193,11 @@ export class WakeDelivery {
   async deliverMessage(input: DeliverMessageInput): Promise<MessageDeliveryResult> {
     const { target, messageId, payload, fromNode, kind, interrupt, autoStart } = input
     const { db, pty } = this.deps
+    const isUserPrompt = fromNode === null && kind === 'user'
+    const fail = (reason: string): void => {
+      db.setMessageDelivery(messageId, 'failed', reason)
+      if (isUserPrompt) this.deps.onUserMessageChange?.(target.task_id, target.id)
+    }
     const result = (
       delivery: MessageDeliveryResult['delivery'],
       reason?: string,
@@ -211,20 +213,16 @@ export class WakeDelivery {
     const owner = this.liveOwner(target.id)
     if (waking || !owner || owner.status === 'starting') {
       if (!waking && !owner && autoStart === false) {
-        // `studio interrupt -m` never auto-starts a stopped/sleeping node; a pending row would
-        // linger undelivered in the inbox and block auto-sleep after a manual start.
         if (interrupt) {
-          db.setMessageDelivery(messageId, 'failed')
+          fail('node_not_running')
           return result('failed', 'node_not_running', 'not_running')
         }
         return result('queued', 'node_not_running')
       }
-      // Terminal typing and chat messages (human or agent) must never start a session_issue node
-      // or clear its issue; only explicit recovery actions (startNode / restartNode / fresh session) may.
       const receipt = await this.acquireTarget(target.id, { allowSessionIssue: false })
       const woke = this.checkTarget(target.id, receipt)
       if (!woke.ok && !this.shouldDeferToSubmit(target.id, woke.reason)) {
-        db.setMessageDelivery(messageId, 'failed')
+        fail(woke.reason)
         return result('failed', woke.reason)
       }
     }
@@ -235,11 +233,10 @@ export class WakeDelivery {
       const direct = fromNode === null && kind !== 'system'
       const delivery = await pty.submitPrompt(target.id, payload, {
         direct,
-        // A TUI digesting a long agent paste can swallow the first Enter; retry only on proof.
         verifySubmit: direct || interrupt ? undefined : 'owned',
         interrupt: interrupt === true,
         onDelivered: () => {
-          db.setMessageDelivery(messageId, 'delivered')
+          db.setMessageDelivery(messageId, isUserPrompt ? 'unconfirmed' : 'delivered')
           this.deps.emitNodes(target.task_id)
         },
         onFailed: (error) => {
@@ -248,7 +245,7 @@ export class WakeDelivery {
             failedReason = partial ? 'pasted_before_blocker' : errorMessage(error)
             return
           }
-          db.setMessageDelivery(messageId, 'failed')
+          fail(partial ? 'pasted_before_blocker' : errorMessage(error))
           if (partial) this.deps.onInputRejected?.(target.id, '已贴未提交，请检查终端')
           this.deps.emitNodes(target.task_id)
         },
@@ -257,12 +254,14 @@ export class WakeDelivery {
         },
       })
       if (failedReason || outcome?.reason === 'pasted_before_blocker') {
-        db.setMessageDelivery(messageId, 'failed')
-        return result('failed', failedReason ?? outcome?.reason, interrupt ? 'blocked' : undefined)
+        const reason = failedReason ?? 'pasted_before_blocker'
+        fail(reason)
+        return result('failed', reason, interrupt ? 'blocked' : undefined)
       }
-      // A still-busy interrupt falls back to the CLI's own queue: the PTY already has the bytes,
-      // so Studio records it delivered while the RPC result honestly reports queued/still_busy.
-      if (delivery === 'delivered' || (outcome?.written && outcome.reason === 'still_busy')) {
+      const stillBusy = outcome?.written === true && outcome.reason === 'still_busy'
+      if (isUserPrompt && (delivery === 'delivered' || stillBusy)) {
+        db.setMessageDelivery(messageId, 'unconfirmed', stillBusy ? 'still_busy' : null)
+      } else if (delivery === 'delivered' || stillBusy) {
         db.setMessageDelivery(messageId, 'delivered')
       }
       const interruptOutcome = interrupt ? toInterruptOutcome(delivery, outcome) : undefined
@@ -270,8 +269,8 @@ export class WakeDelivery {
       queued = true
       return result('queued', outcome?.reason ?? 'user_typing', interruptOutcome)
     } catch (error) {
-      db.setMessageDelivery(messageId, 'failed')
       const code = readRpcErrorFields(error).code
+      fail(code ?? errorMessage(error))
       if (
         code === 'pasted_before_blocker' ||
         code === 'user_typing' ||
@@ -364,7 +363,6 @@ export class WakeDelivery {
     try {
       await pty.start(node.id)
     } catch (error) {
-      // Pre-spawn rejections (e.g. cli_not_installed) leave no live process; don't strand `starting`.
       if (!pty.isLive(node.id) && db.getNode(node.id)?.status === 'starting') {
         db.updateNode(node.id, { status: previousStatus })
         this.deps.emitNodes(node.task_id)
@@ -378,14 +376,9 @@ export class WakeDelivery {
     }
     const owner = this.liveOwner(node.id)
     if (!owner) {
-      const started = db.getNode(node.id)
-      return {
-        ok: false,
-        delivery: 'failed',
-        reason: started?.session_issue
-          ? `session_issue:${started.session_issue}`
-          : 'spawn_did_not_start',
-      }
+      const issue = db.getNode(node.id)?.session_issue
+      const reason = issue ? `session_issue:${issue}` : 'spawn_did_not_start'
+      return { ok: false, delivery: 'failed', reason }
     }
     return { ok: true, owner }
   }

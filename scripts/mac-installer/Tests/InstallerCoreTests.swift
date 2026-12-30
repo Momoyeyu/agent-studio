@@ -1,8 +1,5 @@
 import Foundation
 
-/// Standalone assertion runner compiled with `swiftc` alongside `InstallerCore.swift`,
-/// `InstallerFlow.swift`, `KernelLockWait.swift`, `Localization.swift`, and `RunningAppProbe.swift`
-/// (no XCTest / Xcode required). Driven by `tests/unit/mac-installer-swift.test.ts` in `pnpm test:ci`.
 private var failures = 0
 
 private func expect(_ condition: @autoclosure () -> Bool, _ label: String) {
@@ -87,7 +84,6 @@ func testConfirmSheetPlan() {
   expect(downgradePlan?.isConfirmDestructive == true, "downgrade button is visually destructive")
 }
 
-// MARK: - KernelLockWait (D2a)
 
 func testKernelLockPathResolution() {
   let home = URL(fileURLWithPath: "/Users/tester", isDirectory: true)
@@ -275,7 +271,6 @@ func testRunningAppProbePathMatch() {
   )
 }
 
-// MARK: - InstallerFlow state machine
 
 private let reinstall = InstallDecision.reinstall(version: "0.9.2-beta.498f210")
 private let installed = "0.9.2-beta.498f210"
@@ -292,7 +287,6 @@ private func env(
   )
 }
 
-/// (a) A poll tick while the confirm sheet is open must never enqueue a second sheet.
 func testPollNeverStacksSecondConfirmSheet() {
   var flow = InstallerFlow(initialState: .ready(reinstall, installedVersion: installed))
   expectEqual(flow.handle(.primaryAction(env(true))), .none, "running app blocks on Install")
@@ -311,7 +305,6 @@ func testPollNeverStacksSecondConfirmSheet() {
   expectEqual(flow.state, .confirming(reinstall), "primary action does not leave confirming")
 }
 
-/// (b) Confirm -> target running again -> blocked -> target quits -> installs with no 2nd prompt.
 func testConfirmWhileRunningAgainResumesWithoutSecondPrompt() {
   var flow = InstallerFlow(initialState: .blockedByRunningApp)
   expectEqual(flow.handle(.pollTick(env(false))), .presentConfirm(reinstall), "quit opens confirm")
@@ -328,7 +321,6 @@ func testConfirmWhileRunningAgainResumesWithoutSecondPrompt() {
   expectEqual(flow.state, .installing, "installing without a second prompt")
 }
 
-/// Same guarantee when the app restarts mid-install (`AppInstaller` throws `.appStillRunning`).
 func testAppStillRunningDuringInstallKeepsConfirmation() {
   var flow = InstallerFlow(initialState: .confirming(reinstall))
   expectEqual(
@@ -345,7 +337,6 @@ func testAppStillRunningDuringInstallKeepsConfirmation() {
   expectEqual(flow.handle(.pollTick(env(false))), .beginInstall, "resumes without a second prompt")
 }
 
-/// (c) Confirm -> Cancel -> ready/blocked with no stray timer and no reused confirmation.
 func testCancelFromConfirmLeavesNoStrayTimer() {
   var quitFlow = InstallerFlow(initialState: .confirming(reinstall))
   expectEqual(quitFlow.handle(.confirmResponse(confirmed: false, environment: env(false))), .none, "cancel")

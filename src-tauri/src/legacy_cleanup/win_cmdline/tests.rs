@@ -94,7 +94,6 @@ fn parses_peb_and_unicode_string_with_strict_bounds() {
         decode_utf16le(&[0x41]),
         Err(NativeCmdlineError::InvalidData)
     );
-    // Lone surrogate decodes lossily without panicking.
     assert!(decode_utf16le(&[0x00, 0xd8, 0x41, 0x00]).is_ok());
     let cjk: Vec<u8> = "node C:\\中文\\kernel\\index.mjs"
         .encode_utf16()
@@ -117,7 +116,6 @@ fn tiered_verification_avoids_powershell_and_fails_closed() {
         Some("node kernel/index.js --daemon".to_string())
     };
 
-    // Tier 1: recycled non-node PID -> reject immediately.
     assert!(!verify_legacy_kernel(
         42,
         1,
@@ -132,7 +130,6 @@ fn tiered_verification_avoids_powershell_and_fails_closed() {
     ));
     assert_eq!((native_calls.get(), ps_calls.get()), (0, 0));
 
-    // Guard own/invalid PIDs and exited processes.
     assert!(!verify_legacy_kernel(
         1,
         1,
@@ -152,7 +149,6 @@ fn tiered_verification_avoids_powershell_and_fails_closed() {
         run_ps,
     ));
 
-    // Tier 2: native command line decides without PowerShell (both match and non-match).
     assert!(verify_legacy_kernel(
         42,
         1,
@@ -176,7 +172,6 @@ fn tiered_verification_avoids_powershell_and_fails_closed() {
     ));
     assert_eq!(ps_calls.get(), 0);
 
-    // Tier 3: native failure / WoW64 / no VM read / unknown image -> PowerShell with clamped budget.
     for (image, native) in [
         ((ImageCheck::Node, true), Err(NativeCmdlineError::Wow64)),
         (
@@ -200,7 +195,6 @@ fn tiered_verification_avoids_powershell_and_fails_closed() {
         assert_eq!(ps_budget.get(), Duration::from_secs(3));
     }
 
-    // PowerShell timeout -> fail closed; insufficient budget -> skip PowerShell entirely.
     ps_calls.set(0);
     assert!(!verify_legacy_kernel(
         42,

@@ -59,7 +59,6 @@ const gitErrorDetail = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error)
 }
 
-// A linked worktree can be removed independently. Record the main worktree as cleanup anchor.
 const mainRepoRoot = (cwd: string): string | null => {
   const commonDir = tryGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   if (!commonDir) return null
@@ -121,9 +120,7 @@ export const createManagedWorktree = (
     tryGit(rootDir, ['worktree', 'prune'])
     try {
       rmSync(dir, { recursive: true, force: true })
-    } catch {
-      // best-effort removal of a partially created worktree directory
-    }
+    } catch {}
     if (!/already exists/i.test(detail) && branchExists(rootDir, branch)) {
       tryGit(rootDir, ['branch', '-D', branch])
     }
@@ -132,7 +129,6 @@ export const createManagedWorktree = (
   return { cwd: realpathSync(dir), branch, baseRef: recordedBase, repoRoot }
 }
 
-// Resolve the actual base directory once, before CLI preflight and worktree creation.
 export const resolveRecruitCwd = (
   task: Pick<Task, 'id' | 'storage_dir'>,
   primaryDir: string | undefined,

@@ -1,6 +1,7 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
 import type { CliInstallJob } from './cli-installation.ts'
 import type { InterruptCapability } from './interrupt.ts'
+import type { MessageKind } from './message-types.ts'
 import type { NativeCapabilities, NativeLaunchOptions } from './native-controls.ts'
 import type { Project, Task } from './project-task-types.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
@@ -12,6 +13,7 @@ export type { CliInstallAction, CliInstallJob, CliInstallJobStatus } from './cli
 export * from './diff-types.ts'
 export * from './file-list-types.ts'
 export * from './llm.ts'
+export * from './message-types.ts'
 export * from './native-controls.ts'
 export * from './project-task-types.ts'
 export * from './recovery-types.ts'
@@ -71,7 +73,6 @@ export interface PresetCapabilities {
   paste_style?: 'bracketed' | 'plain'
   interrupt?: InterruptCapability
   native?: NativeCapabilities
-  /** Options that always take the next token as their value, e.g. Codex `-c key=value`. */
   value_flags?: string[]
 }
 
@@ -85,7 +86,6 @@ export interface CommandPreset {
   is_builtin: boolean
   created_at: number
   updated_at: number
-  // Computed at runtime by the kernel's local CLI probe; never persisted to SQLite.
   installed?: boolean
   install_hint?: string
 }
@@ -109,8 +109,6 @@ export interface AgentNode extends NodeWorktreeFields, NativeLaunchOptions {
   role: NodeRole
   emoji: string | null
   preset_id: string
-  // Derived by the kernel at presentation time when `preset_id` is no longer in `command_presets`;
-  // never persisted to SQLite.
   resolved_brand?: string | null
   model: string | null
   detected_model?: string | null
@@ -132,20 +130,6 @@ export interface AgentNode extends NodeWorktreeFields, NativeLaunchOptions {
   updated_at: number
 }
 
-export type MessageKind = 'user' | 'send' | 'report' | 'system'
-export type MessageDelivery = 'pending' | 'delivered' | 'failed'
-export interface StudioMessage {
-  id: string
-  task_id: string
-  from_node_id: string | null
-  to_node_id: string
-  kind: MessageKind
-  body: string
-  delivery: MessageDelivery
-  created_at: number
-  delivered_at: number | null
-}
-
 export type NodeHandoffStatus = 'starting' | 'waiting_user' | 'sending' | 'delivered' | 'failed'
 
 export interface NodeHandoffState {
@@ -156,7 +140,6 @@ export interface NodeHandoffState {
   from_label: string
   to_label: string
   previous_session_id: string | null
-  /** Destination segment of this handoff; targets the one-step return. */
   segment_id?: string | null
   handoff_file: string | null
   transcript_paths: string[]
@@ -228,7 +211,6 @@ export interface TerminalSnapshot {
   cols?: number
   rows?: number
   serialized?: boolean
-  /** A live PTY has not written its first frame. Replace this disk preview when it does. */
   startup_preview?: boolean
   kitty_flags?: number
   kitty_state?: TerminalKittyState
@@ -248,6 +230,7 @@ export type StudioEvent =
   | { type: 'interaction_cleared'; node_id: string; task_id?: string }
   | { type: 'recovery'; status: RecoveryStatus }
   | { type: 'reports'; task_id: string }
+  | { type: 'messages'; task_id: string; node_id?: string }
   | { type: 'draft_restored'; node_id: string; task_id: string; chars: number }
   | { type: 'input_rejected'; node_id: string; message: string }
   | ChatDeltaEvent

@@ -97,8 +97,6 @@ const toolResultItem = (callId: string, output: unknown, isError: boolean): Pars
   stepGroup: true,
 })
 
-// Codex often records the same message in both streams. A repeated reply in
-// the same stream or a user quoting the assistant is a new message.
 const isMirror = (
   state: CodexState,
   kind: ChatItemKind,

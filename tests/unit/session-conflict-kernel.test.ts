@@ -21,9 +21,7 @@ afterEach(() => {
   for (const db of dbs.splice(0)) {
     try {
       db.close()
-    } catch {
-      // Already closed.
-    }
+    } catch {}
   }
 })
 

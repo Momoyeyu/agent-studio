@@ -35,10 +35,6 @@ const flushAll = async () => {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
 }
 
-// The original 67-member Tauri bridge contract at c19218c,
-// plus `readClipboardText` (0.8.0), `listPresets` (0.8.1 detection) and `installPreset` /
-// `listPresetInstalls` (0.8.1 one-click install), `interruptNode` and `sendModelCommand`
-// (0.8.2), plus the three project/task members added in 0.8.4.
 const FROZEN_BRIDGE_MEMBERS = [
   'platform',
   'getSnapshot',
@@ -75,6 +71,9 @@ const FROZEN_BRIDGE_MEMBERS = [
   'dismissInteraction',
   'markNodeRead',
   'sendMessage',
+  'listUnconfirmedMessages',
+  'resendMessage',
+  'dismissMessage',
   'interruptNode',
   'sendModelCommand',
   'terminalInput',
@@ -171,7 +170,6 @@ const createFakeBridgeApi = (platform: AgentStudioBridge['platform'] = 'darwin')
 }
 
 type FrozenMember = (typeof FROZEN_BRIDGE_MEMBERS)[number]
-// Compile-time exact key parity between `AgentStudioBridge` (host-bridge.ts) and the frozen contract.
 const BRIDGE_TYPE_KEY_PARITY: [
   Exclude<FrozenMember, keyof AgentStudioBridge>,
   Exclude<keyof AgentStudioBridge, FrozenMember>,
@@ -196,10 +194,10 @@ const createMinimalHostBridge = (
   },
 })
 
-describe('bridge 96-member parity & api.ts surface', () => {
-  it('exposes the exact 96-member AgentStudioBridge surface through StudioHostBridge', () => {
+describe('bridge 99-member parity & api.ts surface', () => {
+  it('exposes the exact 99-member AgentStudioBridge surface through StudioHostBridge', () => {
     expect(BRIDGE_TYPE_KEY_PARITY).toBe(true)
-    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(96)
+    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(99)
     const { bridgeApi } = createFakeBridgeApi('darwin')
     const bridge = createMinimalHostBridge(bridgeApi, 'darwin')
     expect(bridge.platform).toBe('darwin')
@@ -208,7 +206,7 @@ describe('bridge 96-member parity & api.ts surface', () => {
     expect(Object.keys(bridge.api).sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
   })
 
-  it('composes the real bootstrapTauriBridge api (74 RPC + 4 WS + 18 host) to the exact 96 keys', async () => {
+  it('composes the real bootstrapTauriBridge api (77 RPC + 4 WS + 18 host) to the exact 99 keys', async () => {
     const host = createTauriHost(
       (async (command: string) =>
         command === 'host_get_kernel_info'
@@ -539,22 +537,18 @@ describe('RendererDecisionNotificationsController', () => {
     const batchId = h.shown[0]?.batchId ?? ''
     expect(batchId.length).toBeGreaterThan(8)
 
-    // Frozen §2.9 payload click: focus + focus sync only (UI navigation arrives via api.onNotificationNavigate).
     h.listeners.click?.({ payload: { project_id: 'p1', task_id: 't1', node_id: 'root' } })
     expect(h.focusMainWindow).toHaveBeenCalledTimes(1)
     expect(navigated).toEqual([])
 
-    // Unknown / evicted batchId still focuses the window.
     h.listeners.click?.({ batchId: 'unknown-batch' })
     expect(h.focusMainWindow).toHaveBeenCalledTimes(2)
     expect(navigated).toEqual([])
 
-    // batchId-only echo resolves lazily through the core and emits once on onNavigate.
     h.listeners.click?.({ batchId })
     expect(h.focusMainWindow).toHaveBeenCalledTimes(3)
     expect(navigated).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'root' }])
 
-    // Settings change through the bridge cancels pending batches.
     h.listeners.event?.({
       type: 'interaction',
       interaction: { ...escalatedRootInteraction(), id: 'ix-root-2', updated_at: T0 + 10_000 },
@@ -592,7 +586,6 @@ describe('RendererDecisionNotificationsController', () => {
     })
     await expect(controller.start()).rejects.toThrow('synthetic sync subscribe failure')
     await flushAll()
-    // Subscriptions registered before the throw are rolled back; later ones are never created.
     expect(h.unlisten.event).toHaveBeenCalledTimes(1)
     expect(h.unlisten.focus).toHaveBeenCalledTimes(1)
     expect(h.listeners.click).toBeUndefined()
@@ -664,7 +657,6 @@ describe('RendererDecisionNotificationsController', () => {
     await controller.start()
     expect(h.bridgeApi.getSnapshot).toHaveBeenCalledTimes(1)
 
-    // Buffered before hydration; flushed once the retry succeeds.
     h.listeners.event?.({ type: 'interaction', interaction: escalatedRootInteraction() })
     await h.clock.advance(500)
     expect(h.bridgeApi.getSnapshot).toHaveBeenCalledTimes(2)
@@ -715,11 +707,9 @@ describe('RendererDecisionNotificationsController', () => {
     expect(calls).toBe(1)
 
     const first = controller.rehydrate()
-    // Coalesced: arrives before the first fetch starts, so no extra snapshot is needed.
     void controller.rehydrate()
     await flushAll()
     expect(calls).toBe(2)
-    // Arrives while call #2 is in flight: must schedule exactly one serialized follow-up (call #3).
     const second = controller.rehydrate()
     await flushAll()
     expect(calls).toBe(2)

@@ -129,7 +129,6 @@ pub async fn host_pick_directory(
     if let Some(dir) = default_path.filter(|dir| !dir.is_empty()) {
         builder = builder.set_directory(dir);
     }
-    // Attaching a macOS sheet to a hidden window (red-button hide) would leave it invisible.
     let main = app.get_webview_window(MAIN_WINDOW_LABEL);
     if let Some(window) = main
         .as_ref()
@@ -296,7 +295,6 @@ pub fn host_show_notification(
     notify::show(&app, &clicks, &batch_id, &title, &body, payload);
 }
 
-// Flat 5-key `BadgePresentation` invoke contract (`04-native-commands.json:283-297`) plus 3 injected args.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn host_present_badge(
@@ -376,8 +374,6 @@ pub fn host_window_toggle_maximize(webview: WebviewWindow<Wry>) {
     }
 }
 
-// Routes through `WindowEvent::CloseRequested`, so macOS keeps its hide-in-Dock behavior and
-// Windows/Linux close the last window into the graceful quit flow.
 #[tauri::command]
 pub fn host_window_close(webview: WebviewWindow<Wry>) {
     if is_main_window(&webview) {
@@ -462,7 +458,6 @@ pub async fn host_voice_cancel(
     if !is_main_window(&webview) {
         return Err(VoiceError::engine_failed("Untrusted IPC sender"));
     }
-    // Stopping the capture may join a running offline decode.
     let voice = Arc::clone(&voice);
     tauri::async_runtime::spawn_blocking(move || voice.cancel(&session_id))
         .await
@@ -497,7 +492,6 @@ mod tests {
         assert!(!PICK_DIRECTORY_OPEN.load(Ordering::SeqCst));
         let first = PickDirectoryGuard::acquire();
         assert!(first.is_some());
-        // Rejected acquires must not clear the flag held by `first`.
         assert!(PickDirectoryGuard::acquire().is_none());
         assert!(PickDirectoryGuard::acquire().is_none());
         assert!(PICK_DIRECTORY_OPEN.load(Ordering::SeqCst));

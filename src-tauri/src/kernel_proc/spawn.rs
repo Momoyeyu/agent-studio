@@ -18,7 +18,6 @@ const WAIT_POLL: Duration = Duration::from_millis(25);
 
 pub(super) struct SpawnError {
     pub error: KernelError,
-    // Explicit kernel refusals (`studio-kernel-error`, locked) must never trigger G3 restarts.
     pub fail_closed: bool,
 }
 
@@ -77,7 +76,6 @@ impl KernelManager {
             .arg(kernel_entry)
             .env_clear()
             .envs(env)
-            // Shell-injected build identity for kernel G1 backups; overrides any inherited value.
             .env("AGENT_STUDIO_APP_VERSION", &config.app_version)
             .env("AGENT_STUDIO_CHANNEL", config.channel)
             .stdin(Stdio::piped())
@@ -141,7 +139,6 @@ impl KernelManager {
                 )));
             }
             if slot.has_exited() {
-                // Give the stdout reader a brief moment to deliver a final ready/locked/error line.
                 return match receiver.recv_timeout(EXIT_GRACE_AFTER_DEATH) {
                     Ok(ReadyOutcome::Ready {
                         url,

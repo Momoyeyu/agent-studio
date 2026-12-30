@@ -14,7 +14,6 @@ pub const MAIN_WINDOW_LABEL: &str = "main";
 
 // Must run on the main thread (`setup()` or via `run_on_main_thread`), which serializes
 // check-then-create against `RunEvent::Reopen`, single-instance callbacks, and notification clicks
-// without holding any lock across the blocking `WebviewWindowBuilder::build()`.
 pub fn create_main(app: &AppHandle<Wry>, identity: &ReleaseIdentity) -> tauri::Result<()> {
     if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
         return Ok(());
@@ -40,11 +39,7 @@ pub fn create_main(app: &AppHandle<Wry>, identity: &ReleaseIdentity) -> tauri::R
     let policy =
         NavigationPolicy::current(app.config().build.dev_url.as_ref(), config.use_https_scheme);
     let shown = Arc::new(AtomicBool::new(false));
-    // Disable WebView2 browser accelerator keys (Ctrl+R/F5/Ctrl+P/zoom) so they reach xterm and
-    // the renderer's production refresh guard instead of reloading the WebView. No-op elsewhere.
     let builder = WebviewWindowBuilder::from_config(app, config)?.browser_accelerator_keys(false);
-    // Windows uses a frameless window with renderer-drawn caption buttons (140px inset); macOS
-    // keeps native decorations required by `trafficLightPosition`.
     #[cfg(windows)]
     let builder = builder.decorations(false);
     let window = builder
@@ -80,8 +75,6 @@ pub fn focus_main(app: &AppHandle<Wry>) {
     let _ = window.set_focus();
 }
 
-// Returns `true` when the main window exists now; `false` when creation was scheduled on the main
-// thread (or skipped because the app is quitting).
 pub fn reopen_or_focus(app: &AppHandle<Wry>) -> bool {
     if crate::quit::is_quitting() {
         return false;

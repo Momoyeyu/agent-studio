@@ -3,8 +3,6 @@ use std::cmp::Ordering;
 use super::normalize::join_path;
 use super::{HostPlatform, NodeHost};
 
-// `scripts/stage-tauri-runtime.mjs` stages `runtime/node/bin/<node|node.exe>` on every platform;
-// Windows also accepts the official Node zip layout (`runtime/node/node.exe`) as a fallback.
 pub(super) fn push_bundled_candidates(
     platform: HostPlatform,
     resource_dir: Option<&str>,
@@ -75,13 +73,11 @@ pub(super) fn push_unix_candidates(host: &impl NodeHost, candidates: &mut Vec<St
     let home = host.home();
     let nvm_root = join_path(platform, home, &[".nvm", "versions", "node"]);
     if host.path_exists(&nvm_root) {
-        // An unreadable or non-directory nvm root falls through to the remaining candidates.
         if let Some(entries) = host.list_dir(&nvm_root) {
             let mut versions: Vec<String> = entries
                 .into_iter()
                 .filter(|name| is_nvm_version_dir(name))
                 .collect();
-            // Pre-sort by byte order so numeric ties (e.g. leading zeros) are deterministic across filesystems.
             versions.sort();
             versions.sort_by(|a, b| compare_nvm_versions_desc(a, b));
             for version in versions {

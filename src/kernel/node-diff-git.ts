@@ -50,7 +50,6 @@ export interface CommandResult {
   timedOut?: boolean
 }
 
-// Worktree config can run programs (fsmonitor, diff drivers): never hand them Studio tokens.
 const gitEnv = (): NodeJS.ProcessEnv => ({
   ...auxiliaryProcessEnv(process.env),
   GIT_OPTIONAL_LOCKS: '0',
@@ -243,9 +242,7 @@ export const resolveSafeRepoPath = (
       const parentReal = realpathSync(dirname(absPath))
       const rootReal = realpathSync(rootAbs)
       if (!isInsideDir(rootReal, parentReal) && parentReal !== rootReal) return null
-    } catch {
-      // Deleted file whose parent directory was also removed is still safe for git diff by relative path.
-    }
+    } catch {}
     return { absPath, exists: false, isFile: false }
   }
 }
@@ -289,9 +286,7 @@ const openRegularFileReadonly = (absPath: string): { fd: number; size: number } 
 const closeQuietly = (fd: number): void => {
   try {
     closeSync(fd)
-  } catch {
-    // Ignore close errors.
-  }
+  } catch {}
 }
 
 export const readUntrackedStats = (

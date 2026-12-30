@@ -83,9 +83,6 @@ export const useChatComposerActions = ({
 
   const submit = async (sendNow: boolean): Promise<void> => {
     if (disabled) return
-    // Form clicks and shortcuts must never send a draft missing in-flight dictation. Gate on the
-    // live voice phase (covers `starting`/`transcribing`/`polishing` with no span yet) and on a
-    // still-mounted span (covers IME-deferred commits after the controller already returned to idle).
     if (isVoiceSessionActive(node.id) || composerRef.current?.hasVoicePartial()) {
       notifyVoiceBlocked()
       return

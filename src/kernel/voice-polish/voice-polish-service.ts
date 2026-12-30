@@ -23,11 +23,6 @@ interface ActivePolish {
   controller: AbortController
 }
 
-/**
- * First consumer of the generic BYOK client. Single-flight (newest wins), generation-guarded cancel,
- * and structural fallback: `run` never rejects for provider/guard failures, and `result.text` is
- * always the exact string the composer should commit. Never logs transcript or model text.
- */
 export class VoicePolishService {
   private active: ActivePolish | null = null
 
@@ -78,7 +73,6 @@ export class VoicePolishService {
         { signal: controller.signal, deps: this.deps.chatDeps }
       )
       if (!outcome.ok) return fallback(outcome.error_code, outcome.status)
-      // A token-capped rewrite may still look complete and pass the guard, so reject it first.
       if (outcome.finish_reason === 'length') return fallback('truncated')
       const accepted = evaluatePolishOutput(outcome.text, raw)
       if (accepted === null) return fallback('guard_rejected')

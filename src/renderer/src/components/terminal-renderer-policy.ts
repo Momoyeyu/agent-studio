@@ -129,7 +129,6 @@ const readStorageOverride = (storage: Pick<Storage, 'getItem'> | null): Renderer
   }
 }
 
-/** QA override: `?terminalRenderer=dom|webgl|auto` wins over `localStorage['terminalRenderer']`. */
 export const readTerminalRendererOverride = (
   sources: RendererOverrideSources = {}
 ): RendererOverride => {

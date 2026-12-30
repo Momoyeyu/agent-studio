@@ -33,10 +33,6 @@ const INITIAL_HISTORY: SessionHistoryState = {
 
 const historyError = (error: unknown) => `加载会话历史失败：${formatErrorMessage(error)}`
 
-/**
- * Newest-first keyset pages. `refreshKey` re-reads the first page (which alone carries the
- * return eligibility); responses from a superseded read are dropped.
- */
 export const useSessionHistory = (taskId: string, nodeId: string, refreshKey: unknown) => {
   const [state, setState] = useState(INITIAL_HISTORY)
   const generation = useRef(0)
@@ -98,7 +94,6 @@ export const useSessionHistory = (taskId: string, nodeId: string, refreshKey: un
   return { ...state, reload, loadMore }
 }
 
-/** Return state for the handoff shown by the details panel; `null` until known or on failure. */
 export const useHandoffReturnAvailability = (
   handoff: Pick<NodeHandoffState, 'task_id' | 'node_id' | 'segment_id' | 'status'>,
   refreshKey: unknown
@@ -125,7 +120,6 @@ export const useHandoffReturnAvailability = (
     }
   }, [taskId, nodeId, segmentId, status, refreshKey])
 
-  // Never show a result computed for a different handoff.
   return result && result.segmentId === segmentId ? result.availability : null
 }
 
@@ -134,7 +128,6 @@ export type SessionSourcesState =
   | { status: 'ready'; sources: SessionSources }
   | { status: 'error'; message: string }
 
-/** Loads one entry's validated locations the first time it is expanded; `retry` after a failure. */
 export const useSessionSources = (
   taskId: string,
   nodeId: string,

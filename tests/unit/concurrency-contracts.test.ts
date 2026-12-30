@@ -106,7 +106,6 @@ const replyHexFor = (chunks: Map<string, TerminalChunk[]>, nodeId: string): stri
     .map((m) => m[1] ?? '')
     .join('')
 
-// ESC [ ? <digits> u (Kitty keyboard flags) and ESC [ ? <params> c (DA1), hex-encoded.
 const KITTY_REPLY_HEX = /1b5b3f(?:3[0-9])+75/
 const DA1_REPLY_HEX = /1b5b3f(?:3[0-9]|3b)+63/
 
@@ -117,7 +116,6 @@ describe('20-node concurrent PTY contracts (real SQLite + real PTYs)', () => {
     try {
       const { task, root, nodes } = await spawnTeam(harness, NODE_COUNT)
       expect(nodes).toHaveLength(NODE_COUNT)
-      // Only root is focused; all 19 workers stay background (never hydrated by a renderer).
       pty.setFocusedNodes(new Set([root.id]))
 
       for (const node of nodes) pty.writeInput(node.id, 'PROBE\r')
@@ -133,7 +131,6 @@ describe('20-node concurrent PTY contracts (real SQLite + real PTYs)', () => {
         expect(hex).toMatch(DA1_REPLY_HEX)
       }
 
-      // All 20 nodes stream concurrently and interleave unique per-node markers.
       for (const node of nodes) pty.writeInput(node.id, 'RATE 20000\r')
       for (let round = 0; round < 4; round += 1) {
         for (const node of nodes) pty.writeInput(node.id, `MARK r${round}\r`)
@@ -161,7 +158,6 @@ describe('20-node concurrent PTY contracts (real SQLite + real PTYs)', () => {
       for (const node of nodes) pty.writeInput(node.id, 'STOP\r')
       await waitFor(() => nodes.every((n) => db.getNode(n.id)?.status === 'idle'))
 
-      // Focused and background snapshots both serialize headless state at monotonic offsets.
       const focusedSnap = await pty.getSnapshotAsync(root)
       const bgSnap = await pty.getSnapshotAsync(nodes[NODE_COUNT - 1] as AgentNode)
       expect(focusedSnap.serialized).toBe(true)
@@ -171,7 +167,6 @@ describe('20-node concurrent PTY contracts (real SQLite + real PTYs)', () => {
       )
       expect(bgSnap.data).toContain('Ready for input')
 
-      // Restarting a background node must continue its offset monotonically, never reset to 0.
       const restarted = nodes[1] as AgentNode
       const offsetBeforeStop = chunks.get(restarted.id)?.at(-1)?.offset ?? 0
       await pty.stop(restarted.id)
@@ -197,7 +192,6 @@ describe('20-node concurrent PTY contracts (real SQLite + real PTYs)', () => {
         expect(history).toContain(`MARK[${node.name}][r3]`)
       }
 
-      // Shutdown recovery snapshot + SQLite reopen must keep all 20 nodes & recovery entries intact.
       const entries = pty.captureShutdownRecoverySnapshot()
       expect(entries.length).toBe(NODE_COUNT)
       db.replaceRecoveryEntries(entries)
@@ -220,9 +214,7 @@ describe('20-node concurrent PTY contracts (real SQLite + real PTYs)', () => {
       await pty.stopAll({ waitMs: 1000 })
       try {
         db.close()
-      } catch {
-        // already closed for reopen assertion
-      }
+      } catch {}
     }
   }, 30000)
 })

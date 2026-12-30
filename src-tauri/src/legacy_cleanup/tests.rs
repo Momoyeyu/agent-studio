@@ -78,7 +78,6 @@ fn matches_legacy_kernel_command_lines() {
         "node /app/out/main/kernel/index.ts"
     ));
     assert!(is_legacy_kernel_command("/usr/bin/node --daemon"));
-    // Matches TS `/kernel[\\/]index\.(?:m?js|ts)/`, which has no trailing boundary.
     assert!(is_legacy_kernel_command("vim kernel/index.jsx"));
     assert!(!is_legacy_kernel_command("node /app/server.js"));
     assert!(!is_legacy_kernel_command("node /app/kernel/index.cjs"));
@@ -125,17 +124,14 @@ fn parses_ps_identity_and_rejects_recycled_or_non_node_processes() {
 
     let mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
     let now = mtime + Duration::from_secs(120);
-    // Started 20s before the registration write (now - 140s = mtime - 20s): genuine daemon.
     assert_eq!(
         started_after_registration(Duration::from_secs(140), now, mtime),
         Some(false)
     );
-    // Started 10s after the registration write (now - 110s = mtime + 10s): recycled PID.
     assert_eq!(
         started_after_registration(Duration::from_secs(110), now, mtime),
         Some(true)
     );
-    // Within ±2s tolerance on either side: accepted as the same process.
     for elapsed in [119, 121] {
         assert_eq!(
             started_after_registration(Duration::from_secs(elapsed), now, mtime),
@@ -143,7 +139,6 @@ fn parses_ps_identity_and_rejects_recycled_or_non_node_processes() {
             "{elapsed}"
         );
     }
-    // Clock underflow is ambiguous and must fail closed.
     assert_eq!(
         started_after_registration(Duration::MAX, SystemTime::UNIX_EPOCH, mtime),
         None
@@ -258,8 +253,6 @@ mod unix_live {
             .spawn()
             .expect("spawn fake daemon");
         let pid = child.id();
-        // Reap immediately on exit so `kill(pid, 0)` observes death rather than a zombie; the main
-        // thread escalates by exact PID on timeout so a regression can never hang the test.
         let (reaped_tx, reaped_rx) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let mut child = child;

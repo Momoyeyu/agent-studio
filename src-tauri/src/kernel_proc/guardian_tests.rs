@@ -56,7 +56,6 @@ impl Drop for TempDir {
     }
 }
 
-// Records events and asserts the manager is never locked while the sink runs.
 fn recording_sink(manager: &Arc<KernelManager>) -> (EventSink, Arc<Mutex<Vec<String>>>) {
     let log = Arc::new(Mutex::new(Vec::new()));
     let sink_log = Arc::clone(&log);
@@ -117,7 +116,6 @@ fn restarts_with_1s_2s_4s_backoff_then_trips_breaker_and_emits_events() {
     let dir = TempDir::new();
     let node = find_node24(None).expect("node 24");
     let counter = dir.0.join("boots");
-    // Every generation prints ready with a unique URL, then exits with code 7 after 30ms.
     let entry = dir.script(
         "crash-after-ready.cjs",
         &format!(
@@ -301,7 +299,6 @@ process.stdin.on('end', () => process.exit(0));
     manager.publish_ready(info);
     assert!(manager.cached_result().expect("ready").is_ok());
 
-    // Exact-PID kill of the owned child; as soon as the exit is recorded, the stale `Ok` is hidden.
     slot.force_kill(Instant::now() + Duration::from_secs(1));
     wait_until(Duration::from_secs(2), || slot.has_exited());
     assert_eq!(manager.cached_result(), None);
@@ -344,7 +341,6 @@ fn consecutive_transient_restart_failures_exhaust_window_then_trip_breaker() {
     manager.set_event_sink(sink);
     let (info, slot) = boot_with_script(&manager, &config, &node, &crash).expect("first boot");
     manager.publish_ready(info);
-    // Keep the first real-Node boot on the generous default; only silent restarts time out fast.
     let mut config = config;
     config.ready_timeout = Duration::from_millis(200);
 

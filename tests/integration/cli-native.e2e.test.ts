@@ -8,7 +8,6 @@ import type { NativeCatalog, NativeCommandResult } from '../../src/shared/native
 import type { AgentNode } from '../../src/shared/types.ts'
 
 const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
-// Set STUDIO_E2E_CLI_ENTRY=out/main/cli/studio.js (after `pnpm build`) to exercise the built CLI.
 const cliEntry =
   process.env.STUDIO_E2E_CLI_ENTRY?.trim() ||
   resolve(import.meta.dirname, '../../src/cli/studio.ts')
@@ -45,7 +44,6 @@ describe('studio commands / studio command end-to-end (real kernel, SQLite, PTY 
     process.env.AGENT_STUDIO_HOME = home
     process.env.CLAUDE_CONFIG_DIR = join(home, 'claude')
     argvLog = join(home, 'launches.log')
-    // The wrapper records each launch's argv and swarm env, then runs the shared fake CLI.
     const wrapper = join(home, 'fake-native')
     writeFileSync(
       wrapper,
@@ -98,7 +96,6 @@ describe('studio commands / studio command end-to-end (real kernel, SQLite, PTY 
   const history = (node: AgentNode) => kernel.pty.getHistory(node)
   const isIdle = (node: AgentNode) => () => kernel.db.getNode(node.id)?.status === 'idle'
 
-  /** boss -> lead -> worker -> grand, boss -> peer, plus a node in another task. */
   const createForest = async () => {
     const project = kernel.service.createProject({ name: 'native-e2e', root_dir: rootDir })
     const { task, root: boss } = await kernel.service.createTask({

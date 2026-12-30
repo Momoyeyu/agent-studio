@@ -13,7 +13,6 @@ it('scans renderer and shared UI sources inside an ignored archive directory', a
   const root = join(src, 'renderer')
   const entry = join(root, 'src', 'index.css')
   try {
-    // Windows AppData can ignore the entire build, including an unpacked source archive.
     writeFileSync(join(parent, '.gitignore'), '*\n')
     mkdirSync(join(root, 'src', 'components'), { recursive: true })
     mkdirSync(join(src, 'ui'), { recursive: true })
@@ -22,7 +21,6 @@ it('scans renderer and shared UI sources inside an ignored archive directory', a
     writeFileSync(join(root, 'src', 'components', 'Layout.tsx'), '<div className="flex" />')
     writeFileSync(join(src, 'ui', 'Button.tsx'), '<button className="inline-grid" />')
 
-    // The scanner discovers ancestor ignore files from the build's working directory.
     process.chdir(archive)
     const result = await build({
       root,

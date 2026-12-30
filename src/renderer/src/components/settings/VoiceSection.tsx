@@ -9,7 +9,6 @@ import { SettingRow } from './SettingRow.tsx'
 export interface VoiceSectionProps {
   settings: VoiceSettingsView
   loaded: boolean
-  /** Rejects when the kernel refuses (e.g. BYOK not configured); revert local state on reject. */
   onPolishEnabledChange: (enabled: boolean) => Promise<void>
   onOpenLlmSettings: () => void
 }

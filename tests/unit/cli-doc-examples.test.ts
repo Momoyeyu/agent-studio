@@ -14,11 +14,9 @@ const MARKDOWN = [
   'skills/agent-studio/references/cli.md',
   'skills/agent-studio/references/supervision.md',
 ]
-// `skill install` writes skill files into the user's agent homes, so it is never executed here.
 const NOT_EXECUTED = new Set(['skill'])
 const REACHED = new Error('reached the kernel')
 
-/** Minimal shell word splitting: whitespace separates words, quotes group them. */
 const shellWords = (line: string): string[] => {
   const words: string[] = []
   let current = ''
@@ -53,7 +51,6 @@ const docExamples = (): Array<{ source: string; text: string }> => {
         if (line.trim().startsWith('studio ')) found.push({ source: file, text: line.trim() })
       }
     }
-    // Inline spans that only name a command (`studio send`) are references, not examples.
     for (const span of markdown.matchAll(/`(studio [^`]+)`/g)) {
       const text = span[1] ?? ''
       if (shellWords(text).length >= 3) found.push({ source: file, text })
@@ -63,14 +60,11 @@ const docExamples = (): Array<{ source: string; text: string }> => {
   const block = html.match(/const COMMANDS = (\[[\s\S]*?\]);/)?.[1] ?? '[]'
   const registry = new Function(`return ${block}`)() as Array<{ syntax: string }>
   for (const entry of registry) found.push({ source: 'docs/index.html', text: entry.syntax })
-  // Templates (optional brackets or alternatives) describe syntax; only concrete examples run.
   return found.filter(({ text }) => !text.includes('[') && !/\s\|\s/.test(text))
 }
 
-// Sample values for typed placeholders; any other <placeholder> becomes its plain word.
 const PLACEHOLDER_VALUES: Record<string, string> = { mode: 'auto', seq: '12', n: '5' }
 
-/** Comments and a trailing `< file` redirect are shell syntax; placeholders become sample values. */
 const toArgv = (text: string): { argv: string[]; stdin: boolean } => {
   const withoutComment = text.replace(/\s{2,}#.*$/, '').replace(/\s#\s.*$/, '')
   const stdin = /\s<\s\S+$/.test(withoutComment)

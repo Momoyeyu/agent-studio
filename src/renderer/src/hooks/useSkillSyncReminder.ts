@@ -26,9 +26,7 @@ export const useSkillSyncReminder = (kernelReady: boolean) => {
     void api
       .getSkillStatus()
       .then(setSkillStatus)
-      .catch(() => {
-        // Non-fatal: Settings still allows manual installation.
-      })
+      .catch(() => {})
   }, [kernelReady])
 
   const handleSkillReminderEnabledChange = useCallback((enabled: boolean) => {
@@ -38,9 +36,7 @@ export const useSkillSyncReminder = (kernelReady: boolean) => {
         SKILL_PROMPT_DISMISSED_KEY,
         serializeSkillStartupPromptEnabled(enabled)
       )
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
+    } catch {}
   }, [])
 
   return useMemo(

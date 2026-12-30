@@ -1,5 +1,6 @@
 import type { CommandPresetInput, PermissionMode } from '../shared/types.ts'
 import { inspectionRoutes } from './chat-diff-rpc.ts'
+import { dismissUserMessage, listUnconfirmedUserMessages } from './db-user-messages.ts'
 import { llmRoutes } from './llm/llm-routes.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { nativeControlRoutes } from './native-controls-rpc.ts'
@@ -24,6 +25,7 @@ import {
   targetOf,
   whoami,
 } from './rpc-helpers.ts'
+import { resendUserMessage } from './service-messages.ts'
 import { sessionHistoryRoutes } from './session-history-rpc.ts'
 import { systemRoutes } from './system-routes.ts'
 import { voicePolishRoutes } from './voice-polish/voice-polish-routes.ts'
@@ -225,6 +227,29 @@ const collaborationRoutes: Record<string, RpcHandler> = {
   },
   'message.inbox': (ctx, body, { service }) =>
     service.inbox(resolveTaskScope(ctx, body), ctx.node?.id ?? String(body.node_id ?? '')),
+  'message.unconfirmed': master((body, { service }) => {
+    const nodeId = optionalString(body.nodeId, body.node_id)
+    const taskId = optionalString(body.taskId, body.task_id)
+    if (!nodeId && !taskId) throw new Error('message.unconfirmed requires node_id or task_id')
+    return listUnconfirmedUserMessages(service.db, {
+      ...(nodeId ? { nodeId } : {}),
+      ...(taskId ? { taskId } : {}),
+    })
+  }),
+  'message.resend': master(async (body, { service, broadcast }) => {
+    const messageId = String(body.messageId ?? body.message_id ?? '')
+    const { task_id, result } = await resendUserMessage(service, messageId)
+    broadcast({ type: 'messages', task_id, node_id: result.node_id })
+    return result
+  }),
+  'message.dismiss': master((body, { service, broadcast }) => {
+    const messageId = String(body.messageId ?? body.message_id ?? '')
+    const dismissed = dismissUserMessage(service.db, messageId)
+    if (dismissed) {
+      broadcast({ type: 'messages', task_id: dismissed.task_id, node_id: dismissed.node_id })
+    }
+    return { ok: true }
+  }),
   'report.create': (ctx, body, { service, broadcast }) => {
     const nodeId = ctx.node?.id ?? (ctx.isMaster ? String(body.node_id ?? '') : '')
     if (!nodeId) throw new Error('report.create requires an agent caller (or node_id)')

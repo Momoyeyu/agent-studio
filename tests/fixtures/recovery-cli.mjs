@@ -56,7 +56,6 @@ const writeTranscript = (promptText) => {
   const dir = transcriptDir()
   if (!dir) return
   if (!materialized && resumeArg) {
-    // Real Claude --resume forks lazily on the first submitted prompt, not while sitting idle.
     const prevFile = join(dir, `${resumeArg}.jsonl`)
     const nextId = randomUUID()
     if (existsSync(prevFile)) {

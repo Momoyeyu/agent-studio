@@ -35,21 +35,17 @@ const defaultBatchId = (): string => {
 const safeCall = (fn: () => void): void => {
   try {
     fn()
-  } catch {
-    // Host teardown / IPC failures must not break renderer lifecycle cleanup.
-  }
+  } catch {}
 }
 
 export interface RendererDecisionNotificationsOptions {
   now?: NotificationClock
   timers?: NotificationTimers
   createBatchId?: () => string
-  /** Targets resolved lazily from `batchId`-only clicks; payload clicks arrive via `api.onNotificationNavigate`. */
   onNavigate?: (target: NotificationNavigatePayload) => void
   hydrationRetryDelaysMs?: readonly number[]
 }
 
-/** Renderer-side notification controller built on the shared `DecisionNotificationsCore`. */
 export class RendererDecisionNotificationsController {
   private readonly timers: NotificationTimers
   private readonly pendingBatches = new Map<string, () => void>()
@@ -179,7 +175,6 @@ export class RendererDecisionNotificationsController {
     if (!click.batchId) return
     const onClick = this.pendingBatches.get(click.batchId)
     this.pendingBatches.delete(click.batchId)
-    // Payload clicks already went through `api.onNotificationNavigate`; resolving the batch too would double-jump.
     if (click.payload) return
     onClick?.()
   }
@@ -196,8 +191,6 @@ export class RendererDecisionNotificationsController {
     }
   }
 
-  // Serializes start/reconnect/boot-change rehydrates so an older snapshot never overwrites a newer one.
-  // Requests arriving before the fetch starts coalesce; one arriving mid-flight schedules one follow-up.
   rehydrate(): Promise<void> {
     if (this.disposed || !this.core) return Promise.resolve()
     this.rehydrateRequested += 1
@@ -239,7 +232,6 @@ export class RendererDecisionNotificationsController {
   }
 }
 
-/** Mounts the renderer controller and returns its cleanup. */
 export const startRendererDecisionNotifications = (
   bridge: StudioHostBridge,
   options?: RendererDecisionNotificationsOptions
@@ -249,10 +241,6 @@ export const startRendererDecisionNotifications = (
   return () => controller.dispose()
 }
 
-/**
- * Mounts the renderer notification controller and rehydrates it after direct Kernel WS reconnects.
- * Register after `useStudioStore()` so the store drains pre-mount buffered events first.
- */
 export const useRendererDecisionNotifications = (): void => {
   useEffect(() => {
     const bridge = getHostBridgeOrNull()

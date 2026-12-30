@@ -54,7 +54,6 @@ afterEach(async () => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** Non-interpreter executables, so the launch pins the resumed session id like a real CLI. */
 const writeWrapper = (path: string, body = `exec '${process.execPath}' '${fixturePath}' "$@"`) => {
   writeFileSync(path, body.startsWith('#!') ? `${body}\n` : `#!/bin/sh\n${body}\n`)
   chmodSync(path, 0o755)
@@ -122,7 +121,6 @@ const bootWithChain = async () => {
   return { kernel, root, rpc, wrappers, sessionA, sessionB, destinationId }
 }
 
-// The wrappers are POSIX shell scripts; Windows exercises the same path through tests/unit.
 describe.skipIf(process.platform === 'win32')('one-step handoff return on real PTYs', () => {
   it.each([
     ['an exec failure after spawn', '#!/nonexistent/studio-missing-interpreter'],
@@ -181,7 +179,6 @@ describe.skipIf(process.platform === 'win32')('one-step handoff return on real P
   it('drops a reverted return segment from a subscribed chat timeline', async () => {
     const { kernel, root, rpc, wrappers, destinationId } = await bootWithChain()
     await rpc('chat.subscribe', { node_id: root.id })
-    // Exits inside the survival window but outlives a timeline poll, so the return shows first.
     writeWrapper(wrappers.a, `sleep ${(RETURN_SURVIVAL_GRACE_MS * 0.8) / 1000}; exit 1`)
     const timelineSegmentIds = async () =>
       new Set(
@@ -198,7 +195,6 @@ describe.skipIf(process.platform === 'win32')('one-step handoff return on real P
       .finally(() => {
         settled = true
       })
-    // While the predecessor is being confirmed, the polled timeline shows the return segment.
     let shown: string | null = null
     while (!settled && !shown) {
       const latest = listSessionSegments(kernel.db.db, root.id).at(-1)?.id
@@ -220,8 +216,6 @@ describe.skipIf(process.platform === 'win32')('one-step handoff return on real P
     })
     expect(fresh.segments.map((segment) => segment.id)).toEqual(remaining)
 
-    // The banner outlives the failed return, so Retry re-sends the original prompt to the later
-    // session; under the foundation it was dismissed before the predecessor even started.
     const retried = await rpc<{ node_id: string; segment_id: string | null }>(
       'node.retryHandoff',
       {}

@@ -70,12 +70,10 @@ const extractSubcommandAndConfigDirs = (
     if (arg.startsWith('-')) {
       const eq = arg.indexOf('=')
       const flag = eq === -1 ? arg : arg.slice(0, eq)
-      // A shell's -c payload and the following script arguments are not config paths.
       if (flag === '-c' && isInterpreterCommand(executable)) break
       if (CONFIG_ARG_FLAGS.has(flag)) {
         const value = eq === -1 ? args[++i] : arg.slice(eq + 1)
         const trimmed = value?.trim()
-        // Codex and its wrappers also accept inline overrides such as -c key=value.
         if ((flag === '-c' || flag === '--config') && /^[\w.-]+\s*=/.test(trimmed ?? '')) continue
         if (trimmed) {
           const full = resolveFrom(trimmed, process.cwd(), home)
@@ -100,11 +98,6 @@ export const resolveBrandForPreset = (
   return PUBLIC_CLI_CAPABILITIES[rootId]?.brand ?? rootId
 }
 
-/**
- * Resolve ordered candidate home/config roots for a CLI preset or wrapper alias.
- * Purely structural (env vars, wrapper harness layouts, standard home) with zero
- * hardcoded vendor/wrapper names.
- */
 export const resolvePresetHomeRoots = (
   preset:
     | Pick<CommandPreset, 'id' | 'base_preset_id' | 'command' | 'args' | 'env'>

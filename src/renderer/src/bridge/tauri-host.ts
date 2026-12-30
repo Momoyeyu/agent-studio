@@ -62,13 +62,11 @@ const BOOT_ERROR_TITLES: Partial<Record<KernelBootErrorCode, string>> = {
 export const kernelBootErrorTitle = (code: string): string =>
   BOOT_ERROR_TITLES[code as KernelBootErrorCode] ?? '本地内核启动失败'
 
-/** Retry action label on the boot-error screen: zh by default (matching boot-error copy), `en*` gets English. */
 export const kernelBootRetryLabel = (locale?: string): string => {
   const tag = (locale ?? (typeof navigator === 'undefined' ? '' : navigator.language)).toLowerCase()
   return tag.startsWith('en') ? 'Retry' : '重试'
 }
 
-/** Tauri rejects `invoke` with the deserialized plain object `{ code, message }`, not an `Error`. */
 export const parseKernelBootError = (err: unknown): KernelBootError => {
   if (isRecord(err)) {
     const code = typeof err.code === 'string' ? err.code : ''
@@ -87,7 +85,6 @@ export const parseKernelBootError = (err: unknown): KernelBootError => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object'
 
-/** Ready-line `restored_from_backup` (file name + epoch ms only); malformed/absent values yield null. */
 export const normalizeRestoredFromBackup = (value: unknown): RestoredFromBackup | null => {
   if (!isRecord(value)) return null
   const { backup_file, created_at } = value
@@ -113,10 +110,6 @@ export const formatRestoredBackupToast = (
 const nonBlankString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value : null
 
-/**
- * Accepts both frozen §2.9 `NotificationNavigatePayload` and legacy `{ batchId }` (or both).
- * `task_id`/`node_id` must be non-blank; missing or blank `project_id` (independent task) becomes `null`.
- */
 export const normalizeNotificationClick = (raw: unknown): HostNotificationClick | null => {
   if (!isRecord(raw)) return null
   const batchId = typeof raw.batchId === 'string' && raw.batchId ? raw.batchId : undefined
@@ -302,7 +295,6 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
 
 export type TauriHost = ReturnType<typeof createTauriHost>
 
-/** Lazy-loads `@tauri-apps/api` so this module stays the sole importer of Tauri JS APIs. */
 export const loadDefaultTauriHost = async (): Promise<TauriHost> => {
   const [{ invoke }, { listen }] = await Promise.all([
     import('@tauri-apps/api/core'),

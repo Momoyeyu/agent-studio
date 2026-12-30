@@ -210,7 +210,6 @@ describe('same-cwd concurrent startup resume binding', () => {
     expect(leadLive?.boundFile).toBe(leadFile)
     expect(leadLive?.nodeId.localeCompare(bossLive?.nodeId ?? '')).toBeLessThan(0)
 
-    // Simulate `claude --resume` copying each transcript into a new session file on startup.
     writeForks()
     await vi.advanceTimersByTimeAsync(400)
     bossLive?.sessionCapture?.flushNow()
@@ -272,7 +271,6 @@ describe('same-cwd concurrent startup resume binding', () => {
     } as unknown as LiveNode
     liveMap(pty).set(lead.id, live)
 
-    // Dev-Lead cannot treat Boss's pre-resume session as unclaimed while Boss awaits recovery.
     const claimed = (
       pty as unknown as {
         sessions: { claims: { isClaimedByOther: (nodeId: string, sessionId: string) => boolean } }
@@ -280,7 +278,6 @@ describe('same-cwd concurrent startup resume binding', () => {
     ).sessions.claims.isClaimedByOther(lead.id, BOSS_SESSION)
     expect(claimed).toBe(true)
 
-    // Activating Boss must NOT clear Boss's session_id (nobody else could claim it).
     clearConflictingSessionOnActivation(db, boss.id, 'starting')
     expect(db.getNode(boss.id)?.session_id).toBe(BOSS_SESSION)
     liveMap(pty).clear()
@@ -308,7 +305,6 @@ describe('same-cwd concurrent startup resume binding', () => {
           forkClaudeTranscript(leadFile, transcriptDir, LEAD_FORK, LEAD_TIP)
           return fakeProc()
         }
-        // Boss's CLI writes its fork immediately, while PTY spawn resolves a moment later.
         forkClaudeTranscript(bossFile, transcriptDir, BOSS_FORK, BOSS_TIP)
         await bossSpawnGate
         return fakeProc()

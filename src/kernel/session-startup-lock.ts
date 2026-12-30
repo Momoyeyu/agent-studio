@@ -67,9 +67,6 @@ export class SameCwdStartupLock {
     private readonly startingNodeIds?: () => Iterable<string>
   ) {}
 
-  // Same-cwd peers may spawn in parallel only when every peer's actual launch command pins its
-  // own distinct session_id. Bare `-c`/`--continue`, shell chains, and interpreters resolve
-  // "latest in cwd" at launch time and must serialize on the shared cwd key (across tasks too).
   needsLock(node: AgentNode, launch?: ResolvedLaunch): boolean {
     const cwdKey = normalizePathKey(node.cwd)
     const recoveryStates = new Map(

@@ -4,10 +4,6 @@ import { cn } from '@/ui'
 import { getHostBridgeOrNull, shouldRenderTauriWindowControls } from '../bridge/runtime.ts'
 import { loadDefaultTauriHost, type TauriHost } from '../bridge/tauri-host.ts'
 
-/**
- * Custom Windows caption buttons for the frameless Tauri window (3 × 46px, 48px tall = 138px within
- * the reserved 140px `WINDOWS_CAPTION_INSET_PX`).
- */
 export const TauriWindowControls = () => {
   const bridge = getHostBridgeOrNull()
   const [maximized, setMaximized] = useState(false)

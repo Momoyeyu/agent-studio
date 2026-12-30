@@ -1,7 +1,5 @@
 import Foundation
 
-/// Workflow states of the installer window. Kept free of AppKit so `InstallerCoreTests` can drive
-/// every transition deterministically without a window, a timer, or `/Applications`.
 enum InstallerFlowState: Equatable {
   case ready(InstallDecision, installedVersion: String?)
   case confirming(InstallDecision)
@@ -15,33 +13,26 @@ enum InstallerFlowState: Equatable {
     return false
   }
 
-  /// The read-only running-app poll may only be armed while the amber card itself is on screen.
-  /// Entering `.confirming` disarms it, so a poll tick can never stack a second confirm sheet.
   var shouldPollRunningApp: Bool { self == .blockedByRunningApp }
 }
 
-/// Install intent carried across a `.blockedByRunningApp` detour. Keeping `isConfirmed` means a
-/// user who already confirmed a reinstall/downgrade is never asked twice after quitting the app.
 struct PendingInstall: Equatable {
   let decision: InstallDecision
   let isConfirmed: Bool
 }
 
-/// Side effect the coordinator must perform after a transition.
 enum InstallerFlowEffect: Equatable {
   case none
   case presentConfirm(InstallDecision)
   case beginInstall
 }
 
-/// Read-only snapshot of `/Applications` and the running-process probe at event time.
 struct InstallerEnvironment: Equatable {
   let decision: InstallDecision
   let installedVersion: String?
   let isTargetRunning: Bool
 }
 
-/// Terminal outcome of a background install pass.
 enum InstallerOutcome: Equatable {
   case installed
   case failed(InstallerError)
@@ -54,7 +45,6 @@ enum InstallerFlowEvent: Equatable {
   case installFinished(InstallerOutcome, environment: InstallerEnvironment)
 }
 
-/// Pure reducer for the installer workflow: `handle` mutates `state` and returns one effect.
 struct InstallerFlow {
   private(set) var state: InstallerFlowState
   private(set) var pendingInstall: PendingInstall?
@@ -135,7 +125,6 @@ struct InstallerFlow {
         pendingInstall = nil
         state = .ready(env.decision, installedVersion: env.installedVersion)
       case .appStillRunning:
-        // Preserve any confirmed intent so quitting the app resumes without a second prompt.
         state = .blockedByRunningApp
       default:
         state = .failed(error.failure)

@@ -67,7 +67,6 @@ describe('global node view mode', () => {
     expect(harness.api.getNodeView).not.toHaveBeenCalled()
     expect(harness.api.setNodeView).not.toHaveBeenCalled()
 
-    // Switching to another node reads the same global setting rather than snapping back to terminal.
     const nodeB = useNodeView()
     expect(nodeB.view).toBe('chat')
     expect((harness.readSnapshot() as { settings: UiSettings }).settings.default_node_view).toBe(

@@ -115,6 +115,5 @@ const subscribe = subscribeChatStore
 export const useChatStore = (nodeId: string | null | undefined): NodeChatState =>
   useSyncExternalStore(subscribe, () => (nodeId ? getNodeChatState(nodeId) : EMPTY_STATE))
 
-// Narrow selector: streaming timeline deltas never re-render the composer or its controlled textarea.
 export const useChatComposerState = (nodeId: string): ChatComposerState =>
   useSyncExternalStore(subscribe, () => getNodeChatState(nodeId).composer)

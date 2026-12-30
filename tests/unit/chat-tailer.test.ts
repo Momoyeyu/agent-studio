@@ -81,8 +81,6 @@ const parser: ChatBrandParser = {
 }
 const ids = (inc: TailIncrement): string[] => inc.items.map((entry) => entry.sourceId)
 const opensOf = (path: string): number => fsHooks.openedPaths.filter((p) => p === path).length
-// win32 skips the statSync fast path (NTFS directory entries can lag a writer's open handle),
-// so an idle poll there performs one balanced short open instead of zero opens.
 const IDLE_OPENS = process.platform === 'win32' ? 1 : 0
 const expectPoll = (tailer: TranscriptTailer, reset: Reset, expected?: string[], path?: string) => {
   const inc = tailer.readIncrement()

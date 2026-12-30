@@ -197,7 +197,6 @@ export const planNodeDeletion = (
 export const finalizeNodeDeletion = (db: TopologyDb, task: Task, plan: NodeDeletionPlan): void => {
   db.transaction(() => {
     const now = Date.now()
-    // Message history outlives its endpoints; only task deletion cascades `messages`.
     const delNode = db.prepare('DELETE FROM nodes WHERE id = ?')
     for (const id of plan.orderedIds) {
       delNode.run(id)

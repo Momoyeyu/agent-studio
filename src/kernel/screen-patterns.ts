@@ -26,7 +26,6 @@ export const BOXED_COMPOSER_LINE_RE = /^\s*[│┃]\s*[>❯›]/
 export const HORIZONTAL_RULE_RE = /^\s*[─━]{4,}\s*$/
 export const PRIMARY_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\S/
 export const BULLET_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[●◉▸▶]\s+\S/
-// Numbered rows are never tool-activity lines, so the bullet cursors (▶/▸) Kimi uses are safe here.
 export const NUMBERED_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤▸▶]\s+\d+[.)]\s+\S/
 export const BOX_TOP_BORDER_RE = /^\s*[╭┌]([─━]{2,}(?:\s+[↑↓]\s+\d+\s+more\s+[─━]*)?)[╮┐]\s*$/
 export const BOX_BOTTOM_BORDER_RE = /^\s*[╰└]([─━]{2,})[╯┘]\s*$/

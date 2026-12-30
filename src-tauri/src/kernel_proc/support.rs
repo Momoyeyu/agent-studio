@@ -9,8 +9,6 @@ use crate::process_util::absolutize;
 use crate::release_channel::ReleaseIdentity;
 
 pub const READY_TIMEOUT: Duration = Duration::from_millis(15_000);
-// Must stay strictly above `QUIT_BUDGET`, or a slow-but-healthy quit makes the next launch fail
-// with `kernel_locked`. Matches `KernelLockWait.defaultTimeout` on the macOS installer side.
 pub const LOCK_RETRY_DEADLINE: Duration = Duration::from_millis(15_000);
 pub const LOCK_RETRY_BACKOFF_MIN: Duration = Duration::from_millis(100);
 pub const LOCK_RETRY_BACKOFF_MAX: Duration = Duration::from_millis(500);
@@ -35,7 +33,6 @@ pub enum KernelErrorCode {
 }
 
 impl KernelErrorCode {
-    // Maps a kernel-reported `studio-kernel-error` code; unknown codes fall back to `SpawnFailed`.
     pub(super) fn from_kernel_error_code(code: &str) -> Self {
         match code {
             "backup_failed" => Self::BackupFailed,
@@ -133,9 +130,6 @@ pub fn loopback_http_agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
-// Release builds fail closed when the staged `runtime/` kernel is missing: neither the source-tree
-// fallback (`CARGO_MANIFEST_DIR`, which would embed build-machine paths) nor the dev-only
-// `AGENT_STUDIO_KERNEL_ENTRY` override is compiled outside debug / `kernel-smoke` builds.
 pub fn resolve_kernel_entry(resource_dir: Option<&Path>) -> Result<PathBuf, KernelError> {
     #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
     {

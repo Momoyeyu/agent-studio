@@ -15,26 +15,15 @@ use super::{
     MIN_TRANSCRIBE_SAMPLES,
 };
 
-// Live partial cadence, measured by `tests/voice_asr_accuracy` against the bundled
-// SenseVoiceSmall-int8 (4 threads): cold load ~420 ms; warm decode scales ~35 ms per second of
-// audio (1 s: 41 ms, 5 s: 152 ms, 15 s: 433 ms, 30 s: 920 ms, 60 s: 2.1 s).
-//   - Until speech is detected, poll every 200 ms (speech gate costs ~1 ms at 5 s, ~14 ms at 60 s)
-//     so the first partial lands quickly without spinning the decoder on room silence.
-//   - After each decode, wait `clamp(2 * decode, 700 ms, 5 s)`, limiting decode duty to ~33% while
-//     decoded audio stays under the 5 s cap. Segment commits (below) bound the decoded span to the
-//     uncommitted tail so that duty holds for arbitrarily long recordings.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const MIN_PARTIAL_INTERVAL: Duration = Duration::from_millis(700);
 const MAX_PARTIAL_INTERVAL: Duration = Duration::from_secs(5);
 const MIN_NEW_SAMPLES: usize = MIN_TRANSCRIBE_SAMPLES;
 
-// Pause-aligned segment commit (#3 Stage 1). Re-decoding from sample 0 costs O(recording length)
-// per tick (measured 6.2 s at 120 s: 55% duty, 11.2 s between partials, 7.1 s Stop latency). Once
-// the uncommitted tail reaches `COMMIT_MIN_TAIL_SECONDS` and the detector reports a pause
-// boundary, `[committed_end..cut)` is decoded one last time and frozen; later partials and Stop
-// decode only `&samples[committed_end..]`, making per-tick cost O(tail). Dictation without a
-// pause is force-cut at the quietest 32 ms frame once the tail reaches `FORCE_CUT_SECONDS`, while
-// keeping at least `FORCE_CUT_KEEP_TAIL_SECONDS` of the newest audio out of the cut.
+// Segment commits freeze `[committed_end..cut)` once the uncommitted tail reaches
+// `COMMIT_MIN_TAIL_SECONDS` and a pause boundary is available, so per-tick and Stop decodes stay
+// O(tail). Without a pause, force-cut the quietest 32 ms frame at `FORCE_CUT_SECONDS`, keeping
+// `FORCE_CUT_KEEP_TAIL_SECONDS` of the newest audio out of the cut.
 const COMMIT_MIN_TAIL_SECONDS: usize = 15;
 const FORCE_CUT_SECONDS: usize = 20;
 const FORCE_CUT_KEEP_TAIL_SECONDS: usize = 2;
@@ -47,15 +36,12 @@ pub(super) fn next_interval(last_decode: Duration) -> Duration {
     (last_decode * 2).clamp(MIN_PARTIAL_INTERVAL, MAX_PARTIAL_INTERVAL)
 }
 
-// Loads the recognizer off the caller's thread so the first partial doesn't pay the cold load.
-// Never blocks `start()`; a panic or load failure leaves the engine unloaded and retryable.
 pub(super) fn spawn_prewarm(engine: Arc<dyn VoiceEngine>, config: VoiceModelConfig) {
     std::thread::spawn(move || {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.prewarm(&config)));
     });
 }
 
-// Per-session state shared with `stop()` / `ticker`.
 struct SessionHandles {
     buffer: Arc<Mutex<CaptureBuffer>>,
     detector: SharedDetector,
@@ -63,9 +49,6 @@ struct SessionHandles {
     config: VoiceModelConfig,
 }
 
-// Decodes the growing uncommitted tail while `Recording` and publishes changed provisional text
-// immediately. Never queues behind a busy engine and never publishes once the session leaves
-// `Recording`.
 pub(super) fn spawn(
     manager: &Arc<VoiceManager>,
     generation: u64,
@@ -100,9 +83,7 @@ pub(super) fn spawn(
 
 enum Step {
     Stop,
-    // Not enough audio, no speech yet, or the engine is busy: check again soon.
     PollSoon,
-    // Nothing new since the last decode, or a transient decode error: wait a full interval.
     Backoff,
     Decoded(Duration),
 }
@@ -186,15 +167,19 @@ fn run_once(
     audio: &mut PartialAudio,
     stop: &AtomicBool,
 ) -> Step {
-    let end = lock_buffer(&handles.buffer).sample_count();
+    let end = {
+        let capture = lock_buffer(&handles.buffer);
+        if capture.is_cap_reached() || capture.failure().is_some() {
+            return Step::Stop;
+        }
+        capture.sample_count()
+    };
     if end < MIN_TRANSCRIBE_SAMPLES {
         return Step::PollSoon;
     }
     if end < audio.last_decoded + MIN_NEW_SAMPLES {
         return Step::Backoff;
     }
-    // The stream only appends. release() drains it after this worker exits.
-    // Busy engines may need to retry the same audio, without a new allocation.
     let copied_end = audio.copied_end();
     if copied_end < end {
         audio.samples.reserve(end - copied_end);
@@ -289,10 +274,6 @@ fn commit_segment(
     Step::Decoded(decode)
 }
 
-// Stores and emits a changed partial only while this generation still owns `Recording`, so stale
-// decodes finishing after `stop()` / `cancel()` / error are dropped. Holds `emit_lock` across the
-// update and `emit` (releasing `inner` first) so ticks and partials reach the sink newest-first.
-// Returns `false` once the session left `Recording`.
 pub(super) fn publish(
     manager: &VoiceManager,
     generation: u64,

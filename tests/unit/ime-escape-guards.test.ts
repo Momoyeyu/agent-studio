@@ -94,7 +94,6 @@ describe('createImeCompositionTracker + attachCompositionEndListener', () => {
       ['compositionstart', { capture: true }],
       ['compositionend', { capture: true }],
     ])
-    // Cleanup resets state and later events on the target are ignored.
     expect(tracker.isImeKey(ESCAPE_AFTER_COMPOSITION)).toBe(false)
     target.dispatchEvent(new Event('compositionend'))
     expect(tracker.isImeKey(ESCAPE_AFTER_COMPOSITION)).toBe(false)
@@ -161,7 +160,6 @@ describe('IME-guarded Escape/Enter call-site wiring contract', () => {
     expect(settings).toContain('if (ime.isImeKey(event) || hasOpenWorkspacePopup()) return')
     expect(settings).toContain('requestCloseRef.current()')
     expect(settings).toContain('detachIme()')
-    // Dirty-flag flips must not tear down the IME tracker mid-composition.
     expect(settings).toMatch(/detachIme\(\)\s+\}\s+\}, \[settingsOpen\]\)/)
   })
 

@@ -38,15 +38,10 @@ export const findWindowsNodeBins = (home: string, env: NodeJS.ProcessEnv): strin
       .filter((entry) => /^v\d+\.\d+\.\d+$/.test(entry))
       .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
     for (const version of versions) dirs.push(join(nvmHome, version))
-  } catch {
-    // nvm-windows not installed
-  }
+  } catch {}
   return dirs
 }
 
-// Well-known per-user bin directories written by built-in CLI installers (native scripts and npm
-// global prefixes). Merged after login-shell PATH so freshly installed CLIs are found even when
-// the desktop app was launched from Finder/Explorer with a minimal environment.
 export const listCommonCliBinDirs = (input: {
   platform: NodeJS.Platform
   home: string

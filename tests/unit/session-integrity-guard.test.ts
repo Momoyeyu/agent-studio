@@ -156,15 +156,12 @@ describe('active session unique index & conditional claims', () => {
       status: 'stopped',
       session_issue: 'owner_conflict',
     })
-    // Stopped nodes keep their historical pointer without violating the partial index.
     expect(db.getNode('stopped-dup')?.session_id).toBe('sess-dup')
 
     const stolen = claimNodeSession(db, 'newer', 'sess-dup')
     expect(stolen).toEqual({ ok: false, reason: 'claimed', holder: { id: 'older', name: 'older' } })
     expect(db.getNode('newer')?.session_id).toBe('sess-dup')
 
-    // Activating a stopped node whose session_id is held by another node blocks activation and
-    // preserves session_id so the victim never degrades into an unbound mtime thief.
     db.updateNode('stopped-dup', { status: 'starting' })
     expect(db.getNode('stopped-dup')).toMatchObject({
       session_id: 'sess-dup',
@@ -216,8 +213,6 @@ describe('Claude sibling --resume lineage isolation', () => {
       writeFileSync(file, jsonl(rows))
       return file
     }
-    // Shared ancestor history includes a compact summary(U0) that every sibling inherits;
-    // an already-shared summary must not count as evidence that one sibling continues another.
     const baseRows = [
       {
         type: 'user',
@@ -246,7 +241,6 @@ describe('Claude sibling --resume lineage isolation', () => {
       },
     ]
     const fileA = write(SESS_A, baseRows)
-    // Two sibling forks: both copy A then branch at U2 with distinct tips.
     const fileB = write(SESS_B, [
       ...baseRows.map((r) => ({ ...r, sessionId: SESS_B })),
       {
@@ -269,7 +263,6 @@ describe('Claude sibling --resume lineage isolation', () => {
         message: { role: 'user', content: 'branch c' },
       },
     ])
-    // B compacts into D: summary points to B's tip U3B.
     const fileD = write(SESS_D, [
       { type: 'summary', summary: 'compact of b', leafUuid: U3B },
       {
@@ -385,7 +378,6 @@ describe('Claude sibling --resume lineage isolation', () => {
         ) => boolean
       }
     ).shouldDeferSessionCandidate.bind(arbiter)
-    // fileD continues peer root's fileB: sibling must defer even though it shares no prompt, and peer wakes.
     const candidate = { id: SESS_D, mtimeMs: Date.now(), file: fileD, peerLineageMatch: true }
     expect(defer(sibling.id, cwd, candidate)).toBe(true)
     const matched = (
@@ -533,12 +525,10 @@ describe('BUG-C launch command pinning & startup lock', () => {
     expect(customLaunch.args.at(-1)).toBe('claude --resume sess-root')
     expect(arbiter.needsSameCwdStartupLock(customBare, customLaunch)).toBe(false)
 
-    // Without a known session_id, bare `-c` still resolves "latest in cwd" and must serialize.
     const unpinned = { ...root, session_id: null, startup_command: 'claude -c' }
     const unpinnedLaunch = buildNodeLaunch(db, unpinned, { resume: true })
     expect(arbiter.needsSameCwdStartupLock(unpinned, unpinnedLaunch)).toBe(true)
 
-    // A peer in ANOTHER task sharing the same cwd without a pinned session must also hold the lock.
     const other = seedTask(db, otherCwd, 't-b')
     other.addNode('n-cross-task', { cwd, session_id: null, status: 'running' })
     expect(arbiter.needsSameCwdStartupLock(presetNode, presetLaunch)).toBe(true)
@@ -586,7 +576,6 @@ describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlink
   it('matches mixed-case Windows cwd hashes via rawCwd while rejecting foreign project hashes', () => {
     const home = makeDir('studio-bugh-home-')
     const cwd = 'C:\\Users\\Dev\\proj'
-    // On Windows normalizePathKey lowercases the drive path; simulate that exact key on POSIX too.
     const normalizedCwd = process.platform === 'win32' ? normalizePathKey(cwd) : cwd.toLowerCase()
     const ownHash = sha256(cwd)
     const foreignHash = sha256('C:\\Users\\Dev\\other')
@@ -611,7 +600,6 @@ describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlink
       ownId
     )
 
-    // Pre-fix: hashing only the lowercased normalizedCwd misses the mixed-case project directory.
     expect(
       chatFileMatchesProject(geminiChat, { cwd: null, projectHash: ownHash }, normalizedCwd)
     ).toBe(false)
@@ -652,7 +640,6 @@ describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlink
     const linkCwd = join(linkParent, 'workspace-link')
     symlinkSync(realCwd, linkCwd, 'dir')
 
-    // Inside the CLI, process.cwd() reports the resolved realpath rather than the symlink.
     const realHash = sha256(realCwd)
     const sessionId = 'cccccccc-3333-4333-8333-333333333333'
     const file = writeChat(
@@ -729,7 +716,6 @@ describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlink
       }
     }
 
-    // 1. Gemini cold start without --session-id: bind the self-generated UUID, not the foreign hash.
     geminiFile(foreignHash, ids.foreignGemini, 100)
     const cold = probe('gemini', null)
     try {
@@ -740,7 +726,6 @@ describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlink
       cold.close()
     }
 
-    // 2. Gemini /clear: a new chat file in the same mixed-case hash dir replaces the old session.
     geminiFile(geminiHash, ids.geminiOld, 300)
     const cleared = probe('gemini', ids.geminiOld)
     try {
@@ -753,7 +738,6 @@ describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlink
       cleared.close()
     }
 
-    // 3. Qwen mixed-case slug: bind cold-start and /clear chats while ignoring foreign slugs.
     qwenFile(foreignSlug, ids.foreignQwen, 700)
     const qwen = probe('qwen', null)
     try {

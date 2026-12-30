@@ -1,24 +1,17 @@
 import { fileBaseName, type ReferenceKind } from '../../reference-tokens.ts'
 
 export interface MentionTrigger {
-  /** Offset of the `@` inside the searched text. */
   start: number
-  /** Caret offset (end of the query span). */
   end: number
-  /** Raw text between `@` and the caret. May contain spaces. */
   query: string
 }
 
 export interface MentionMatch {
   score: number
-  /** Indices into `target` of the matched characters, ascending, for highlight rendering. */
   indices: number[]
 }
 
 const MAX_QUERY_LENGTH = 64
-// Start-of-text, whitespace, opening/clause punctuation, or a Han character (Chinese prose has no
-// space before `@`). ASCII word chars, `.`, `/`, `\`, `@` and `\` are excluded so emails, paths,
-// and escaped `\@` never open the picker.
 const TRIGGER_BOUNDARY_RE = /[\s([{'"“‘（【「『，,、:：;；>。！？!?]|\p{Script=Han}/u
 const WORD_SEPARATOR_RE = /[/\\_.\-\s()]/
 const MAX_ALIGNMENT_STARTS = 8
@@ -26,10 +19,6 @@ const MAX_ALIGNMENT_STARTS = 8
 const isTriggerBoundary = (prev: string | undefined): boolean =>
   prev === undefined || TRIGGER_BOUNDARY_RE.test(prev)
 
-/**
- * Finds an open `@query` span ending at `caret`. Spaces never close the span; newlines, chips
- * (callers pass only the text run preceding the caret), and over-long spans do.
- */
 export const findMentionTrigger = (text: string, caret: number): MentionTrigger | null => {
   if (caret <= 0 || caret > text.length) return null
   const floor = Math.max(0, caret - MAX_QUERY_LENGTH - 1)
@@ -87,10 +76,6 @@ const scoreAlignment = (target: string, indices: readonly number[]): number => {
   return score
 }
 
-/**
- * Case-insensitive in-order character-skip match (`roua` matches `Router A`). Whitespace in the
- * query is ignored so multi-word names match whether or not the user types the space.
- */
 export const matchMentionText = (query: string, target: string): MentionMatch | null => {
   const needle = query.toLowerCase().replace(/\s+/g, '')
   if (!needle) return { score: 0, indices: [] }
@@ -134,7 +119,6 @@ export const compareLex = (a: string, b: string): number => {
 export interface ScoredCandidate<T> {
   item: T
   kind: ReferenceKind
-  /** Primary display text; `indices` point into this string. */
   text: string
   match: MentionMatch
 }
@@ -165,10 +149,6 @@ export const rankMentionCandidates = <T>(
   return scored.slice(0, Math.max(0, limit))
 }
 
-/**
- * Scores a file path against the query using whichever of the full path or its basename matches
- * better. Basename indices are projected back onto the full path so highlights stay accurate.
- */
 export const matchFilePath = (query: string, path: string): MentionMatch | null => {
   const full = matchMentionText(query, path)
   const base = fileBaseName(path)
@@ -184,7 +164,6 @@ export const matchFilePath = (query: string, path: string): MentionMatch | null 
   return full
 }
 
-/** Splits `text` into consecutive highlighted / plain runs from sorted match indices. */
 export const splitHighlightRuns = (
   text: string,
   indices: readonly number[]

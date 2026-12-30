@@ -49,8 +49,6 @@ export const readQwenRegistrySession = (
   return { sessionId, pid: typeof record.pid === 'number' ? record.pid : null }
 }
 
-// Qwen Code's sessions/<pid>.json maps each live CLI process to its active sessionId and is
-// updated in place on /clear. Own-PID records win immediately; others go through arbitration.
 export const probeQwenRegistry = (
   roots: string[],
   lastSeen: Map<string, string | null>,

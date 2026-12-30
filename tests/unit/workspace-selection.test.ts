@@ -35,7 +35,6 @@ const reconcile = (tasks: Task[], nodes: AgentNode[]) => {
 
 describe('workspace selection reconciliation', () => {
   it('does not enqueue the current selection over a recruit response for another task', () => {
-    // The nodes update can arrive just before the RPC which navigates to the new peer.
     const result = reconcile([task, other], [root, child, peer])
     expect(result.setProjectId).not.toHaveBeenCalled()
     expect(result.setTaskId).not.toHaveBeenCalled()

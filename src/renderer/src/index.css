@@ -155,9 +155,6 @@ body,
   --chat-brand-soft: rgba(109, 40, 217, 0.08);
 }
 
-/* Composer Markdown highlighting via the CSS Custom Highlight API. Paints over live text nodes in
-   the contentEditable host without inserting wrapper elements, so IME composition, caret position
-   and native undo stay intact. Unsupported engines (macOS < 14.2) ignore these rules. */
 [data-composer-host]::highlight(as-md-marker) {
   color: var(--as-label-tertiary);
 }

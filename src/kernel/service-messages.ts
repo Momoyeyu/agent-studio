@@ -5,6 +5,7 @@ import type {
   NodeInterruptResult,
   SendMessageInput,
 } from '../shared/types.ts'
+import { getUserMessage, resetUserMessageForResend } from './db-user-messages.ts'
 import type { NodeServiceHost } from './node-service-host.ts'
 
 type MessageHost = Pick<
@@ -70,6 +71,35 @@ export const sendMessages = async (
   }
   service.emit.nodes(input.task_id)
   return results
+}
+
+export const resendUserMessage = async (
+  service: Pick<NodeServiceHost, 'assertTaskWritable' | 'db' | 'pty'>,
+  messageId: string
+): Promise<{ task_id: string; result: MessageDeliveryResult }> => {
+  const row = getUserMessage(service.db, messageId)
+  if (!row) throw new Error(`User message not found: ${messageId}`)
+  service.assertTaskWritable(row.task_id)
+  if (row.delivery !== 'failed') throw new Error('Only an undelivered message can be resent')
+  const target = service.db.getNode(row.to_node_id)
+  if (target?.task_id !== row.task_id) throw new Error('Target agent no longer exists')
+  resetUserMessageForResend(service.db, messageId)
+  let result: MessageDeliveryResult | undefined
+  try {
+    result = await service.pty.wakes.deliverMessage({
+      target,
+      messageId: row.id,
+      payload: row.body,
+      fromNode: null,
+      kind: 'user',
+      autoStart: true,
+    })
+    return { task_id: row.task_id, result }
+  } finally {
+    if (!result || result.delivery === 'failed') {
+      service.db.setMessageDelivery(row.id, 'failed', row.delivery_reason)
+    }
+  }
 }
 
 export const interruptNodes = async (

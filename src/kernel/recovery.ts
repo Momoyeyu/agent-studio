@@ -232,8 +232,6 @@ export class RecoveryManager {
 
       const current = this.db.getRecoveryEntry(nodeId)
       if (getPendingHandoff(this.db, nodeId)) {
-        // The handoff prompt already carries continuation instructions; deliver it instead of
-        // a bare recovery `continue` so the restored agent does not receive two prompts.
         const claimedContinue =
           Boolean(current?.needs_continue && current.continued_at === null) &&
           this.db.claimRecoveryContinue(nodeId)

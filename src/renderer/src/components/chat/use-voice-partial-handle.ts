@@ -1,53 +1,141 @@
-import { type RefObject, useCallback, useMemo, useRef, useState } from 'react'
+import { type RefObject, useMemo, useRef, useState } from 'react'
+import {
+  clearVoicePolishRevert,
+  getVoicePolishRevert,
+  retainVoicePolishRevert,
+} from '../../voice-polish-revert.ts'
 import type { ComposerSegment } from './composer-doc.ts'
-import { findHostTextRange, spliceTextRange } from './composer-dom.ts'
+import { committedVoiceRange, matchesVoiceRange, spliceTextRange } from './composer-dom.ts'
 import { insertTextAtSavedCaret, isLiveHostRange } from './composer-insert-text.ts'
 import { runExecCommand } from './rich-composer-handlers.ts'
-import { createVoicePartialController } from './voice-provisional-span.ts'
+import {
+  createVoicePartialController,
+  type VoicePartialController,
+} from './voice-provisional-span.ts'
 
 type InsertSegments = (host: HTMLElement, segments: ComposerSegment[]) => void
 
 export interface VoicePartialHandleOptions {
   /** While `true`, every voice DOM write is deferred so IME preedit in WKWebView is never torn down. */
   composingRef?: RefObject<boolean>
-  /** Session key: pending writes are dropped on node switch so they never land in another draft. */
   nodeId?: string
-  /** Fired when the user removed the provisional span from the composer (not a host re-render). */
   onUserRemove?: () => void
-  /** Fired after a revert rewrote committed draft text, so the composer republishes its wire value. */
   onReplaced?: () => void
 }
 
 type PendingVoiceWrite =
   | { kind: 'partial'; text: string; caret: Range | null }
-  | { kind: 'commit'; text: string; caret: Range | null }
+  | { kind: 'commit'; text: string; caret: Range | null; raw?: string }
   | { kind: 'clear' }
-  | { kind: 'revert'; polished: string; raw: string }
+  | { kind: 'revert'; polished: string; raw: string; range: Range }
 
 /** `execCommand` keeps the revert on the native undo stack; the splice is the fallback. */
-const replacePolishedText = (host: HTMLElement, needle: string, replacement: string): boolean => {
-  const range = findHostTextRange(host, needle)
-  if (!range) return false
+const replacePolishedText = (host: HTMLElement, range: Range, replacement: string) => {
   host.focus({ preventScroll: true })
   const selection = host.ownerDocument.getSelection()
   if (selection) {
     selection.removeAllRanges()
     selection.addRange(range)
   }
-  if (!runExecCommand(host.ownerDocument, 'insertText', replacement)) {
+  if (!selection || !runExecCommand(host.ownerDocument, 'insertText', replacement)) {
     spliceTextRange(range, replacement)
   }
-  return true
 }
 
-/**
- * Binds the provisional voice span controller to a composer host ref. The span stays live through
- * `transcribing` so finalize replaces it at its DOM position; with no live span it uses `caret`.
- *
- * Async voice callbacks can land mid-IME composition. While `composingRef.current` is true, writes
- * collapse into a single pending slot (latest wins; a deferred `commit` is never cancelled by the
- * routine post-commit `clear`) and `flushVoiceWrites` replays it once composition ends or blurs.
- */
+interface VoiceEditor extends VoicePartialHandleOptions {
+  hostRef: RefObject<HTMLDivElement | null>
+  editable: boolean
+  insertSegments: InsertSegments
+  closePicker: () => void
+  syncHeight: () => void
+}
+
+interface VoiceEdits {
+  pending: PendingVoiceWrite | null
+  committed: Range | null
+}
+
+const writeVoice = (
+  editor: VoiceEditor,
+  controller: VoicePartialController,
+  edits: VoiceEdits,
+  write: PendingVoiceWrite
+) => {
+  const host = editor.hostRef.current
+  if (!host) return
+  if (write.kind === 'clear') return controller.clear()
+  if (!editor.editable) return
+  if (write.kind === 'revert') {
+    if (!matchesVoiceRange(host, write.range, write.polished)) return
+    replacePolishedText(host, write.range, write.raw)
+    editor.onReplaced?.()
+    editor.syncHeight()
+    return
+  }
+  if (controller.syncExternalRemoval(host)) return
+  if (write.kind === 'partial') return controller.update(host, write.text, write.caret)
+  if (!controller.commit(host, write.text)) {
+    insertTextAtSavedCaret(host, write.text, write.caret, editor.insertSegments)
+  }
+  if (editor.nodeId && write.raw && write.raw !== write.text) {
+    edits.committed = committedVoiceRange(host, write.text)
+    if (edits.committed) retainVoicePolishRevert(editor.nodeId, write.raw, write.text)
+  }
+  editor.closePicker()
+}
+
+const createVoiceEdits = (
+  owner: string | undefined,
+  editor: RefObject<VoiceEditor>,
+  controller: VoicePartialController,
+  edits: VoiceEdits
+) => {
+  const flushVoiceWrites = () => {
+    if (!edits.pending || editor.current.composingRef?.current || editor.current.nodeId !== owner)
+      return
+    const write = edits.pending
+    edits.pending = null
+    writeVoice(editor.current, controller, edits, write)
+  }
+
+  const enqueue = (write: PendingVoiceWrite) => {
+    if (editor.current.nodeId !== owner) return
+    flushVoiceWrites()
+    if (edits.pending?.kind === 'commit' && write.kind !== 'commit') return
+    edits.pending = write
+    flushVoiceWrites()
+  }
+
+  return {
+    flushVoiceWrites,
+    setVoicePartial: (text: string, caret: Range | null = null) =>
+      enqueue(text ? { kind: 'partial', text, caret } : { kind: 'clear' }),
+    commitVoicePartial: (text: string, caret: Range | null = null, raw?: string) =>
+      enqueue({ kind: 'commit', text, caret, raw }),
+    clearVoicePartial: () => enqueue({ kind: 'clear' }),
+    revertVoicePolish: (polished: string, raw: string) => {
+      const range = edits.committed
+      edits.committed = null
+      if (range) enqueue({ kind: 'revert', polished, raw, range })
+    },
+    detectExternalRemoval: (host: HTMLElement | null) => {
+      if (!host) return false
+      if (edits.committed && owner) {
+        const pair = getVoicePolishRevert(owner)
+        if (!pair || !matchesVoiceRange(host, edits.committed, pair.polished)) {
+          edits.committed = null
+          clearVoicePolishRevert(owner)
+        }
+      }
+      return controller.syncExternalRemoval(host)
+    },
+    isPartialVisible: () => {
+      const host = editor.current.hostRef.current
+      return host ? controller.hasVisiblePartial(host) : false
+    },
+  }
+}
+
 export const useVoicePartialHandle = (
   hostRef: RefObject<HTMLDivElement | null>,
   editable: boolean,
@@ -56,129 +144,29 @@ export const useVoicePartialHandle = (
   syncHeight: () => void,
   options: VoicePartialHandleOptions = {}
 ) => {
-  const { composingRef, nodeId, onUserRemove, onReplaced } = options
   const [hasVoicePartial, setHasVoicePartial] = useState(false)
-  const pendingRef = useRef<PendingVoiceWrite | null>(null)
-  const nodeIdRef = useRef(nodeId)
-  if (nodeIdRef.current !== nodeId) {
-    nodeIdRef.current = nodeId
-    pendingRef.current = null
-  }
-  const latest = useRef({
-    editable,
-    insertSegments,
-    closePicker,
-    syncHeight,
-    onUserRemove,
-    onReplaced,
-  })
-  latest.current = { editable, insertSegments, closePicker, syncHeight, onUserRemove, onReplaced }
+  const current = { ...options, hostRef, editable, insertSegments, closePicker, syncHeight }
+  const editor = useRef(current)
+  editor.current = current
+  const edits = useRef<VoiceEdits>({ pending: null, committed: null })
   const controller = useMemo(
     () =>
       createVoicePartialController({
-        insertSegments: (host, segments) => latest.current.insertSegments(host, segments),
+        insertSegments: (host, segments) => editor.current.insertSegments(host, segments),
         isLiveCaret: isLiveHostRange,
-        syncHeight: () => latest.current.syncHeight(),
+        syncHeight: () => editor.current.syncHeight(),
         onVisibilityChange: setHasVoicePartial,
         onUserRemove: () => {
-          // A user-deleted span must not be resurrected by a transcript queued before composition end.
-          pendingRef.current = null
-          latest.current.onUserRemove?.()
+          edits.current.pending = null
+          editor.current.onUserRemove?.()
         },
       }),
     []
   )
-
-  const applyWrite = useCallback(
-    (write: PendingVoiceWrite) => {
-      const host = hostRef.current
-      if (!host) return
-      if (write.kind === 'clear') {
-        controller.clear()
-        return
-      }
-      if (!latest.current.editable) return
-      // A revert only rewrites committed draft text; it never touches a provisional span.
-      if (write.kind === 'revert') {
-        if (!replacePolishedText(host, write.polished, write.raw)) return
-        latest.current.onReplaced?.()
-        latest.current.syncHeight()
-        return
-      }
-      // Belt-and-braces: never re-attach or fall back to caret insertion for a span the user deleted.
-      if (controller.syncExternalRemoval(host)) return
-      if (write.kind === 'partial') {
-        controller.update(host, write.text, write.caret)
-        return
-      }
-      if (!controller.commit(host, write.text)) {
-        insertTextAtSavedCaret(host, write.text, write.caret, latest.current.insertSegments)
-      }
-      latest.current.closePicker()
-    },
-    [controller, hostRef]
-  )
-
-  const flushVoiceWrites = useCallback(() => {
-    const pending = pendingRef.current
-    if (!pending || composingRef?.current) return
-    pendingRef.current = null
-    applyWrite(pending)
-  }, [applyWrite, composingRef])
-
-  const runOrDefer = useCallback(
-    (write: PendingVoiceWrite) => {
-      if (!composingRef?.current) {
-        flushVoiceWrites()
-        applyWrite(write)
-        return
-      }
-      // `resetVoice` clears right after `insertTranscript`; never let that teardown drop a commit.
-      if (pendingRef.current?.kind === 'commit' && write.kind !== 'commit') return
-      pendingRef.current = write
-    },
-    [applyWrite, composingRef, flushVoiceWrites]
-  )
-
-  const setVoicePartial = useCallback(
-    (text: string, caret?: Range | null) => {
-      runOrDefer(text ? { kind: 'partial', text, caret: caret ?? null } : { kind: 'clear' })
-    },
-    [runOrDefer]
-  )
-
-  const commitVoicePartial = useCallback(
-    (text: string, caret?: Range | null) => {
-      runOrDefer({ kind: 'commit', text, caret: caret ?? null })
-    },
-    [runOrDefer]
-  )
-
-  const clearVoicePartial = useCallback(() => runOrDefer({ kind: 'clear' }), [runOrDefer])
-
-  const revertVoicePolish = useCallback(
-    (polished: string, raw: string) => runOrDefer({ kind: 'revert', polished, raw }),
-    [runOrDefer]
-  )
-
-  const detectExternalRemoval = useCallback(
-    (host: HTMLElement | null) => (host ? controller.syncExternalRemoval(host) : false),
-    [controller]
-  )
-
-  const isPartialVisible = useCallback(() => {
-    const host = hostRef.current
-    return host ? controller.hasVisiblePartial(host) : false
-  }, [controller, hostRef])
-
-  return {
-    hasVoicePartial,
-    isPartialVisible,
-    setVoicePartial,
-    commitVoicePartial,
-    clearVoicePartial,
-    revertVoicePolish,
-    detectExternalRemoval,
-    flushVoiceWrites,
-  }
+  const actions = useMemo(() => {
+    const next = { pending: null, committed: null }
+    edits.current = next
+    return createVoiceEdits(options.nodeId, editor, controller, next)
+  }, [options.nodeId, controller])
+  return { hasVoicePartial, ...actions }
 }

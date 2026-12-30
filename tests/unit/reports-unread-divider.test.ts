@@ -356,9 +356,7 @@ describe('useUnreadReportDivider', () => {
   it('keeps the opening unread watermark after markReportsRead clears unread state, and refreshes per viewKey', () => {
     const reports = [report('r1', 't1', 100), report('r2', 't1', 200)]
     expect(hookHarness.render(() => useUnreadReportDivider(reports, 't1', { t1: 150 }))).toBe('r2')
-    // Advancing the watermark while the panel is open keeps the initial divider.
     expect(hookHarness.render(() => useUnreadReportDivider(reports, 't1', { t1: 500 }))).toBe('r2')
-    // Re-opening (new mount) after reading shows no divider.
     hookHarness.reset()
     expect(hookHarness.render(() => useUnreadReportDivider(reports, 't1', { t1: 500 }))).toBeNull()
   })
@@ -588,7 +586,6 @@ describe('Reports viewport read progress', () => {
   it('reanchors after overlay and width reflow until the reader scrolls vertically', () => {
     const reader = setup()
     const view = reader.render()
-    // A horizontal trackpad gesture in a Markdown table can include a small vertical delta.
     view.handleWheel({ deltaX: 64, deltaY: 2 } as Parameters<typeof view.handleWheel>[0])
     reader.geometry.clientWidth = 780
     reader.geometry.cardHeight = 160
@@ -615,13 +612,11 @@ describe('Reports viewport read progress', () => {
   it('keeps the top visible report in place across continuous width drags once the reader scrolls', () => {
     const reader = setup(undefined, { t1: 700 })
     const view = reader.render()
-    // Scroll up from the end so r5 is partly above the viewport top.
     reader.geometry.scrollTop += reader.geometry.cardOffset('r5') + 60
     view.handleScroll()
     const anchorOffset = reader.geometry.cardOffset('r5')
     expect(anchorOffset).toBe(-60)
 
-    // Narrowing makes every card taller; keeping the old pixel offset (940) would show r4 on top.
     for (const [width, cardHeight] of [
       [320, 260],
       [300, 300],
@@ -639,7 +634,6 @@ describe('Reports viewport read progress', () => {
   it('anchors to the card being read when only a thin sliver of the previous card shows', () => {
     const reader = setup(undefined, { t1: 700 })
     const view = reader.render()
-    // Leave only 10px of r4 visible above r5.
     reader.geometry.scrollTop += reader.geometry.cardOffset('r5') - 10
     view.handleScroll()
     expect(reader.geometry.cardOffset('r5')).toBe(10)
@@ -690,7 +684,6 @@ describe('Reports viewport read progress', () => {
     reader.render()
     expect(reader.read()).toEqual({ t1: 100, t2: 200 })
     expect(reader.render().unreadBelow).toBe(2)
-    // A native scrollbar or touch drag dispatches a scroll event without a wheel event.
     reader.geometry.scrollTop = 120
     reader.render().handleScroll()
     expect(reader.read()).toEqual({ t1: 200, t2: 200 })

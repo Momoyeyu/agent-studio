@@ -122,7 +122,6 @@ export const migrateProjectTaskScope = (
   )
   if (!rebuildProjects && !rebuildTasks && !rebuildRecovery && hadWorktreeRepoRoot) return
 
-  // Rebuilding a referenced table with foreign keys enabled would cascade-delete its children.
   db.exec('PRAGMA foreign_keys = OFF;')
   try {
     transaction(() => {

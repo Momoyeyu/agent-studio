@@ -62,14 +62,14 @@ const createScriptedProc = () => {
 }
 
 const tempDirs: string[] = []
-const openDbs: StudioDb[] = []
+const sessions: Array<{ db: StudioDb; pty: PtyManager }> = []
 
 const setup = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), SANDBOX_PREFIX)))
   tempDirs.push(dir)
   const db = new StudioDb(':memory:')
-  openDbs.push(db)
   const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+  sessions.push({ db, pty })
   pty.setFocusedNodes(new Set(['n-other']))
   const project = db.createProject({ name: 'stop-race', root_dir: dir })
   const base = {
@@ -140,10 +140,13 @@ describe('PtyProcessSupervisor real-exit stop semantics (BUG-V079-03)', () => {
     vi.setSystemTime(T0)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks()
     vi.useRealTimers()
-    for (const db of openDbs.splice(0)) db.close()
+    for (const { db, pty } of sessions.splice(0)) {
+      await pty.flushPendingLogs()
+      db.close()
+    }
     const sandboxRoot = `${realpathSync(tmpdir())}/`
     for (const dir of tempDirs.splice(0)) {
       if (!existsSync(dir)) continue

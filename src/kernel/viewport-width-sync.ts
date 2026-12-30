@@ -30,9 +30,7 @@ export const applyLivePtySize = (
   screen.resize(liveNode, cols, rows)
   try {
     liveNode.proc.resize(cols, rows)
-  } catch {
-    // Process may have exited between lookup and resize.
-  }
+  } catch {}
 }
 
 export const convergeLiveViewportCols = (
@@ -45,9 +43,6 @@ export const convergeLiveViewportCols = (
   applyLivePtySize(liveNode, nextCols, liveNode.rows, screen)
 }
 
-// Every node's Stage terminal shares one horizontal width, but only the foreground node reports
-// resizes. Transient panel/drag frames cancel pending convergence; only a settled width fans out
-// once to background PTYs via the side-effect-free convergeViewportCols path.
 export const createViewportWidthSync = (
   host: ViewportWidthHost,
   delayMs = DEFAULT_VIEWPORT_WIDTH_SYNC_MS

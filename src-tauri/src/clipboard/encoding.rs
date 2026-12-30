@@ -1,8 +1,6 @@
 const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-// RFC 4648 standard base64 (byte-identical to Node `Buffer.toString('base64')`); avoids adding a
-// direct `base64` dependency outside the T0 crate allow-list.
 pub fn encode_base64(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {

@@ -77,7 +77,6 @@ const DEL = '\u007f'
 const URL_CONTROL_CHARS_RE = new RegExp(`[${NUL}-${UNIT_SEPARATOR}${DEL}]`, 'u')
 
 const EXECUTABLE_FILE_EXTENSIONS = new Set([
-  // Windows executables, scripts, installers, and shell associations
   '.exe',
   '.bat',
   '.cmd',
@@ -97,13 +96,11 @@ const EXECUTABLE_FILE_EXTENSIONS = new Set([
   '.pif',
   '.cpl',
   '.msc',
-  // macOS bundles, scripts, and installers
   '.app',
   '.command',
   '.sh',
   '.dmg',
   '.pkg',
-  // Cross-platform script / bytecode handlers associated on Windows & macOS
   '.py',
   '.pyw',
   '.pl',

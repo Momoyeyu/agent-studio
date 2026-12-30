@@ -45,7 +45,6 @@ const rl = createInterface({ input: process.stdin, terminal: false })
 rl.on('line', (line) => {
   const cmd = line.trim()
   if (cmd === '/clear') {
-    // Real agy /clear does NOT print the new conversation UUID on stdout.
     sessionId = randomUUID()
     recordConversation(sessionId, 'clear')
     process.stdout.write(`CLEARED[${name}]${PROMPT}`)

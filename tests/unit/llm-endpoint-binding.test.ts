@@ -10,10 +10,6 @@ import type { CallerContext, RpcBody, RpcDeps } from '../../src/kernel/rpc-helpe
 import type { StudioService } from '../../src/kernel/service.ts'
 import type { LlmProviderConfig, LlmTestResult } from '../../src/shared/llm.ts'
 
-// Paired contract for the cross-path endpoint-binding invariant: a stored API key belongs to one
-// normalized endpoint. Both Save (updateLlmProviderConfig) and Test (llm.testConnection RPC) must
-// refuse to carry that secret onto a different endpoint unless the caller supplies or clears a key.
-
 const STORED_URL = 'https://api.example-a.test/v1'
 const OTHER_URL = 'https://api.example-b.test/v1'
 const STORED_KEY = 'sk-test-key-1'
@@ -119,7 +115,6 @@ describe('endpoint-key binding contract (Save + Test)', () => {
       expect(readRpcErrorFields(error).code).toBe('endpoint_key_required')
       expect(getLlmProviderConfig(db)).toEqual(original)
 
-      // Loopback probes are allowed without a key, so a request goes out — without the secret.
       const result = await testConnection(db, { base_url: otherPort })
       expect(result.ok).toBe(true)
       expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -193,7 +188,6 @@ describe('endpoint-key binding contract (Save + Test)', () => {
     try {
       seedStored(db)
 
-      // Test ignores null keys; a changed endpoint still must not fall back to the stored secret.
       const beforeClear = await testConnection(db, { base_url: OTHER_URL, api_key: null })
       expect(beforeClear).toMatchObject({ ok: false, error_code: 'not_configured' })
       expect(fetchMock).not.toHaveBeenCalled()

@@ -313,12 +313,10 @@ describe('voice input provisional partialText', () => {
     expect(h.partials).toEqual([{ text: '你好', caret: h.caret }])
     expect(listener).toHaveBeenCalledTimes(1)
 
-    // Identical partial on the next 10 Hz tick: no extra DOM write and no snapshot notification.
     h.emit(recording('你好', { elapsedMs: 500, level: 0.3 }))
     expect(h.partials).toHaveLength(1)
     expect(listener).toHaveBeenCalledTimes(1)
 
-    // Same partial with a newer tick updates elapsed/level without touching the provisional span.
     h.emit(recording('你好', { elapsedMs: 600, level: 0.4 }))
     expect(h.partials).toHaveLength(1)
     expect(h.controller.getSnapshot().elapsedMs).toBe(600)
@@ -339,10 +337,8 @@ describe('voice input provisional partialText', () => {
 
     h.controller.toggle()
     expect(h.controller.getSnapshot()).toMatchObject({ phase: 'transcribing', partialText: '' })
-    // Span stays on screen during the final decode: snapshot is already '' but no clear was sent.
     expect(h.partials).toEqual([{ text: '临时文本', caret: h.caret }])
 
-    // Late recording ticks during transcribing cannot overwrite the held span.
     h.emit(recording('迟到片段', { elapsedMs: 900 }))
     expect(h.controller.getSnapshot().partialText).toBe('')
     expect(h.partials).toHaveLength(1)
@@ -356,7 +352,6 @@ describe('voice input provisional partialText', () => {
     })
     await flush()
     expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
-    // Finalize runs before teardown so a live span is replaced in place; the trailing clear is a no-op.
     expect(h.order).toEqual(['partial:临时文本', 'insert:你好世界', 'clear'])
     expect(h.controller.getSnapshot()).toEqual({
       phase: 'idle',
@@ -432,7 +427,6 @@ describe('voice input provisional partialText', () => {
   })
 
   it('clears the partial on host error, cancel, empty final transcript, and dispose', async () => {
-    // Host error event.
     await startRecording(h)
     h.emit(recording('出错前'))
     h.emit(idleState({ status: 'idle', error: { code: 'engine-failed', message: '引擎崩了' } }))
@@ -440,7 +434,6 @@ describe('voice input provisional partialText', () => {
     expect(h.controller.getSnapshot().partialText).toBe('')
     expect(h.partials.at(-1)).toEqual({ text: '', caret: null })
 
-    // Cancel.
     const cancelled = createHarness()
     cancelled.controller.mount()
     await startRecording(cancelled)
@@ -450,7 +443,6 @@ describe('voice input provisional partialText', () => {
     expect(cancelled.partials.at(-1)).toEqual({ text: '', caret: null })
     expect(cancelled.inserted).toEqual([])
 
-    // Empty final transcript keeps the existing silence toast and leaves no partial behind.
     const silent = createHarness()
     silent.controller.mount()
     silent.bridge.voiceStop.mockResolvedValueOnce({
@@ -468,7 +460,6 @@ describe('voice input provisional partialText', () => {
     expect(silent.partials.at(-1)).toEqual({ text: '', caret: null })
     expect(silent.inserted).toEqual([])
 
-    // Dispose (node/view switch).
     const switched = createHarness()
     switched.controller.mount()
     await startRecording(switched)
@@ -642,8 +633,6 @@ describe('voice polish integration', () => {
     ...overrides,
   })
 
-  // The polish chain (`polish().catch` → `Promise.race` → `handle.promise` → `runVoiceStop`)
-  // needs a few more microtask ticks than the 3-tick `flush` above.
   const flushPolish = async () => {
     for (let tick = 0; tick < 10; tick += 1) await Promise.resolve()
   }
@@ -683,7 +672,6 @@ describe('voice polish integration', () => {
       level: 0,
       partialText: '',
     })
-    // Span stays live (no `clear` yet), so `hasVoicePartial()` keeps blocking Enter and Send.
     expect(h.order).toEqual(['partial:临时'])
     expect(h.inserted).toEqual([])
 
@@ -711,7 +699,6 @@ describe('voice polish integration', () => {
     expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
     expect(polish.polish).not.toHaveBeenCalled()
     expect(polish.cancelPolish).not.toHaveBeenCalled()
-    // `polishing` is entered before the settings read resolves (§5.2); pinned as intentional.
     expect(h.phases).toEqual(['starting', 'recording', 'transcribing', 'polishing', 'idle'])
     expect(h.controller.getSnapshot().phase).toBe('idle')
   })
@@ -790,7 +777,6 @@ describe('voice polish integration', () => {
     expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
     expect(h.controller.getSnapshot().phase).toBe('idle')
 
-    // Late settle after skip and a post-idle skipPolish() must not insert again.
     hung.resolve(polished('迟到'))
     h.controller.skipPolish()
     await flushPolish()
@@ -1112,7 +1098,6 @@ describe('recording cap auto-stop', () => {
   })
 
   it('ignores capReached events for another sessionId and for another node without an active session', async () => {
-    // Two mounted composers (node A recording, node B idle) share one host bridge, as in D1.
     const { bridge, emit } = createHostOrderedVoiceBridge({
       transcript: 'A 的两分钟内容',
       capReached: true,
@@ -1144,12 +1129,10 @@ describe('recording cap auto-stop', () => {
     expect(nodeA.getSnapshot().phase).toBe('recording')
     expect(nodeB.getSnapshot().phase).toBe('idle')
 
-    // A different sessionId never stops node A's live recording.
     emit(capTick('vs-other'))
     expect(bridge.voiceStop).not.toHaveBeenCalled()
     expect(nodeA.getSnapshot().phase).toBe('recording')
 
-    // Node A's own cap stops only node A; idle node B stays untouched.
     emit(capTick('vs-1'))
     await flush()
     expect(bridge.voiceStop).toHaveBeenCalledTimes(1)

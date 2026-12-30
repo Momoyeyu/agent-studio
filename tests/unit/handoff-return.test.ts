@@ -118,7 +118,6 @@ const createFixture = () => {
     expect(claimNodeSession(db, root.id, sessionId).ok).toBe(true)
     writeTranscript(cwd, sessionId)
   }
-  /** A desktop handoff through the real coordinator, then the successor binds its session. */
   const handoff = async (model: string, sessionId: string) => {
     const result = await service.handoffNode({
       task_id: 't-1',
