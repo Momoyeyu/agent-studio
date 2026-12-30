@@ -280,6 +280,26 @@ const cancelVoiceSession = <TRange>(
   if (activeId) cancelHostSession(deps.bridge, activeId)
 }
 
+/**
+ * Abandons an in-flight dictation without inserting anything, even once `voiceStop` has begun.
+ * Used when the user deletes the provisional span during `transcribing`/`polishing`: bumping the
+ * session revision makes `runVoiceStop` drop its transcript, and any in-flight polish is aborted.
+ */
+const discardPendingVoice = <TRange>(
+  deps: VoiceInputDeps<TRange>,
+  store: VoiceStore,
+  session: VoiceSessionState<TRange>
+) => {
+  if (session.disposed || store.getSnapshot().phase === 'idle') return
+  const activeId = store.getSessionId()
+  const wasStopping = session.stopping
+  session.skipPolish?.()
+  session.skipPolish = null
+  resetVoice(deps, store, session)
+  // Once `voiceStop` is in flight the host session already ended; only release a still-live mic.
+  if (activeId && !wasStopping) cancelHostSession(deps.bridge, activeId)
+}
+
 const hydrateVoiceState = async <TRange>(
   deps: VoiceInputDeps<TRange>,
   store: VoiceStore,
@@ -340,6 +360,7 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
       void runVoiceStop(deps, store, session)
     },
     cancel: () => cancelVoiceSession(deps, store, session),
+    discard: () => discardPendingVoice(deps, store, session),
     skipPolish: () => session.skipPolish?.(),
   }
 }

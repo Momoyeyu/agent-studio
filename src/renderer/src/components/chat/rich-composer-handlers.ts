@@ -1,4 +1,11 @@
-import type { ClipboardEvent, CompositionEvent, KeyboardEvent, MouseEvent, RefObject } from 'react'
+import {
+  type ClipboardEvent,
+  type CompositionEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+  useEffect,
+} from 'react'
 import type { ReferenceTarget } from '../../reference-tokens.ts'
 import { isImeComposingKey, isWithinImeCompositionGrace } from '../ime-guard.ts'
 import { isSendNowShortcut } from './composer-action.ts'
@@ -51,6 +58,25 @@ export const runExecCommand = (doc: Document, command: string, value: string): b
   }
 }
 
+/** Routes Enter / Shift+Enter paragraph breaks through `insertSegments` so chip cushions stay valid. */
+export const useComposerLineBreaks = (
+  hostRef: RefObject<HTMLDivElement | null>,
+  editable: boolean,
+  insertSegments: (host: HTMLElement, segments: ComposerSegment[]) => void
+) => {
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const onBeforeInput = createLineBreakHandler(() => {
+      if (!editable) return
+      ensureSelectionInHost(host)
+      insertSegments(host, [{ type: 'text', text: '\n' }])
+    })
+    host.addEventListener('beforeinput', onBeforeInput)
+    return () => host.removeEventListener('beforeinput', onBeforeInput)
+  }, [editable, hostRef, insertSegments])
+}
+
 export const needsTrailingSpace = (range: Range | undefined): boolean => {
   if (!range || range.endContainer.nodeType !== Node.TEXT_NODE) return true
   const next = (range.endContainer as Text).data[range.endOffset]
@@ -94,6 +120,8 @@ export interface RichComposerHandlerDeps {
   syncHeight: () => void
   updateTrigger: () => void
   refreshDisplays: (host: HTMLElement) => void
+  /** Replays voice DOM writes deferred while IME composition was active (optional in tests). */
+  flushVoiceWrites?: () => void
   onPasteImage: () => void
   onSend: () => void
   onSendNow: () => void
@@ -150,6 +178,7 @@ const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerH
     event.preventDefault()
     // Draft state excludes uncommitted voice text, so sending now would silently drop it; block
     // both Send and Send-now until dictation is finalized or cancelled (Shift+Enter still breaks).
+    // `hasVoicePartial` is phase-driven (active dictation OR a live span), not a DOM query alone.
     if (deps.hasVoicePartial()) {
       deps.onVoiceBlocked?.()
       return
@@ -209,10 +238,12 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
     deps.setHovered(null)
     if (!deps.composingRef.current) return
     // Losing focus mid-composition may never deliver `compositionend`; clear the flag so Enter
-    // still sends when focus returns, and capture whatever text the browser committed.
+    // still sends when focus returns, capture whatever text the browser committed, and replay any
+    // voice transcript deferred behind the composition so it is never lost on blur.
     deps.resetComposition()
     deps.syncFromDom()
     deps.syncHeight()
+    deps.flushVoiceWrites?.()
   },
   onCompositionStart: (_event: CompositionEvent<HTMLDivElement>) => {
     deps.composingRef.current = true
@@ -236,6 +267,8 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
     deps.syncFromDom()
     deps.syncHeight()
     deps.updateTrigger()
+    // After `syncFromDom` commits the IME text (and notices any user-deleted span), replay voice writes.
+    deps.flushVoiceWrites?.()
   },
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => handlePaste(event, deps),
   onCopy: (event: ClipboardEvent<HTMLDivElement>) => {

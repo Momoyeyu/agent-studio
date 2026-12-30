@@ -15,6 +15,8 @@ export interface VoicePartialDomDeps {
   isLiveCaret: (host: HTMLElement, range: Range) => boolean
   syncHeight: () => void
   onVisibilityChange: (visible: boolean) => void
+  /** Fired when an attached span was removed from its host outside `clear`/`commit` (a user edit). */
+  onUserRemove?: () => void
 }
 
 export interface VoicePartialController {
@@ -24,6 +26,11 @@ export interface VoicePartialController {
   commit: (host: HTMLElement, text: string) => boolean
   /** Removes the provisional span, leaving the rest of the draft untouched. */
   clear: () => void
+  /**
+   * Reconciles the tracked span after a host edit: returns true (and fires `onUserRemove` once)
+   * when a span this controller attached is no longer inside `host`.
+   */
+  syncExternalRemoval: (host: HTMLElement) => boolean
   hasVisiblePartial: (host: HTMLElement) => boolean
 }
 
@@ -99,6 +106,11 @@ const collapseSelectionOntoSpan = (host: HTMLElement, span: HTMLSpanElement): bo
  * Owns the single live provisional voice `<span>` inside a composer host. The span is a
  * `contenteditable="false"` DOM marker rather than a character offset, so typing elsewhere cannot
  * shift or corrupt it, and `readHostSegments` skips it so partial text never enters the draft.
+ *
+ * Detach reason: `span` is non-null only between this controller attaching it and `clear`/`commit`
+ * releasing it (both null the reference before removing the node). Callers that rebuild the host
+ * (`renderSegmentsToHost`) call `clear()` first, so a still-tracked span missing from `host` in
+ * `syncExternalRemoval` can only be a user edit (Backspace/Delete/cut/selection replace).
  */
 export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePartialController => {
   let span: HTMLSpanElement | null = null
@@ -154,6 +166,16 @@ export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePa
       return true
     },
     clear: detach,
+    syncExternalRemoval: (host) => {
+      const current = span
+      // `host.contains` (not `isConnected`) so detaching the whole host on unmount is never
+      // mistaken for the user deleting the span out of a still-mounted composer.
+      if (!current || host.contains(current)) return false
+      span = null
+      setVisible(false)
+      deps.onUserRemove?.()
+      return true
+    },
     hasVisiblePartial: (host) => Boolean(livePartialSpan(host, span)),
   }
 }

@@ -534,3 +534,176 @@ describe('useVoicePartialHandle across the transcribing window', () => {
     expect(onSendNow).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('external span removal vs editor re-render', () => {
+  const mountWithRemoval = () => {
+    const h = createHarness()
+    const onUserRemove = vi.fn()
+    const controller = createVoicePartialController({
+      insertSegments: h.insertSegments,
+      isLiveCaret: isLiveHostRange,
+      syncHeight: vi.fn(),
+      onVisibilityChange: vi.fn(),
+      onUserRemove,
+    })
+    return { h, controller, onUserRemove }
+  }
+
+  it('reports a user-deleted span exactly once', () => {
+    const { h, controller, onUserRemove } = mountWithRemoval()
+    controller.update(h.asHost, '临时', null)
+    expect(controller.syncExternalRemoval(h.asHost)).toBe(false)
+
+    // Backspace / Delete / cut / selection-replace removes the span out of the mounted host.
+    h.partialSpans()[0]?.remove()
+    expect(controller.syncExternalRemoval(h.asHost)).toBe(true)
+    expect(onUserRemove).toHaveBeenCalledTimes(1)
+    expect(controller.hasVisiblePartial(h.asHost)).toBe(false)
+
+    // Idempotent: the reference is already released.
+    expect(controller.syncExternalRemoval(h.asHost)).toBe(false)
+    expect(onUserRemove).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not report a host rebuild preceded by clear() (node switch / draft restore)', () => {
+    const { h, controller, onUserRemove } = mountWithRemoval()
+    h.setDraft([{ type: 'text', text: '旧草稿' }])
+    controller.update(h.asHost, '临时', null)
+
+    // `useComposerDocument` calls clear() right before `renderSegmentsToHost` replaces children.
+    controller.clear()
+    h.setDraft([{ type: 'text', text: '新草稿' }])
+    expect(controller.syncExternalRemoval(h.asHost)).toBe(false)
+    expect(onUserRemove).not.toHaveBeenCalled()
+    expect(controller.commit(h.asHost, '最终')).toBe(false)
+  })
+
+  it('does not report removal when the whole host unmounts with the span still inside it', () => {
+    const { h, controller, onUserRemove } = mountWithRemoval()
+    controller.update(h.asHost, '临时', null)
+    h.host.remove()
+    expect(controller.syncExternalRemoval(h.asHost)).toBe(false)
+    expect(onUserRemove).not.toHaveBeenCalled()
+  })
+})
+
+describe('useVoicePartialHandle IME deferral', () => {
+  const mountComposing = (h: ReturnType<typeof createHarness>, onUserRemove = vi.fn()) => {
+    hookSlots.reset()
+    const hostRef = { current: h.asHost as unknown as HTMLDivElement }
+    const composingRef = { current: true }
+    const closePicker = vi.fn()
+    const render = () =>
+      hookSlots.render(() =>
+        useVoicePartialHandle(hostRef, true, h.insertSegments, closePicker, vi.fn(), {
+          composingRef,
+          nodeId: 'n-ime',
+          onUserRemove,
+        })
+      )
+    return { render, composingRef, closePicker, onUserRemove }
+  }
+
+  it('defers partial writes while composing and flushes only the latest on composition end', () => {
+    const h = createHarness()
+    h.setDraft([{ type: 'text', text: '前后' }])
+    const textNode = h.host.firstChild
+    if (!textNode) throw new Error('missing draft text')
+    const caret = h.caretAt(textNode, 1)
+    const { render, composingRef } = mountComposing(h)
+
+    render().setVoicePartial('一', caret)
+    render().setVoicePartial('一二', caret)
+    expect(h.partialSpans()).toHaveLength(0)
+    expect(h.wire()).toBe('前后')
+
+    composingRef.current = false
+    render().flushVoiceWrites()
+    expect(h.partialSpans()).toHaveLength(1)
+    expect(h.partialSpans()[0]?.textContent).toBe('一二')
+    expect(h.wire()).toBe('前后')
+  })
+
+  it('keeps a deferred commit when resetVoice clears right after, and restores the caret', () => {
+    const h = createHarness()
+    h.setDraft([{ type: 'text', text: '前后' }])
+    const textNode = h.host.firstChild
+    if (!textNode) throw new Error('missing draft text')
+    const caret = h.caretAt(textNode, 1)
+    const focusSpy = vi.spyOn(h.asHost, 'focus')
+    const { render, composingRef, closePicker } = mountComposing(h)
+
+    render().setVoicePartial('临时', caret)
+    render().commitVoicePartial('最终', caret)
+    // `runVoiceStop`'s `finally: resetVoice` emits this clear immediately after insertTranscript.
+    render().clearVoicePartial()
+    expect(h.partialSpans()).toHaveLength(0)
+    expect(h.wire()).toBe('前后')
+    expect(focusSpy).not.toHaveBeenCalled()
+
+    composingRef.current = false
+    render().flushVoiceWrites()
+    expect(h.partialSpans()).toHaveLength(0)
+    expect(h.wire()).toBe('前最终后')
+    expect(h.liveCaret().node?.textContent).toBe('最终')
+    expect(h.liveCaret().offset).toBe(2)
+    expect(closePicker).toHaveBeenCalledTimes(1)
+
+    // Flushing again is a no-op.
+    render().flushVoiceWrites()
+    expect(closePicker).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a queued commit instead of resurrecting a span the user deleted mid-composition', () => {
+    const h = createHarness()
+    h.setDraft([{ type: 'text', text: '前后' }])
+    const textNode = h.host.firstChild
+    if (!textNode) throw new Error('missing draft text')
+    const caret = h.caretAt(textNode, 1)
+    const onUserRemove = vi.fn()
+    const { render, composingRef } = mountComposing(h, onUserRemove)
+
+    composingRef.current = false
+    render().setVoicePartial('临时', caret)
+    expect(h.partialSpans()).toHaveLength(1)
+
+    composingRef.current = true
+    render().commitVoicePartial('不该复活', caret)
+    // User deletes the span while the IME composition is still open; `onCompositionEnd` runs
+    // `syncFromDom` (which detects the removal) before `flushVoiceWrites`.
+    h.partialSpans()[0]?.remove()
+    expect(render().detectExternalRemoval(h.asHost)).toBe(true)
+    expect(onUserRemove).toHaveBeenCalledTimes(1)
+
+    composingRef.current = false
+    render().flushVoiceWrites()
+    expect(h.partialSpans()).toHaveLength(0)
+    expect(h.wire()).toBe('前后')
+  })
+
+  it('never caret-inserts a late commit after user deletion, yet allows a fresh dictation', () => {
+    const h = createHarness()
+    h.setDraft([{ type: 'text', text: '前后' }])
+    const textNode = h.host.firstChild
+    if (!textNode) throw new Error('missing draft text')
+    const caret = h.caretAt(textNode, 1)
+    const onUserRemove = vi.fn()
+    const { render, composingRef } = mountComposing(h, onUserRemove)
+
+    composingRef.current = false
+    render().setVoicePartial('临时', caret)
+    expect(h.partialSpans()).toHaveLength(1)
+
+    // Span removed without a prior `detectExternalRemoval`: the next commit must still honour it
+    // instead of falling back to `insertTextAtSavedCaret` and resurrecting deleted text.
+    h.partialSpans()[0]?.remove()
+    render().commitVoicePartial('不该复活', caret)
+    expect(onUserRemove).toHaveBeenCalledTimes(1)
+    expect(h.partialSpans()).toHaveLength(0)
+    expect(h.wire()).toBe('前后')
+
+    // A brand-new dictation (after the controller returned to idle) anchors normally again.
+    render().setVoicePartial('新一轮', caret)
+    expect(h.partialSpans()[0]?.textContent).toBe('新一轮')
+  })
+})
