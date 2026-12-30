@@ -46,8 +46,8 @@ impl CaptureBuffer {
         std::mem::take(&mut self.samples)
     }
 
-    pub(super) fn copy_since(&self, dest: &mut Vec<f32>, end: usize) {
-        dest.extend_from_slice(&self.samples[dest.len()..end]);
+    pub(super) fn copy_range(&self, dest: &mut Vec<f32>, start: usize, end: usize) {
+        dest.extend_from_slice(&self.samples[start..end]);
     }
 
     pub fn sample_count(&self) -> usize {
@@ -138,17 +138,29 @@ fn passes_gate(median: f32, loud: f32) -> bool {
 pub(super) struct LiveSpeechGate {
     complete: Vec<f32>,
     ordered: Vec<f32>,
+    pending: Vec<f32>,
+    fed: usize,
 }
 
 impl LiveSpeechGate {
-    pub(super) fn detect(&mut self, samples: &[f32]) -> bool {
-        let start = self.complete.len() * SPEECH_FRAME_SAMPLES;
-        let (frames, tail) = samples[start..].as_chunks::<SPEECH_FRAME_SAMPLES>();
-        self.complete
-            .extend(frames.iter().map(|frame| rms_dbfs(frame)));
+    /// `samples` begins at absolute recording offset `start`. Already-seen audio is skipped, so
+    /// callers may re-feed a growing prefix (`start == 0`) or feed contiguous tail chunks.
+    pub(super) fn detect_from(&mut self, start: usize, samples: &[f32]) -> bool {
+        let skip = self.fed.saturating_sub(start);
+        if skip < samples.len() {
+            self.pending.extend_from_slice(&samples[skip..]);
+            self.fed += samples.len() - skip;
+            let whole = self.pending.len() / SPEECH_FRAME_SAMPLES * SPEECH_FRAME_SAMPLES;
+            self.complete.extend(
+                self.pending[..whole]
+                    .chunks(SPEECH_FRAME_SAMPLES)
+                    .map(rms_dbfs),
+            );
+            self.pending.drain(..whole);
+        }
         self.ordered.clone_from(&self.complete);
-        if !tail.is_empty() {
-            self.ordered.push(rms_dbfs(tail));
+        if !self.pending.is_empty() {
+            self.ordered.push(rms_dbfs(&self.pending));
         }
         let (median, loud) = percentiles(&mut self.ordered);
         passes_gate(median, loud)

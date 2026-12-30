@@ -6,11 +6,47 @@ use std::time::{Duration, Instant};
 use super::{harness_with, wait_until, FakeCapture};
 use crate::voice::partial::{next_interval, publish};
 use crate::voice::{
-    VoiceEngine, VoiceError, VoiceErrorCode, VoiceManager, VoiceModelConfig, VoiceStateEvent,
-    VoiceStatus,
+    SpeechDetector, VoiceEngine, VoiceError, VoiceErrorCode, VoiceManager, VoiceModelConfig,
+    VoiceStateEvent, VoiceStatus, DEFAULT_SAMPLE_RATE,
 };
 
 type Reply = Result<Option<String>, VoiceError>;
+
+struct ScriptedPauseDetector {
+    fed: usize,
+    speech_after: usize,
+    pending: Vec<usize>,
+}
+
+impl SpeechDetector for ScriptedPauseDetector {
+    fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
+        self.fed = self.fed.max(start + samples.len());
+        self.fed >= self.speech_after
+    }
+
+    fn finish(&mut self) -> bool {
+        self.fed >= self.speech_after
+    }
+
+    fn backend(&self) -> &'static str {
+        "scripted"
+    }
+
+    fn summary(&self) -> String {
+        format!("fed={}", self.fed)
+    }
+
+    fn take_pause_boundaries(&mut self) -> Vec<usize> {
+        let ready: Vec<usize> = self
+            .pending
+            .iter()
+            .copied()
+            .filter(|&boundary| boundary <= self.fed)
+            .collect();
+        self.pending.retain(|&boundary| boundary > self.fed);
+        ready
+    }
+}
 
 struct ScriptedEngine {
     replies: Mutex<VecDeque<Reply>>,
@@ -22,6 +58,10 @@ struct ScriptedEngine {
     try_gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     prewarm_gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     prewarm_panics: bool,
+    // `Some(boundaries)` injects a `ScriptedPauseDetector`; `None` exercises the energy fallback.
+    pause_boundaries: Option<Vec<usize>>,
+    try_lengths: Mutex<Vec<usize>>,
+    final_lengths: Mutex<Vec<usize>>,
 }
 
 impl ScriptedEngine {
@@ -40,7 +80,28 @@ impl ScriptedEngine {
             try_gate: Mutex::new(None),
             prewarm_gate: Mutex::new(None),
             prewarm_panics: false,
+            pause_boundaries: None,
+            try_lengths: Mutex::new(Vec::new()),
+            final_lengths: Mutex::new(Vec::new()),
         }
+    }
+
+    fn with_pause_boundaries(
+        replies: Vec<Reply>,
+        final_text: &str,
+        boundaries: Vec<usize>,
+    ) -> Arc<Self> {
+        let mut engine = Self::new(replies, final_text);
+        engine.pause_boundaries = Some(boundaries);
+        Arc::new(engine)
+    }
+
+    fn try_lengths(&self) -> Vec<usize> {
+        self.try_lengths.lock().expect("try lengths").clone()
+    }
+
+    fn final_lengths(&self) -> Vec<usize> {
+        self.final_lengths.lock().expect("final lengths").clone()
     }
 
     fn scripted(replies: Vec<Reply>, final_text: &str) -> Arc<Self> {
@@ -75,10 +136,26 @@ impl VoiceEngine for ScriptedEngine {
     fn transcribe(
         &self,
         _config: &VoiceModelConfig,
-        _samples: &[f32],
+        samples: &[f32],
     ) -> Result<String, VoiceError> {
         self.transcribe_calls.fetch_add(1, Ordering::SeqCst);
+        self.final_lengths
+            .lock()
+            .expect("final lengths")
+            .push(samples.len());
         Ok(self.final_text.clone())
+    }
+
+    fn create_speech_detector(
+        &self,
+        _config: &VoiceModelConfig,
+    ) -> Option<Box<dyn SpeechDetector>> {
+        let boundaries = self.pause_boundaries.clone()?;
+        Some(Box::new(ScriptedPauseDetector {
+            fed: 0,
+            speech_after: DEFAULT_SAMPLE_RATE as usize / 2,
+            pending: boundaries,
+        }))
     }
 
     fn prewarm(&self, _config: &VoiceModelConfig) {
@@ -92,8 +169,12 @@ impl VoiceEngine for ScriptedEngine {
         }
     }
 
-    fn try_transcribe(&self, _config: &VoiceModelConfig, _samples: &[f32]) -> Reply {
+    fn try_transcribe(&self, _config: &VoiceModelConfig, samples: &[f32]) -> Reply {
         self.try_calls.fetch_add(1, Ordering::SeqCst);
+        self.try_lengths
+            .lock()
+            .expect("try lengths")
+            .push(samples.len());
         if let Some((entered, release)) = self.try_gate.lock().expect("gate").take() {
             let _ = entered.send(());
             let _ = release.recv();
@@ -566,4 +647,151 @@ fn prewarm_panic_does_not_break_recording_or_final_decode() {
     capture.push_audio(16_000);
     let transcript = manager.stop(&started.session_id).expect("stop");
     assert_eq!(transcript.text, "final");
+}
+
+const RATE: usize = DEFAULT_SAMPLE_RATE as usize;
+
+#[test]
+fn pause_commit_freezes_prefix_and_stop_decodes_only_the_tail() {
+    let capture = FakeCapture::ok();
+    let boundary = 15 * RATE;
+    let engine = ScriptedEngine::with_pause_boundaries(
+        vec![
+            ScriptedEngine::text("第一句。"),
+            ScriptedEngine::text("第二句。"),
+        ],
+        "第二句。",
+        vec![boundary],
+    );
+    let (manager, _events, _dir) = harness_with(Arc::clone(&capture), Arc::clone(&engine) as _);
+    let started = manager.start().expect("start");
+
+    // 16 s of audio with a pause boundary at 15 s freezes `[0..15 s)` on the very first poll and
+    // publishes the committed prefix joined with the freshly decoded 1 s tail.
+    capture.push_audio(16 * RATE);
+    wait_for_partial(&manager, "第一句。第二句。");
+    capture.push_audio(4 * RATE);
+    assert!(
+        wait_until(Duration::from_secs(3), || engine
+            .try_lengths()
+            .last()
+            .is_some_and(|&len| len == 5 * RATE)),
+        "post-commit partial did not decode only the 5 s tail: {:?}",
+        engine.try_lengths()
+    );
+
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert_eq!(manager.last_commit_count(), 1);
+    assert_eq!(transcript.text, "第一句。第二句。");
+    assert_eq!(transcript.duration_ms, 20_000);
+    assert_eq!(engine.final_lengths(), [5 * RATE]);
+    let lengths = engine.try_lengths();
+    assert!(
+        lengths.contains(&boundary),
+        "commit decode missing: {lengths:?}"
+    );
+    let after_commit = lengths.iter().skip_while(|&&len| len != boundary).skip(1);
+    assert!(
+        after_commit.into_iter().all(|&len| len <= 5 * RATE),
+        "a post-commit partial decoded more than the uncommitted tail: {lengths:?}"
+    );
+}
+
+#[test]
+fn busy_engine_at_commit_retries_the_same_pause_cut() {
+    let capture = FakeCapture::ok();
+    let boundary = 15 * RATE;
+    // `Ok(None)` on the commit tick simulates a busy engine after the pause boundary was already
+    // drained; the pending cut must be retried rather than waiting for the 20 s force-cut.
+    let engine = ScriptedEngine::with_pause_boundaries(
+        vec![
+            Ok(None),
+            ScriptedEngine::text("第一句。"),
+            ScriptedEngine::text("第二句。"),
+        ],
+        "第二句。",
+        vec![boundary],
+    );
+    let (manager, _events, _dir) = harness_with(Arc::clone(&capture), Arc::clone(&engine) as _);
+    let started = manager.start().expect("start");
+
+    capture.push_audio(16 * RATE);
+    wait_for_partial(&manager, "第一句。第二句。");
+    let lengths = engine.try_lengths();
+    assert!(
+        lengths.starts_with(&[boundary, boundary]),
+        "busy commit must retry the same pause cut: {lengths:?}"
+    );
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert_eq!(manager.last_commit_count(), 1);
+    assert_eq!(transcript.text, "第一句。第二句。");
+}
+
+#[test]
+fn pause_commit_with_sub_min_tail_skips_the_stop_decode() {
+    let capture = FakeCapture::ok();
+    // Pause 125 ms before the end leaves a 2 000-sample tail (< MIN_TRANSCRIBE_SAMPLES).
+    let engine = ScriptedEngine::with_pause_boundaries(
+        vec![ScriptedEngine::text("第一句。")],
+        "unused",
+        vec![16 * RATE - 2_000],
+    );
+    let (manager, _events, _dir) = harness_with(Arc::clone(&capture), Arc::clone(&engine) as _);
+    let started = manager.start().expect("start");
+
+    capture.push_audio(16 * RATE);
+    wait_for_partial(&manager, "第一句。");
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert_eq!(manager.last_commit_count(), 1);
+    assert_eq!(engine.transcribe_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(transcript.text, "第一句。");
+    assert_eq!(transcript.elapsed_ms, 0);
+    assert_eq!(transcript.duration_ms, 16_000);
+}
+
+#[test]
+fn energy_fallback_force_cuts_long_dictation_and_transcribes_correctly() {
+    let capture = FakeCapture::ok();
+    // `pause_boundaries: None` -> no Silero detector -> `EnergySpeechDetector` fallback.
+    let engine = ScriptedEngine::scripted(
+        vec![
+            ScriptedEngine::text("第一句"),
+            ScriptedEngine::text("第二句"),
+        ],
+        "第二句",
+    );
+    let (manager, _events, _dir) = harness_with(Arc::clone(&capture), Arc::clone(&engine) as _);
+    let started = manager.start().expect("start");
+
+    capture.push_audio(21 * RATE);
+    wait_for_partial(&manager, "第一句第二句");
+    let cut = engine.try_lengths()[0];
+    assert!(
+        (15 * RATE..=18 * RATE).contains(&cut),
+        "force cut {cut} must stay inside [15 s, 20 s - 2 s]"
+    );
+    capture.push_audio(RATE);
+    assert!(
+        wait_until(Duration::from_secs(3), || engine
+            .try_lengths()
+            .last()
+            .is_some_and(|&len| len == 22 * RATE - cut)),
+        "post-cut partial did not decode only the tail: {:?}",
+        engine.try_lengths()
+    );
+
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert_eq!(manager.last_commit_count(), 1);
+    assert_eq!(transcript.text, "第一句第二句");
+    assert_eq!(transcript.duration_ms, 22_000);
+    assert_eq!(engine.final_lengths(), [22 * RATE - cut]);
+
+    // A short recording on the energy path never commits and decodes the whole buffer on Stop.
+    let short = manager.start().expect("second start");
+    capture.push_audio(3 * RATE);
+    wait_for_partial(&manager, "第二句");
+    let transcript = manager.stop(&short.session_id).expect("short stop");
+    assert_eq!(manager.last_commit_count(), 0);
+    assert_eq!(transcript.text, "第二句");
+    assert_eq!(engine.final_lengths().last().copied(), Some(3 * RATE));
 }

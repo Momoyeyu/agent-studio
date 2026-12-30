@@ -9,7 +9,7 @@ use agent_studio_lib::voice::capture::{
 use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
 use agent_studio_lib::voice::{
     AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine, VoiceError,
-    VoiceManager, VoiceStateEvent, VoiceStatus,
+    VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
 };
 
 use super::live_loop::RecordingEngine;
@@ -19,10 +19,94 @@ use super::{normalize_for_compare, resolve_harness_env, EN_EXPECTED, ZH_EXPECTED
 
 const CHUNK_SAMPLES: usize = DEFAULT_SAMPLE_RATE as usize / 10;
 
-struct ChunkedCapture {
-    samples: Vec<f32>,
-    pace: Duration,
-    pushed: Arc<AtomicUsize>,
+pub(super) struct ChunkedCapture {
+    pub(super) samples: Vec<f32>,
+    pub(super) pace: Duration,
+    pub(super) pushed: Arc<AtomicUsize>,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct DecodeProbe {
+    pub(super) partials: Vec<(usize, u64)>,
+    pub(super) finals: Vec<(usize, u64)>,
+}
+
+pub(super) struct ProbedEngine {
+    inner: Arc<SenseVoiceEngine>,
+    probe: Arc<Mutex<DecodeProbe>>,
+    suppress_detector: bool,
+}
+
+impl ProbedEngine {
+    pub(super) fn new(inner: Arc<SenseVoiceEngine>) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
+        Self::build(inner, false)
+    }
+
+    // Simulates a missing/corrupt `silero_vad.onnx` so `VoiceManager` takes the energy fallback.
+    pub(super) fn without_detector(
+        inner: Arc<SenseVoiceEngine>,
+    ) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
+        Self::build(inner, true)
+    }
+
+    fn build(
+        inner: Arc<SenseVoiceEngine>,
+        suppress_detector: bool,
+    ) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
+        let probe = Arc::new(Mutex::new(DecodeProbe::default()));
+        (
+            Arc::new(Self {
+                inner,
+                probe: Arc::clone(&probe),
+                suppress_detector,
+            }),
+            probe,
+        )
+    }
+}
+
+impl VoiceEngine for ProbedEngine {
+    fn transcribe(&self, config: &VoiceModelConfig, samples: &[f32]) -> Result<String, VoiceError> {
+        let started = Instant::now();
+        let result = self.inner.transcribe(config, samples);
+        self.probe
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .finals
+            .push((samples.len(), started.elapsed().as_millis() as u64));
+        result
+    }
+
+    fn prewarm(&self, config: &VoiceModelConfig) {
+        self.inner.prewarm(config);
+    }
+
+    fn create_speech_detector(
+        &self,
+        config: &VoiceModelConfig,
+    ) -> Option<Box<dyn agent_studio_lib::voice::SpeechDetector>> {
+        if self.suppress_detector {
+            return None;
+        }
+        self.inner.create_speech_detector(config)
+    }
+
+    fn try_transcribe(
+        &self,
+        config: &VoiceModelConfig,
+        samples: &[f32],
+    ) -> Result<Option<String>, VoiceError> {
+        let started = Instant::now();
+        let result = self.inner.try_transcribe(config, samples);
+        if matches!(result, Ok(Some(_))) {
+            self.probe
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .partials
+                .push((samples.len(), started.elapsed().as_millis() as u64));
+        }
+        result
+    }
 }
 
 struct FeederStream {
@@ -224,6 +308,7 @@ fn partial_decode_latency_scales_with_buffer_length() {
     let warm_ms = t1.elapsed().as_millis();
     println!("[first-partial] without_prewarm_1s_ms={cold_ms} with_prewarm_1s_ms={warm_ms}");
 
+    let mut raw_decode_ms = Vec::new();
     for seconds in [5_usize, 15, 30, 60] {
         let len = seconds * rate;
         let mut clip = Vec::with_capacity(len);
@@ -238,6 +323,7 @@ fn partial_decode_latency_scales_with_buffer_length() {
             .expect("try_transcribe")
             .expect("not busy");
         let decode_ms = started.elapsed().as_millis() as u64;
+        raw_decode_ms.push(decode_ms);
         let interval_ms = (decode_ms * 2).clamp(700, 5_000);
         let duty_pct = decode_ms * 100 / (decode_ms + interval_ms).max(1);
         println!(
@@ -248,6 +334,64 @@ fn partial_decode_latency_scales_with_buffer_length() {
             decode_ms < (seconds as u64) * 1_000,
             "{seconds}s decode must stay faster than real time"
         );
+    }
+
+    // Live-loop per-tick cost through `VoiceManager` (#3 Stage 1): once pause-aligned commits
+    // freeze the prefix, each tick decodes only the uncommitted tail instead of `[0..buffered)`.
+    let warm = Arc::new(SenseVoiceEngine::default());
+    warm.prewarm(&config);
+    for (seconds, raw_ms) in [5_usize, 15, 30, 60].into_iter().zip(raw_decode_ms) {
+        let len = seconds * rate;
+        let mut clip = Vec::with_capacity(len);
+        while clip.len() < len {
+            let take = (len - clip.len()).min(speech.len());
+            clip.extend_from_slice(&speech[..take]);
+        }
+        let pushed = Arc::new(AtomicUsize::new(0));
+        let (engine, probe) = ProbedEngine::new(Arc::clone(&warm));
+        let manager = Arc::new(VoiceManager::new(
+            Arc::new(ChunkedCapture {
+                samples: clip,
+                pace: Duration::from_millis(10), // 10x real time
+                pushed: Arc::clone(&pushed),
+            }),
+            engine,
+        ));
+        let started = manager.start().expect("start");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while pushed.load(Ordering::SeqCst) < len && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(pushed.load(Ordering::SeqCst) >= len, "feeder stalled");
+        // Let at least one post-feed partial poll decode the remaining tail before Stop.
+        std::thread::sleep(Duration::from_millis(1_500));
+        let transcript = manager.stop(&started.session_id).expect("stop");
+        let commits = manager.last_commit_count();
+        let probe = probe
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let (last_samples, last_ms) = probe.partials.last().copied().unwrap_or((0, 0));
+        let max_ms = probe.partials.iter().map(|(_, ms)| *ms).max().unwrap_or(0);
+        let (stop_samples, stop_ms) = probe.finals.last().copied().unwrap_or((0, 0));
+        println!(
+            "[latency-live] buffered={seconds}s commits={commits} ticks={} last_tick_decoded_s={:.1} last_tick_ms={last_ms} max_tick_ms={max_ms} stop_decoded_s={:.1} stop_ms={stop_ms} raw_full_buffer_ms={raw_ms}",
+            probe.partials.len(),
+            last_samples as f64 / rate as f64,
+            stop_samples as f64 / rate as f64,
+        );
+        if seconds >= 30 {
+            assert!(commits >= 1, "{seconds}s recording must commit segments");
+            assert!(
+                stop_samples < len,
+                "Stop must decode only the tail, not the whole {seconds}s buffer"
+            );
+            assert!(
+                max_ms < raw_ms,
+                "live per-tick decode ({max_ms} ms) must stay below the raw {seconds}s decode ({raw_ms} ms)"
+            );
+        }
+        assert!(!transcript.text.is_empty());
     }
 }
 
@@ -302,6 +446,7 @@ fn recording_past_the_120s_cap_still_transcribes_the_captured_buffer() {
         .stop(&started.session_id)
         .expect("stop after cap must transcribe, not fail");
     let stop_wall_ms = t_stop.elapsed().as_millis() as u64;
+    let commits = manager.last_commit_count();
     let seen = events
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -316,7 +461,7 @@ fn recording_past_the_120s_cap_still_transcribes_the_captured_buffer() {
         .any(|(status, cap, _)| *status == VoiceStatus::Recording && *cap);
     let errors: Vec<&VoiceError> = seen.iter().filter_map(|(_, _, e)| e.as_ref()).collect();
     println!(
-        "[cap>120s] fed_s={} duration_ms={} cap_event={saw_cap_event} transcript.cap_reached={} chars={} partial_completed={} final_calls={} stop_wall_ms={stop_wall_ms} stop_decode_ms={} join_ms={}",
+        "[cap>120s] fed_s={} duration_ms={} cap_event={saw_cap_event} transcript.cap_reached={} commits={commits} chars={} partial_completed={} final_calls={} stop_wall_ms={stop_wall_ms} stop_decode_ms={} join_ms={}",
         fed / rate,
         transcript.duration_ms,
         transcript.cap_reached,

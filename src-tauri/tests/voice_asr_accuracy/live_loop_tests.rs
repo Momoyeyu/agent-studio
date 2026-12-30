@@ -76,7 +76,7 @@ fn recording_engine_forwards_create_speech_detector_to_inner() {
 
     struct MarkerDetector;
     impl SpeechDetector for MarkerDetector {
-        fn accept(&mut self, _samples: &[f32]) -> bool {
+        fn accept(&mut self, _start: usize, _samples: &[f32]) -> bool {
             true
         }
         fn finish(&mut self) -> bool {

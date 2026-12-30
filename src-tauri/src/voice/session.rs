@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,11 +20,28 @@ pub(super) enum Detached {
     Recording(ActiveRecording),
 }
 
+// Written only by the live partial worker; read by `stop()` after `release()` joins that worker.
+#[derive(Default, Clone)]
+pub(super) struct CommittedSegments {
+    pub(super) text: String,
+    pub(super) end: usize,
+    pub(super) count: usize,
+}
+
+pub(super) type SharedCommitted = Arc<Mutex<CommittedSegments>>;
+
+pub(super) fn lock_committed(committed: &SharedCommitted) -> MutexGuard<'_, CommittedSegments> {
+    committed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub(super) struct ActiveRecording {
     pub(super) session_id: String,
     pub(super) generation: u64,
     pub(super) buffer: Arc<Mutex<CaptureBuffer>>,
     pub(super) detector: SharedDetector,
+    pub(super) committed: SharedCommitted,
     pub(super) partial_text: String,
     started_at: Instant,
     stream: Option<Box<dyn CaptureStream>>,
@@ -33,12 +50,14 @@ pub(super) struct ActiveRecording {
 }
 
 impl ActiveRecording {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         session_id: String,
         generation: u64,
         buffer: Arc<Mutex<CaptureBuffer>>,
         stream: Box<dyn CaptureStream>,
         detector: SharedDetector,
+        committed: SharedCommitted,
         worker_stop: Arc<AtomicBool>,
         workers: Vec<JoinHandle<()>>,
     ) -> Self {
@@ -47,6 +66,7 @@ impl ActiveRecording {
             generation,
             buffer,
             detector,
+            committed,
             partial_text: String::new(),
             started_at: Instant::now(),
             stream: Some(stream),
@@ -69,7 +89,7 @@ impl ActiveRecording {
         drop(stream);
     }
 
-    pub(super) fn release(&mut self) -> Vec<f32> {
+    pub(super) fn release(&mut self) -> (Vec<f32>, CommittedSegments) {
         self.stop_capture();
         let current = std::thread::current().id();
         for worker in self.workers.drain(..) {
@@ -77,7 +97,8 @@ impl ActiveRecording {
                 let _ = worker.join();
             }
         }
-        lock_buffer(&self.buffer).take_samples()
+        let committed = std::mem::take(&mut *lock_committed(&self.committed));
+        (lock_buffer(&self.buffer).take_samples(), committed)
     }
 
     pub(super) fn elapsed_ms(&self) -> u64 {

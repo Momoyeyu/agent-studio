@@ -11,7 +11,7 @@ mod vad;
 mod tests;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -25,7 +25,7 @@ pub use types::{
 pub use vad::SpeechDetector;
 
 use capture::{lock_buffer, measure_speech_activity};
-use session::{millis, new_session_id, ActiveRecording, Detached, Phase};
+use session::{millis, new_session_id, ActiveRecording, Detached, Phase, SharedCommitted};
 use vad::{lock_detector, EnergySpeechDetector, SharedDetector};
 
 pub const VOICE_STATE_EVENT: &str = "host://voice-state";
@@ -48,6 +48,9 @@ pub struct VoiceManager {
     // `ActiveRecording::release`.
     emit_lock: Mutex<()>,
     next_generation: AtomicU64,
+    // Segment commits performed by the most recent `stop()`; read by accuracy harnesses to prove
+    // pause-aligned commits actually fired.
+    last_commit_count: AtomicUsize,
     event_sink: OnceLock<VoiceEventSink>,
     capture: Arc<dyn AudioCapture>,
     engine: Arc<dyn VoiceEngine>,
@@ -68,10 +71,17 @@ impl VoiceManager {
             }),
             emit_lock: Mutex::new(()),
             next_generation: AtomicU64::new(0),
+            last_commit_count: AtomicUsize::new(0),
             event_sink: OnceLock::new(),
             capture,
             engine,
         }
+    }
+
+    // Number of pause-aligned segment commits frozen during the last completed `stop()`.
+    #[doc(hidden)]
+    pub fn last_commit_count(&self) -> usize {
+        self.last_commit_count.load(Ordering::Acquire)
     }
 
     pub fn set_event_sink(&self, sink: VoiceEventSink) {
@@ -164,7 +174,9 @@ impl VoiceManager {
     pub fn stop(self: &Arc<Self>, session_id: &str) -> Result<VoiceTranscript, VoiceError> {
         let (mut recording, model_config) = self.begin_stop(session_id)?;
         let generation = recording.generation;
-        let samples = recording.release();
+        let (samples, committed) = recording.release();
+        self.last_commit_count
+            .store(committed.count, Ordering::Release);
         let duration_ms = samples_to_ms(samples.len());
         if !matches!(self.lock_inner().phase, Phase::Transcribing { generation: active, .. } if active == generation)
         {
@@ -196,7 +208,7 @@ impl VoiceManager {
         let activity = measure_speech_activity(&samples);
         let (is_speech, vad_backend, vad_summary) = {
             let mut detector = lock_detector(&recording.detector);
-            detector.accept(&samples);
+            detector.accept(0, &samples);
             (detector.finish(), detector.backend(), detector.summary())
         };
         eprintln!(
@@ -219,10 +231,34 @@ impl VoiceManager {
                 cap_reached,
             );
         }
+        // Segment commits froze `[0..committed_end)` during recording, so Stop decodes only the
+        // uncommitted tail. A tail shorter than `MIN_TRANSCRIBE_SAMPLES` implies `committed_end > 0`
+        // (the full buffer already passed the length check above) and is skipped outright.
+        let committed_end = committed.end.min(samples.len());
+        let tail = &samples[committed_end..];
+        if committed.count > 0 {
+            eprintln!(
+                "[voice] commits={} committed_samples={committed_end} tail_samples={}",
+                committed.count,
+                tail.len()
+            );
+        }
+        if tail.len() < MIN_TRANSCRIBE_SAMPLES {
+            return self.finish_transcript(
+                session_id,
+                generation,
+                Ok(committed.text),
+                duration_ms,
+                0,
+                cap_reached,
+            );
+        }
         let decode_started = Instant::now();
-        let result = self.engine.transcribe(&model_config, &samples);
+        let result = self.engine.transcribe(&model_config, tail);
         let elapsed_ms = millis(decode_started.elapsed());
-        let result = result.map(|text| cleanup::postprocess_asr_text(&text));
+        let result = result.map(|text| {
+            cleanup::join_segments(&committed.text, &cleanup::postprocess_asr_text(&text))
+        });
         self.finish_transcript(
             session_id,
             generation,
@@ -308,6 +344,7 @@ impl VoiceManager {
             return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
         }
         let worker_stop = Arc::new(AtomicBool::new(false));
+        let committed = SharedCommitted::default();
         let ticker = ticker::spawn(
             self,
             generation,
@@ -319,6 +356,7 @@ impl VoiceManager {
             generation,
             Arc::clone(&buffer),
             Arc::clone(&detector),
+            Arc::clone(&committed),
             inner.model_config.clone(),
             Arc::clone(&worker_stop),
         );
@@ -328,6 +366,7 @@ impl VoiceManager {
             buffer,
             stream,
             detector,
+            committed,
             worker_stop,
             vec![ticker, partials],
         ));

@@ -15,14 +15,22 @@ const SILERO_MAX_SPEECH_SECONDS: f32 = 30.0;
 const VAD_BUFFER_SECONDS: f32 = 30.0;
 const VAD_NUM_THREADS: i32 = 1;
 
+// `samples` passed to `accept` begins at absolute recording offset `start`; already-seen audio is
+// skipped, so callers may re-feed a growing prefix or feed contiguous tail chunks.
 pub trait SpeechDetector: Send {
-    fn accept(&mut self, samples: &[f32]) -> bool;
+    fn accept(&mut self, start: usize, samples: &[f32]) -> bool;
 
     fn finish(&mut self) -> bool;
 
     fn backend(&self) -> &'static str;
 
     fn summary(&self) -> String;
+
+    // Absolute offsets of pause boundaries observed since the last call. The empty default
+    // disables pause commits on detectors without pause timing (the energy fallback).
+    fn take_pause_boundaries(&mut self) -> Vec<usize> {
+        Vec::new()
+    }
 }
 
 pub(super) type SharedDetector = Arc<Mutex<Box<dyn SpeechDetector>>>;
@@ -34,9 +42,17 @@ pub(super) fn lock_detector(detector: &SharedDetector) -> MutexGuard<'_, Box<dyn
 }
 
 pub(super) trait WindowVad: Send {
+    // Pure speech gates stop inferring once speech is latched; pause-tracking VADs must keep
+    // seeing windows afterwards so segment boundaries keep arriving.
+    const TRACKS_PAUSES: bool = false;
+
     fn accept_window(&mut self, window: &[f32]) -> bool;
 
     fn finish(&mut self) -> bool;
+
+    fn take_pause_boundaries(&mut self) -> Vec<usize> {
+        Vec::new()
+    }
 }
 
 pub(super) struct ChunkedVad<V: WindowVad> {
@@ -60,13 +76,14 @@ impl<V: WindowVad> ChunkedVad<V> {
         }
     }
 
-    pub(super) fn accept(&mut self, samples: &[f32]) -> bool {
-        if self.heard_speech || samples.len() <= self.fed_samples {
+    pub(super) fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
+        let skip = self.fed_samples.saturating_sub(start);
+        if (self.heard_speech && !V::TRACKS_PAUSES) || skip >= samples.len() {
             return self.heard_speech;
         }
-        let mut pending = &samples[self.fed_samples..];
-        self.fed_samples = samples.len();
-        while !pending.is_empty() && !self.heard_speech {
+        let mut pending = &samples[skip..];
+        self.fed_samples += pending.len();
+        while !pending.is_empty() && (!self.heard_speech || V::TRACKS_PAUSES) {
             let take = (SILERO_WINDOW_SAMPLES - self.filled).min(pending.len());
             self.window[self.filled..self.filled + take].copy_from_slice(&pending[..take]);
             self.filled += take;
@@ -76,6 +93,10 @@ impl<V: WindowVad> ChunkedVad<V> {
             }
         }
         self.heard_speech
+    }
+
+    pub(super) fn take_pause_boundaries(&mut self) -> Vec<usize> {
+        self.vad.take_pause_boundaries()
     }
 
     pub(super) fn finish(&mut self) -> bool {
@@ -89,28 +110,50 @@ impl<V: WindowVad> ChunkedVad<V> {
 
     fn push_window(&mut self) {
         self.windows += 1;
-        self.heard_speech = self.vad.accept_window(&self.window);
+        // `|=` never short-circuits: a pause-tracking VAD must still consume windows after speech
+        // is latched, and must not unlatch when a later silent window returns `false`.
+        self.heard_speech |= self.vad.accept_window(&self.window);
         self.filled = 0;
     }
 }
 
 struct SileroWindowVad {
     detector: VoiceActivityDetector,
+    pause_ends: Vec<usize>,
+}
+
+impl SileroWindowVad {
+    // Each queued segment closed only after `SILERO_MIN_SILENCE_SECONDS` of trailing silence, so
+    // its end is a frame-exact pause boundary. Pop every segment to keep the queue bounded.
+    fn drain_segments(&mut self) {
+        while let Some(segment) = self.detector.front() {
+            let end = usize::try_from(segment.start()).unwrap_or(0)
+                + usize::try_from(segment.n()).unwrap_or(0);
+            self.pause_ends.push(end);
+            self.detector.pop();
+        }
+    }
 }
 
 impl WindowVad for SileroWindowVad {
+    const TRACKS_PAUSES: bool = true;
+
     fn accept_window(&mut self, window: &[f32]) -> bool {
         self.detector.accept_waveform(window);
         let speech = self.detector.detected() || !self.detector.is_empty();
-        self.detector.clear();
+        self.drain_segments();
         speech
     }
 
     fn finish(&mut self) -> bool {
         self.detector.flush();
         let speech = self.detector.detected() || !self.detector.is_empty();
-        self.detector.clear();
+        self.drain_segments();
         speech
+    }
+
+    fn take_pause_boundaries(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.pause_ends)
     }
 }
 
@@ -140,14 +183,17 @@ impl SileroVadDetector {
         };
         let detector = VoiceActivityDetector::create(&vad_config, VAD_BUFFER_SECONDS)?;
         Some(Self {
-            inner: ChunkedVad::new(SileroWindowVad { detector }),
+            inner: ChunkedVad::new(SileroWindowVad {
+                detector,
+                pause_ends: Vec::new(),
+            }),
         })
     }
 }
 
 impl SpeechDetector for SileroVadDetector {
-    fn accept(&mut self, samples: &[f32]) -> bool {
-        self.inner.accept(samples)
+    fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
+        self.inner.accept(start, samples)
     }
 
     fn finish(&mut self) -> bool {
@@ -165,6 +211,10 @@ impl SpeechDetector for SileroVadDetector {
             self.inner.windows,
         )
     }
+
+    fn take_pause_boundaries(&mut self) -> Vec<usize> {
+        self.inner.take_pause_boundaries()
+    }
 }
 
 #[derive(Default)]
@@ -174,8 +224,8 @@ pub(super) struct EnergySpeechDetector {
 }
 
 impl SpeechDetector for EnergySpeechDetector {
-    fn accept(&mut self, samples: &[f32]) -> bool {
-        self.is_speech = self.gate.detect(samples);
+    fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
+        self.is_speech = self.gate.detect_from(start, samples);
         self.is_speech
     }
 
@@ -195,6 +245,7 @@ impl SpeechDetector for EnergySpeechDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voice::capture::measure_speech_activity;
 
     #[derive(Default)]
     struct LevelWindowVad {
@@ -228,8 +279,8 @@ mod tests {
                 break;
             }
             let end = (offset + length).min(audio.len());
-            vad.accept(&audio[..end]);
-            vad.accept(&audio[..end]);
+            vad.accept(0, &audio[..end]);
+            vad.accept(0, &audio[..end]);
             offset = end;
         }
         let decision = vad.finish();
@@ -257,12 +308,52 @@ mod tests {
     }
 
     #[test]
+    fn contiguous_tail_chunks_match_whole_prefix_feeding() {
+        let audio: Vec<f32> = (0..4_000).map(|i| ((i % 97) as f32) / 400.0).collect();
+        let baseline = run_split(&[4_000]);
+        let mut vad = ChunkedVad::new(LevelWindowVad {
+            level: 1.0,
+            ..LevelWindowVad::default()
+        });
+        vad.accept(0, &audio[..1_000]);
+        vad.accept(1_000, &audio[1_000..2_500]);
+        vad.accept(2_000, &audio[2_000..4_000]);
+        let decision = vad.finish();
+        assert_eq!(decision, baseline.0);
+        assert_eq!(vad.windows, baseline.1);
+        assert_eq!(vad.vad.seen, baseline.2);
+    }
+
+    #[test]
+    fn pause_boundaries_drain_once_and_default_to_empty() {
+        struct BoundaryVad(Vec<usize>);
+        impl WindowVad for BoundaryVad {
+            fn accept_window(&mut self, _window: &[f32]) -> bool {
+                false
+            }
+            fn finish(&mut self) -> bool {
+                false
+            }
+            fn take_pause_boundaries(&mut self) -> Vec<usize> {
+                std::mem::take(&mut self.0)
+            }
+        }
+        let mut vad = ChunkedVad::new(BoundaryVad(vec![16_000, 32_000]));
+        assert_eq!(vad.take_pause_boundaries(), vec![16_000, 32_000]);
+        assert!(vad.take_pause_boundaries().is_empty());
+
+        let mut energy = EnergySpeechDetector::default();
+        energy.accept(0, &two_level(-70.0, -39.0));
+        assert!(energy.take_pause_boundaries().is_empty());
+    }
+
+    #[test]
     fn finish_zero_pads_tail_only_when_partial_window_exists() {
         let mut exact = ChunkedVad::new(LevelWindowVad {
             level: 1.0,
             ..LevelWindowVad::default()
         });
-        exact.accept(&vec![0.0; SILERO_WINDOW_SAMPLES * 2]);
+        exact.accept(0, &vec![0.0; SILERO_WINDOW_SAMPLES * 2]);
         assert!(!exact.finish());
         assert_eq!(exact.windows, 2);
 
@@ -270,7 +361,7 @@ mod tests {
             level: 1.0,
             ..LevelWindowVad::default()
         });
-        partial.accept(&vec![0.5; SILERO_WINDOW_SAMPLES + 3]);
+        partial.accept(0, &vec![0.5; SILERO_WINDOW_SAMPLES + 3]);
         assert!(!partial.finish());
         assert_eq!(partial.windows, 2);
         let tail = &partial.vad.seen[1];
@@ -286,11 +377,34 @@ mod tests {
         });
         let mut audio = vec![0.0; SILERO_WINDOW_SAMPLES];
         audio.extend_from_slice(&[0.9; SILERO_WINDOW_SAMPLES * 8]);
-        assert!(vad.accept(&audio));
+        assert!(vad.accept(0, &audio));
         audio.extend_from_slice(&[0.9; SILERO_WINDOW_SAMPLES * 3 + 20]);
-        assert!(vad.accept(&audio));
+        assert!(vad.accept(0, &audio));
         assert!(vad.finish());
         assert_eq!(vad.vad.seen.len(), 2);
+    }
+
+    #[test]
+    fn pause_tracking_vad_keeps_inferring_after_the_first_speech_decision() {
+        struct PauseTrackingVad {
+            seen: usize,
+        }
+        impl WindowVad for PauseTrackingVad {
+            const TRACKS_PAUSES: bool = true;
+            fn accept_window(&mut self, _window: &[f32]) -> bool {
+                self.seen += 1;
+                self.seen == 2
+            }
+            fn finish(&mut self) -> bool {
+                false
+            }
+        }
+        let mut vad = ChunkedVad::new(PauseTrackingVad { seen: 0 });
+        let audio = vec![0.9; SILERO_WINDOW_SAMPLES * 5];
+        assert!(vad.accept(0, &audio));
+        assert!(vad.accept(0, &audio), "speech decision must stay latched");
+        assert_eq!(vad.windows, 5);
+        assert_eq!(vad.vad.seen, 5);
     }
 
     #[test]
@@ -300,11 +414,11 @@ mod tests {
             ..LevelWindowVad::default()
         });
         let mut audio = vec![0.0; SILERO_WINDOW_SAMPLES];
-        assert!(!vad.accept(&audio));
+        assert!(!vad.accept(0, &audio));
         audio.extend_from_slice(&[0.9; SILERO_WINDOW_SAMPLES]);
-        assert!(vad.accept(&audio));
+        assert!(vad.accept(0, &audio));
         audio.extend_from_slice(&[0.0; SILERO_WINDOW_SAMPLES * 3]);
-        assert!(vad.accept(&audio), "speech decision must stay latched");
+        assert!(vad.accept(0, &audio), "speech decision must stay latched");
         assert!(vad.finish());
 
         let mut flushed = ChunkedVad::new(LevelWindowVad {
@@ -312,28 +426,29 @@ mod tests {
             flushed_speech: true,
             ..LevelWindowVad::default()
         });
-        assert!(!flushed.accept(&[0.0; 100]));
+        assert!(!flushed.accept(0, &[0.0; 100]));
         assert!(flushed.finish());
+    }
+
+    fn two_level(quiet_dbfs: f32, loud_dbfs: f32) -> Vec<f32> {
+        let amp = |dbfs: f32| 10_f32.powf(dbfs / 20.0);
+        (0..30)
+            .flat_map(|i| {
+                let level = if i % 3 == 2 {
+                    amp(loud_dbfs)
+                } else {
+                    amp(quiet_dbfs)
+                };
+                std::iter::repeat_n(level, 1_600)
+            })
+            .collect()
     }
 
     #[test]
     fn energy_detector_pins_frame_level_and_dynamic_range_thresholds() {
-        fn two_level(quiet_dbfs: f32, loud_dbfs: f32) -> Vec<f32> {
-            let amp = |dbfs: f32| 10_f32.powf(dbfs / 20.0);
-            (0..30)
-                .flat_map(|i| {
-                    let level = if i % 3 == 2 {
-                        amp(loud_dbfs)
-                    } else {
-                        amp(quiet_dbfs)
-                    };
-                    std::iter::repeat_n(level, 1_600)
-                })
-                .collect()
-        }
         let decide = |quiet, loud| {
             let mut detector = EnergySpeechDetector::default();
-            detector.accept(&two_level(quiet, loud));
+            detector.accept(0, &two_level(quiet, loud));
             detector.finish()
         };
         assert!(!decide(-70.0, -41.0));
@@ -341,5 +456,26 @@ mod tests {
         assert!(!decide(-23.5, -20.0));
         assert!(decide(-25.0, -20.0));
         assert_eq!(EnergySpeechDetector::default().backend(), "energy");
+    }
+
+    #[test]
+    fn energy_detector_chunked_feeding_matches_whole_buffer_gate() {
+        let audio = two_level(-70.0, -39.0);
+        let mut chunked = EnergySpeechDetector::default();
+        let mut offset = 0;
+        for step in [1_000_usize, 3_777, 13, 16_000, 4_211].into_iter().cycle() {
+            if offset >= audio.len() {
+                break;
+            }
+            let end = (offset + step).min(audio.len());
+            chunked.accept(offset, &audio[offset..end]);
+            offset = end;
+        }
+        assert_eq!(
+            chunked.finish(),
+            measure_speech_activity(&audio).is_speech,
+            "offset-chunked energy gate must agree with the whole-buffer gate"
+        );
+        assert!(chunked.finish());
     }
 }

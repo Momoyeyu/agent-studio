@@ -44,6 +44,52 @@ pub(crate) fn postprocess_asr_text(raw: &str) -> String {
     drop_punctuation_only(clean_transcript(raw))
 }
 
+// Joins a frozen committed prefix with a freshly decoded tail across a segment cut. Both sides
+// were already cleaned per chunk, so only cross-cut artifacts are repaired here:
+//   - a digit run split by the cut ("20" + "24") re-joins without a space;
+//   - a prefix made only of commas is dropped;
+//   - leading clause punctuation on the tail attaches directly, dropping a dangling prefix comma
+//     so `，。` / `，，` never appear; a comma before a word is kept because speakers pause at
+//     clause and enumeration commas;
+//   - otherwise one space separates the sides, except between two CJK characters (or after CJK
+//     punctuation followed by CJK), mirroring `space_cjk_latin`.
+pub(super) fn join_segments(committed: &str, tail: &str) -> String {
+    let left = committed.trim_end();
+    let right = tail.trim_start();
+    if left.is_empty() {
+        return right.to_string();
+    }
+    if right.is_empty() {
+        return left.to_string();
+    }
+    let last = left.chars().next_back().unwrap_or('\0');
+    let first = right.chars().next().unwrap_or('\0');
+    if last.is_ascii_digit() && first.is_ascii_digit() {
+        return format!("{left}{right}");
+    }
+    let trimmed = left.trim_end_matches(is_comma);
+    if trimmed.is_empty() {
+        return right.to_string();
+    }
+    if is_clause_punct(first) {
+        return format!("{trimmed}{right}");
+    }
+    let cjk_join =
+        (is_cjk(last) || is_comma(last) || matches!(last, '。' | '！' | '？')) && is_cjk(first);
+    if cjk_join {
+        return format!("{left}{right}");
+    }
+    format!("{left} {right}")
+}
+
+fn is_clause_punct(ch: char) -> bool {
+    is_comma(ch)
+        || matches!(
+            ch,
+            '。' | '.' | '！' | '？' | '!' | '?' | '；' | ';' | '：' | ':'
+        )
+}
+
 pub(crate) fn clean_transcript(raw: &str) -> String {
     let original = raw.trim();
     if original.is_empty() {
