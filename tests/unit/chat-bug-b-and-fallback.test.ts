@@ -193,7 +193,6 @@ describe('Bug B: Claude attachment, queue-operation, oversized lines, outgoing b
       }),
     ])
 
-    // Re-enqueue after remove must not reuse the removed queued_command sourceId.
     const requeued = parser(
       JSON.stringify({
         type: 'queue-operation',
@@ -207,7 +206,6 @@ describe('Bug B: Claude attachment, queue-operation, oversized lines, outgoing b
       expect.objectContaining({ sourceId: 'queue:q-retry', kind: 'user', text: originalA }),
     ])
 
-    // Cancel without an explicit id derives opId from the unwrapped clean key.
     const cancelled = parser(
       JSON.stringify({
         type: 'queue-operation',
@@ -222,7 +220,6 @@ describe('Bug B: Claude attachment, queue-operation, oversized lines, outgoing b
       text: `已取消排队消息：${excerptA}`,
     })
 
-    // Empty text with an explicit id still cancels with an excerpt-free system row.
     const emptyCancel = parser(
       JSON.stringify({
         type: 'queue-operation',
@@ -254,7 +251,6 @@ describe('Bug B: Claude attachment, queue-operation, oversized lines, outgoing b
     ])
     expect(parser(userLine('33333333-3333-4333-8333-333333333333', wrappedB))).toEqual([])
 
-    // queued_command landing directly as a formal user record dedupes by the same clean key.
     const originalC = '直接落座\nconst c = 3'
     const wrappedC = `<pasted_content id="p3">\n${originalC}\n</pasted_content>`
     const queuedC = parser(
@@ -409,7 +405,6 @@ describe('Bug B: Claude attachment, queue-operation, oversized lines, outgoing b
       }),
     ])
 
-    // Content-bearing dequeue without a prior enqueue also stays silent; the formal user lands once.
     const orphanDequeue = parser(
       JSON.stringify({
         type: 'queue-operation',

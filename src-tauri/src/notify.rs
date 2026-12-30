@@ -16,11 +16,7 @@ mod macos;
 pub const NOTIFICATION_NAVIGATE_EVENT: &str = "host://notification-navigate";
 const MAX_PENDING_CLICKS: usize = 32;
 const MAX_REMEMBERED_PAYLOADS: usize = 128;
-// Grace period after `PageLoadEvent::Finished` so React mounts (StrictMode double-mount included)
-// and registers `listen()` before clicks for a freshly loaded/recreated window are delivered.
 const PAGE_SETTLE_DELAY: Duration = Duration::from_millis(400);
-// After `Loaded`, React may still be mounting; attach the show-time payload for clicks inside this
-// window so a fresh page with empty `pendingBatches` still navigates.
 const STARTUP_PAYLOAD_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,8 +37,6 @@ impl NotificationNavigatePayload {
     }
 }
 
-// Flattened to match T4 `normalizeNotificationClick`: `{ batchId }` or
-// `{ batchId, project_id, task_id, node_id }` (`project_id` is `null` for independent tasks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationClickEvent {
@@ -102,11 +96,6 @@ pub struct QueuedClick {
     pub payload: Option<NotificationNavigatePayload>,
 }
 
-// Generation-tracked readiness queue: clicks arriving before the page settles stay queued and are
-// flushed in order only if no newer navigation/reload started in the meantime. Clicks flushed after
-// a page load (or emitted within `STARTUP_PAYLOAD_WINDOW` of `Loaded`) carry the persisted show-time
-// `payload` because a reload wipes renderer batch memory; later live clicks emit `{ batchId }` only
-// so the renderer re-picks lazily via `isAttentionActive`.
 #[derive(Debug)]
 pub struct ClickQueue {
     state: Mutex<QueueState>,
@@ -160,7 +149,6 @@ impl ClickQueue {
         state.phase = LoadPhase::Unloaded;
     }
 
-    // Returns the generation to settle, or `None` if the page is already settling/loaded for this load.
     pub fn on_page_load_finished(&self) -> Option<u64> {
         let mut state = self.lock();
         if state.phase != LoadPhase::Unloaded {
@@ -193,8 +181,6 @@ impl ClickQueue {
     }
 }
 
-// Must be registered during `setup()` before any `show()`; the plugin only tracks clicks for
-// notifications shown after the first `on_action` handler exists.
 pub fn install(app: &AppHandle<Wry>, queue: Arc<ClickQueue>) {
     let handle = app.clone();
     let _ = app.notification().on_action(move |performed| {
@@ -214,8 +200,6 @@ pub fn install(app: &AppHandle<Wry>, queue: Arc<ClickQueue>) {
         }
         let app = handle.clone();
         let queue = Arc::clone(&queue);
-        // The plugin's per-notification thread waits for the user; return quickly and do window
-        // work on our own short-lived thread.
         let _ = std::thread::Builder::new().spawn(move || handle_click(&app, &queue, batch_id));
     });
 }
@@ -225,7 +209,6 @@ pub fn handle_click(app: &AppHandle<Wry>, queue: &ClickQueue, batch_id: String) 
         return;
     }
     if !window::reopen_or_focus(app) {
-        // Creation is queued on the main thread; make sure this click waits for the new page.
         queue.on_page_load_started();
     }
     if crate::quit::is_quitting() {
@@ -281,8 +264,6 @@ pub fn show(
         .title(title)
         .body(body)
         .extra("batchId", batch_id);
-    // Electron used `silent: false`: macOS maps this to the default sound; Windows `"Default"`
-    // avoids `tauri-winrt-notification` emitting `<audio silent="true"/>`.
     #[cfg(target_os = "macos")]
     let builder = builder.sound("NSUserNotificationDefaultSoundName");
     #[cfg(windows)]
@@ -290,7 +271,6 @@ pub fn show(
     let _ = builder.show();
 }
 
-// Blocking (bounded wait on an OS callback on macOS): call from `spawn_blocking`, never the main thread.
 #[cfg(target_os = "macos")]
 pub fn permission(_app: &AppHandle<Wry>) -> &'static str {
     macos::permission()

@@ -3,8 +3,6 @@ import { StringDecoder } from 'node:string_decoder'
 import { parseGeminiMessages } from './chat-parser-gemini.ts'
 import { GEMINI_DOC_WINDOW_BYTES, safeJsonParse } from './chat-parser-utils.ts'
 
-// A suffix of a JSON document isn't itself JSON. Decode the messages array one
-// element at a time so a large attachment cannot hide the rest of the session.
 function* messageChunks(fd: number, size: number): Generator<string> {
   const buffer = Buffer.allocUnsafe(128 * 1024)
   const decoder = new StringDecoder('utf8')

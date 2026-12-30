@@ -132,8 +132,6 @@ describe('in-session /model capture', () => {
       vi.advanceTimersByTime(150)
       expect(models).toEqual(['claude-sonnet-4-6', 'claude-opus-4-6'])
 
-      // A late-flushed pre-switch assistant line plus newer user activity must NOT roll the
-      // model back to Sonnet.
       appendFileSync(
         transcript,
         `${JSON.stringify({
@@ -146,7 +144,6 @@ describe('in-session /model capture', () => {
       handle.flushNow()
       expect(models).toEqual(['claude-sonnet-4-6', 'claude-opus-4-6'])
 
-      // Same-session restart/resume before any new assistant reply keeps the switched model.
       handle.stop(false)
       output = ''
       totalLength = 0
@@ -155,7 +152,6 @@ describe('in-session /model capture', () => {
       resumed.flushNow()
       expect(models).toEqual(['claude-sonnet-4-6', 'claude-opus-4-6'])
 
-      // A post-switch assistant record releases the lock and hands authority back to the transcript.
       appendFileSync(
         transcript,
         `${JSON.stringify({
@@ -235,7 +231,6 @@ describe('in-session /model capture', () => {
       vi.advanceTimersByTime(150)
       expect(models).toEqual(['gpt-5.2-codex', 'gpt-5.3-codex'])
 
-      // A stale TUI status header repaint must not clobber the confirmed switch.
       emitOutput('  model: gpt-5.2-codex\n')
       handle.noteOutput()
       vi.advanceTimersByTime(150)
@@ -398,14 +393,12 @@ describe('in-session /model capture', () => {
       touchAt(transcript, t0 + 12_000)
       vi.setSystemTime(t0 + 20_000)
 
-      // Warm PTY restart in the same kernel process.
       const warm = makeHarness()
       warm.entry.sessionCapture?.flushNow()
       expect(db.getNode(root.id)?.detected_model).toBe('claude-opus-4-6')
       expect(db.getNode(root.id)?.detected_model_source).toBe('session')
       warm.stop()
 
-      // Cold kernel recovery: brand-new arbiter with no in-memory switch timestamps.
       vi.setSystemTime(t0 + 30_000)
       const cold = makeHarness()
       cold.entry.sessionCapture?.flushNow()

@@ -180,7 +180,6 @@ describe('hydrateTerminalSession resize ordering', () => {
     term.write(`Working on workspace sync\r\nStatus: ${'x'.repeat(SNAPSHOT_COLS - 14)}`)
     await flushTerm(term)
 
-    // Old order: replay live cursor delta while still at snapshot.cols=70, then reflow to 130.
     term.write(`\u001b[1A\r\u001b[2KStatus: ${'y'.repeat(100)}`)
     await flushTerm(term)
     term.resize(STAGE_COLS, ROWS)

@@ -131,7 +131,6 @@ describe('workspace-shortcuts', () => {
     expect(
       resolveWorkspaceShortcut(keyEvent('M', { ctrlKey: true, shiftKey: true }), linuxChat)
     ).toBe('toggle-voice-input')
-    // Non-US layouts can report `Unidentified` while holding Shift; `code` still identifies the key.
     expect(
       resolveWorkspaceShortcut(
         keyEvent('Unidentified', { code: 'KeyM', metaKey: true, shiftKey: true }),
@@ -139,7 +138,6 @@ describe('workspace-shortcuts', () => {
       )
     ).toBe('toggle-voice-input')
 
-    // Global listeners omit `chatActive`, so the chord never leaks into sidebar search or menus.
     expect(
       resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), {
         platform: 'darwin',
@@ -167,7 +165,6 @@ describe('workspace-shortcuts', () => {
     ).toBeNull()
     expect(resolveWorkspaceShortcut({ ...chord, type: 'keyup' }, macChat)).toBeNull()
 
-    // Bare Cmd+M is macOS native minimize; bare Ctrl+M is terminal CR. Neither may be intercepted.
     expect(resolveWorkspaceShortcut(keyEvent('m', { metaKey: true }), macChat)).toBeNull()
     expect(
       resolveWorkspaceShortcut(keyEvent('m', { ctrlKey: true }), {
@@ -196,6 +193,37 @@ describe('workspace-shortcuts', () => {
         platform: 'win32',
       })
     ).toBeNull()
+  })
+
+  it('consults the DOM only for the shortcut that needs it', () => {
+    let overlayReads = 0
+    let targetReads = 0
+    const context = {
+      platform: 'darwin',
+      chatActive: true,
+      get overlayOpen() {
+        overlayReads++
+        return false
+      },
+      get targetEditable() {
+        targetReads++
+        return false
+      },
+    }
+    for (const key of ['a', '中', 'Enter', 'Shift'])
+      resolveWorkspaceShortcut(keyEvent(key), context)
+    resolveWorkspaceShortcut(keyEvent('K', { metaKey: true, shiftKey: true }), context)
+    resolveWorkspaceShortcut(
+      keyEvent('M', { metaKey: true, shiftKey: true, repeat: true }),
+      context
+    )
+    expect([overlayReads, targetReads]).toEqual([0, 0])
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), context)
+    ).toBe('toggle-voice-input')
+    expect([overlayReads, targetReads]).toEqual([1, 0])
+    expect(resolveWorkspaceShortcut(keyEvent('/'), context)).toBe('search-agents')
+    expect([overlayReads, targetReads]).toEqual([1, 1])
   })
 
   it('formats the voice shortcut hint per platform', () => {

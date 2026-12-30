@@ -1,7 +1,3 @@
-// Conservative, meaning-preserving cleanup for raw ASR output, shared by live partials and the
-// final transcript. Every pass is a hand-written linear scan with fail-open invariants: cleanup
-// never empties a deliberate utterance and never alters the sequence of digit runs.
-
 use super::drop_punctuation_only;
 
 const CJK_FILLERS: [char; 4] = ['嗯', '呃', '额', '唔'];
@@ -11,10 +7,6 @@ const FILLER_BOUNDARY: [char; 12] = [
 ];
 const MIN_LOOP_REPEATS: usize = 5;
 const MAX_LOOP_TOKEN_CHARS: usize = 16;
-// Closed whitelist of high-frequency two-character function words prone to onset stuttering
-// (`X` + `XY` -> `XY`, e.g. `一一直` -> `一直`). Words whose first character commonly ends a
-// preceding word (`一下` in `统一一下`, `问题` in `访问问题`, `现在` in `发现现在`) stay excluded
-// so normal text is never rewritten.
 const CJK_ONSET_STUTTER_WORDS: [(char, char); 30] = [
     ('一', '直'),
     ('就', '是'),
@@ -95,7 +87,6 @@ fn overlaps_span(spans: &[Span], start: usize, end: usize) -> bool {
     spans.get(pos).is_some_and(|span| span.start < end)
 }
 
-// Byte ranges left verbatim: code fences/spans, quoted spans, URLs, emails, and file paths.
 fn protected_spans(text: &str) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut i = 0;
@@ -194,9 +185,6 @@ fn is_path(token: &str) -> bool {
     windows_drive || token.contains('/')
 }
 
-// Collapses decode loops (>= 5 identical space-separated tokens or >= 5 identical adjacent CJK
-// characters) and whitelisted CJK onset stutters (`X` + `XY` -> `XY`). Two to four repeats and
-// non-whitelisted reduplication are legitimate emphasis and stay untouched.
 fn collapse_repeats(text: &str) -> String {
     let tokens = collapse_token_loops(text, &protected_spans(text));
     let cjk = collapse_cjk_loops(&tokens, &protected_spans(&tokens));
@@ -269,10 +257,6 @@ fn collapse_cjk_loops(text: &str, spans: &[Span]) -> String {
     out
 }
 
-// Collapses onset stutters only: a run of >= 2 identical CJK characters `X` immediately followed
-// by `Y` where `XY` is in `CJK_ONSET_STUTTER_WORDS` collapses to a single `X`, leaving `Y` for the
-// next scan step so chained stutters (`没没有有点` -> `没有点`) stay idempotent in one pass.
-// Bare `XX`, AABB, ABAB, `XYXY`, and non-whitelisted words (`一一对应`, `一直都在`) stay untouched.
 fn collapse_onset_stutter(text: &str, spans: &[Span]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
@@ -313,8 +297,6 @@ fn word_or_char_len(rest: &str, ch: char) -> usize {
         .unwrap_or(rest.len())
 }
 
-// Removes hesitation fillers only when bounded on both sides by string edges, whitespace, or
-// clause punctuation, so real words ("umbrella", "那个", "然后") are never touched.
 fn strip_fillers(text: &str) -> String {
     let spans = protected_spans(text);
     let mut out = String::with_capacity(text.len());
@@ -342,9 +324,6 @@ fn is_comma(ch: char) -> bool {
     matches!(ch, ',' | '，' | '、')
 }
 
-// Collapses comma runs (even across spaces left by filler removal), drops a comma directly before
-// a period, strips a leftover leading comma, and collapses mid-line space runs without touching
-// `\n` or line indentation.
 fn tidy_punctuation(text: &str) -> String {
     let spans = protected_spans(text);
     let mut out = String::with_capacity(text.len());

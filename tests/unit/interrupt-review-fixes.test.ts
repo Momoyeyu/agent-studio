@@ -139,8 +139,6 @@ const createPtyHarness = async (presetId = 'claude') => {
   return { db, pty, service, task, root, worker, written, renderScreen }
 }
 
-// Lightweight PtyInputController + NodeDraftStore harness: exercises arbitrary CLI capabilities
-// (e.g. Kimi) without PtyManager.start() probing real CLI session directories on disk.
 const createInputHarness = async (capabilities: PresetCapabilities | null) => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-v081-input-'))
   dirs.push(rootDir)
@@ -286,7 +284,6 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     )
     render(CLAUDE_IDLE)
     await vi.advanceTimersByTimeAsync(1500)
-    // Start sending before xterm parses the queued menu frame.
     render(CLAUDE_MODEL_MENU)
     const pending = input.submitPrompt(nodeId, 'after the menu', options)
     await vi.advanceTimersByTimeAsync(10_000)
@@ -660,8 +657,6 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     await vi.advanceTimersByTimeAsync(1500)
     expect(pty.liveNodes.get(worker.id)?.status).toBe('idle')
     await renderScreen(CLAUDE_SLASH_MENU)
-    // The harness repaints the whole frame (two 60-char rules > ACTIVE_STREAM_CHARS_THRESHOLD);
-    // real `/` keystroke echoes are small diffs, so reset the stream counter before quiet checks.
     const live = pty.liveNodes.get(worker.id)!
     live.activeOutputChars = 0
     live.status = 'idle'
@@ -710,7 +705,6 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     live.status = 'idle'
     db.updateNode(worker.id, { status: 'idle' })
     await vi.advanceTimersByTimeAsync(1500)
-    // The tracker saw no keystrokes, so only the visible screen draft can block the send.
     expect(live.promptDraft).toBe('')
     expect(live.userDraftChars).toBe(0)
 
@@ -1003,13 +997,11 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     written.length = 0
 
     const pending = input.submitPrompt(nodeId, 'NORMAL_NOTE')
-    // Spinner returns 150ms into the blink: the turn is still running, so nothing may be pasted.
     await vi.advanceTimersByTimeAsync(150)
     render(KIMI_BUSY)
     await vi.advanceTimersByTimeAsync(1000)
     expect(written).toEqual([])
 
-    // Once the turn truly finishes, the waiting normal send delivers promptly.
     render(KIMI_BLINK)
     liveNode.status = 'idle'
     await vi.advanceTimersByTimeAsync(1000)

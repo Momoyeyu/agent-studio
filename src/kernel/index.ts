@@ -88,23 +88,17 @@ const createShutdown = (input: {
   let shutdownPromise: Promise<void> | null = null
   return () => {
     shutdownPromise ??= (async () => {
-      // Flip the shutdown guard and capture the recovery snapshot in the same synchronous turn
-      // so no PTY onExit can slip between the snapshot and stopAll and be misrecorded as a crash.
       input.autoSleep.stop()
       input.pty.lifecycle.beginShutdown()
       let snapshot: ReturnType<PtyManager['captureShutdownRecoverySnapshot']> = []
       try {
-        // Pre-stop snapshot covers the 8.5s SIGKILL fallback if graceful teardown stalls.
         snapshot = input.pty.captureShutdownRecoverySnapshot()
         input.db.replaceRecoveryEntries(snapshot, { preserveUnresolvedFailed: true })
-      } catch {
-        // Best-effort recovery snapshot before graceful teardown.
-      }
+      } catch {}
       input.recovery.stop()
       const disposingInstalls = input.service.cliInstaller?.dispose()
       disposeInspectionServices(input.service)
       input.service.voicePolish.dispose()
-      // Stop accepting new RPC/WS connections before tearing down PTYs.
       const closingServer = input.server.close()
       await input.pty.stopAll({ graceful: true, permanent: true })
       await Promise.all([closingServer, disposingInstalls])
@@ -124,8 +118,6 @@ const openGuardedDatabase = (dbPath: string) => {
   try {
     const { restoredFromBackup } = guardDatabaseBeforeOpen(dbPath)
     db = new StudioDb(dbPath, { resetActiveStatuses: true })
-    // Audit recent user prompts against their session logs before failing leftover `pending` rows,
-    // so a prompt that landed just before exit is confirmed instead of flagged.
     const flaggedUserMessages = reconcileUserMessageDelivery(db)
     db.failPendingMessagesFromPreviousKernel()
     return { db, releaseLock, restoredFromBackup, flaggedUserMessages }
@@ -143,9 +135,7 @@ const openGuardedDatabase = (dbPath: string) => {
 const createSyncRuntime = (db: StudioDb, cliEntryPath: string) => () => {
   try {
     syncAgentStudioRuntime({ presets: db.listPresets(), cliEntryPath })
-  } catch {
-    // Never let Skill/CLI shim sync failures block kernel startup, preset updates, or installs.
-  }
+  } catch {}
 }
 
 const createKernelService = (
@@ -210,8 +200,6 @@ export const bootstrapKernel = async (
   const masterToken =
     options.masterToken ?? process.env.AGENT_STUDIO_MASTER_TOKEN ?? randomBytes(32).toString('hex')
 
-  // Login-shell PATH discovery takes hundreds of ms; overlap it with startup and only
-  // await it when the first PTY actually needs its environment.
   const userPathPromise = discoverUserPath().catch(() => '')
   const cliAvailability = options.cliAvailability ?? createDefaultCliAvailability(userPathPromise)
   const cliEntryPath = resolveCliEntry()
@@ -326,7 +314,6 @@ const writeLinesAndExit = (code: number, stdoutLine: string, stderrLine?: string
 }
 
 if (isMain) {
-  // Consume the bootstrap credential before any auxiliary process can start.
   const masterToken = process.env.AGENT_STUDIO_MASTER_TOKEN
   delete process.env.AGENT_STUDIO_MASTER_TOKEN
   process.stdout.on('error', () => undefined)

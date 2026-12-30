@@ -18,10 +18,8 @@ import {
   resolvePresetFallbackBrand,
 } from '../../shared/presets.ts'
 
-/** Badge tones used here; structurally the `@/ui` BadgeTone, kept local so Node tests import it. */
 export type NativeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 
-/** Public CLI brand of a preset through alias inheritance, resolved like the kernel does. */
 export const resolvePresetBrand = (
   presets: readonly PresetLink[],
   presetId: string,
@@ -33,13 +31,11 @@ export interface NativeLaunchSupport {
   swarm: boolean
 }
 
-/** Launch controls the CLI declares; the desktop shows only these. */
 export const nativeLaunchSupport = (brand: string): NativeLaunchSupport => {
   const native = PUBLIC_CLI_CAPABILITIES[brand]?.native
   return { effort: Boolean(native?.effort), swarm: Boolean(native?.swarm) }
 }
 
-/** What a custom startup command takes over, listing only the options this CLI has. */
 export const customCommandHint = (support: NativeLaunchSupport): string => {
   const owned = ['权限模式', '模型', ...(support.effort ? ['推理强度'] : [])]
   if (support.swarm) owned.push('Swarm')
@@ -70,7 +66,6 @@ export const nativeDraftOf = (
   swarm: swarmChoice(options?.swarm),
 })
 
-/** A new task or recruit: explicit, supported choices only; anything else keeps the CLI default. */
 export const newNodeLaunchFields = (
   draft: NativeLaunchDraft,
   support: NativeLaunchSupport,
@@ -84,10 +79,6 @@ export const newNodeLaunchFields = (
   }
 }
 
-/**
- * Handoff and settings: only fields the user changed from the shown baseline (the inherited or
- * current value). Omitted fields keep or inherit; `null` clears back to the CLI default.
- */
 export const changedLaunchFields = (
   draft: NativeLaunchDraft,
   baseline: NativeLaunchDraft,
@@ -102,7 +93,6 @@ export const changedLaunchFields = (
   }
 }
 
-/** Effort values worth offering for a brand: a node catalog of that brand, when it listed any. */
 export const catalogEffortValues = (
   catalog: Pick<NativeCatalog, 'brand' | 'launch'> | null,
   brand: string
@@ -134,7 +124,6 @@ export const NATIVE_LAUNCH_ERROR_TEXT: Record<NativeLaunchErrorReason, string> =
 
 const NATIVE_LAUNCH_PREFIX = 'native_launch.'
 
-/** Localized text for a `native_launch.<reason>` rejection; `null` for any other error. */
 export const formatNativeLaunchError = (error: unknown): string | null => {
   const code = readErrorCode(error)
   if (!code?.startsWith(NATIVE_LAUNCH_PREFIX)) return null
@@ -148,7 +137,6 @@ export const NATIVE_COMMAND_ERROR_TEXT: Record<NativeCommandError, string> = {
   not_found: '找不到该 Agent，它可能已被删除',
 }
 
-/** Thrown command errors in Chinese; uncoded transport failures keep a localized prefix. */
 export const formatNativeCommandError = (error: unknown): string => {
   const code = readErrorCode(error)
   if (code === 'pasted_before_blocker') return '命令已粘贴但未提交，请检查终端'
@@ -176,12 +164,10 @@ export const NATIVE_COMMAND_BLOCK_TEXT: Record<NativeCommandBlock, string> = {
 export const isNativeCommandBlock = (reason: unknown): reason is NativeCommandBlock =>
   typeof reason === 'string' && (NATIVE_COMMAND_BLOCKS as readonly string[]).includes(reason)
 
-/** Exact argument tails a known command accepts, from the capability data. */
 export const allowedArguments = (brand: string, name: string): string[] | null =>
   PUBLIC_CLI_CAPABILITIES[brand]?.native?.commands?.find((command) => command.name === name)
     ?.arguments ?? null
 
-/** Why a blocked command did not reach the CLI, in Chinese; never the kernel's English detail. */
 export const nativeBlockText = (reason: string | null, brand: string, command: string): string => {
   if (!isNativeCommandBlock(reason)) return '命令未发送'
   if (reason === 'unsupported' && !PUBLIC_CLI_CAPABILITIES[brand]) {
@@ -197,10 +183,6 @@ const RESULT_REASON_TEXT: Record<string, string> = {
   pasted_before_blocker: '命令已进入 CLI 输入框但未提交，请在终端清除它或先回答 CLI',
 }
 
-/**
- * The reason line of a result in Chinese, or `null` when there is nothing to add. Picker labels
- * are CLI text and shown separately; unrecognized rejection reasons defer to the CLI's own lines.
- */
 export const nativeResultReasonText = (
   result: Pick<NativeCommandResult, 'status' | 'reason' | 'command'>,
   brand: string
@@ -242,11 +224,9 @@ const PERSISTENCE_TEXT: Record<string, string> = {
   'kimi /model': '在选择器中按 Enter 会保存到 Kimi 配置，按 Alt+S 仅对本会话生效',
 }
 
-/** The persistence effect of a command in Chinese, generic for CLIs not described here. */
 export const persistenceText = (brand: string, name: string): string =>
   PERSISTENCE_TEXT[`${brand} ${name}`] ?? '可能保存为该 CLI 的默认设置'
 
-/** Side effects reported with a result: known persistence effects in Chinese, others verbatim. */
 export const sideEffectTexts = (
   brand: string,
   effects: readonly string[]
@@ -260,7 +240,6 @@ export const sideEffectTexts = (
   })
 }
 
-/** Inline validation of the slash input; `null` when it can be sent (or is still empty). */
 export const slashLineError = (line: string): string | null => {
   if (!line) return null
   if (!line.startsWith('/')) return '原生命令以 / 开头'
@@ -269,7 +248,6 @@ export const slashLineError = (line: string): string | null => {
     : '命令须为单行，名称只含字母、数字和 . _ : -，且不超过 512 字节'
 }
 
-/** The persistence effect declared for the command a line would run, if any. */
 export const linePersistence = (
   catalog: Pick<NativeCatalog, 'commands'> | null,
   line: string
@@ -284,7 +262,6 @@ const SESSION_ONLY_ROUTES: Record<string, { key: 'model' | 'effort'; label: stri
   '/effort': { key: 'effort', label: '推理强度' },
 }
 
-/** The launch option that sets the same thing without saving a user default, when one exists. */
 export const sessionOnlyRoute = (
   catalog: Pick<NativeCatalog, 'launch'> | null,
   name: string
@@ -294,7 +271,6 @@ export const sessionOnlyRoute = (
   return route && control ? { label: route.label, syntax: control.syntax } : null
 }
 
-/** Screen lines to show as CLI output; kernel notes (a block, an unsubmitted paste) are not. */
 export const resultEvidence = (
   result: Pick<NativeCommandResult, 'status' | 'reason' | 'evidence'>
 ): string[] =>
@@ -314,10 +290,6 @@ const unavailableReason = (what: string, reason: string, observeRequested: boole
   return what === 'launch options' ? '自定义启动指令自带启动参数' : '暂时无法读取'
 }
 
-/**
- * Sources the kernel could not read, in Chinese and without repeats; free-form kernel reasons are
- * never shown. `kind` is the kernel's source name, `key` is unique per row.
- */
 export const unavailableTexts = (
   catalog: Pick<NativeCatalog, 'unavailable'>,
   observeRequested: boolean
@@ -337,10 +309,6 @@ const envAssignments = (env: Record<string, string>): string =>
     .map(([key, value]) => `${key}=${value}`)
     .join(' ')
 
-/**
- * Launch syntax for display. The env-based swarm switch reads from the same capability data in
- * Chinese; flags are shown exactly as the kernel spells them.
- */
 export const launchSyntaxText = (
   name: 'model' | 'effort' | 'swarm',
   control: Pick<NativeLaunchControl, 'syntax'>,
@@ -352,7 +320,6 @@ export const launchSyntaxText = (
     : control.syntax
 }
 
-/** Current launch value in Chinese: the explicit setting, or the CLI default. */
 export const launchStateText = (value: string | boolean | null | undefined): string => {
   if (value === true) return '开启'
   if (value === false) return '关闭'

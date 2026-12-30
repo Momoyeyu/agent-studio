@@ -257,8 +257,6 @@ export class PtyManager {
     this.syncViewportWidth(size.cols, settled)
   }
 
-  // Background-only width convergence: never overwrites lastKnownSize rows, re-enters
-  // syncViewportWidth, or fires onTerminalResize.
   convergeViewportCols(nodeId: string, cols: number): void {
     convergeLiveViewportCols(this.liveNodes.get(nodeId), cols, this.screen)
   }
@@ -460,8 +458,6 @@ export class PtyManager {
       return true
     }
     if (healOnly) return false
-    // Take over from a stale or user-stopping liveNode; only clear the stale incarnation so the
-    // in-flight start() guard registered by beginStart() stays valid for the replacement PTY.
     this.releaseLiveNode(existing)
     this.input.failDeferredPrompts(existing, new Error('Agent process exited'))
     return false
@@ -494,14 +490,10 @@ export class PtyManager {
         liveNode,
         `${TERMINAL_MODE_RESET}\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`
       )
-      // Shutdown snapshots are captured synchronously right after beginShutdown(), so any exit
-      // during teardown is an expected app-close stop rather than a crash.
       if (liveNode.userStopped || this.lifecycle.isShuttingDown) {
         if (!liveNode.stopPromise) this.finalizeStoppedEntry(nodeId, liveNode)
         return
       }
-      // Final session flush while still registered so late transcript writes bind before peers
-      // see the slot vacated.
       this.releaseLiveNode(liveNode, true)
       this.input.failDeferredPrompts(liveNode, new Error(`Agent exited (${exitCode})`))
       this.readiness.setStatus(nodeId, 'exited', exitCode)
@@ -551,8 +543,6 @@ export class PtyManager {
       return
     }
     if (liveNode.stopPromise) return liveNode.stopPromise
-    // Settle a just-submitted /clear before freezing capture while peer arbitration is still
-    // intact; shutdown snapshots already flushed every node prior to stopAll().
     if (!this.lifecycle.isShuttingDown && liveNode.pendingSwitchAt > 0) {
       liveNode.sessionCapture?.flushNow()
     }
@@ -580,7 +570,6 @@ export class PtyManager {
       const ids = new Set([...this.liveNodes.keys(), ...this.lifecycle.startingNodeIds()])
       await Promise.all(
         [...ids].map((id) =>
-          // In-flight starts keep an active status so a mid-teardown crash still recovers them.
           this.stop(id, { ...options, preserveRecoveryStatus: !this.liveNodes.has(id) })
         )
       )

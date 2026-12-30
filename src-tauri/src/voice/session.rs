@@ -20,8 +20,6 @@ pub(super) enum Detached {
     Recording(ActiveRecording),
 }
 
-// Owns the live microphone stream, its 16 kHz buffer, and the background workers (100 ms progress
-// ticker and live partial decoder). Dropping or releasing it always stops the microphone first.
 pub(super) struct ActiveRecording {
     pub(super) session_id: String,
     pub(super) generation: u64,
@@ -60,12 +58,19 @@ impl ActiveRecording {
     // Must never run while holding `VoiceManager::inner`: joining a worker while it waits on that
     // lock would deadlock. Drops the stream first so the audio callback stops touching the buffer
     // before the samples are drained.
-    pub(super) fn release(&mut self) -> Vec<f32> {
+    pub(super) fn stop_capture(&mut self) {
+        let Some(stream) = self.stream.take() else {
+            return;
+        };
         self.worker_stop.store(true, Ordering::SeqCst);
         for worker in &self.workers {
             worker.thread().unpark();
         }
-        drop(self.stream.take());
+        drop(stream);
+    }
+
+    pub(super) fn release(&mut self) -> Vec<f32> {
+        self.stop_capture();
         let current = std::thread::current().id();
         for worker in self.workers.drain(..) {
             if worker.thread().id() != current {
@@ -86,8 +91,6 @@ impl Drop for ActiveRecording {
     }
 }
 
-// Release wakes both workers directly. A wake racing with park_timeout
-// leaves a token, and a spurious wake must not accelerate the audio polls.
 pub(super) fn sleep_unless_stopped(stop: &AtomicBool, duration: Duration) -> bool {
     let deadline = Instant::now() + duration;
     while !stop.load(Ordering::Acquire) {

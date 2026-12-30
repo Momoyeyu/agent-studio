@@ -239,9 +239,7 @@ const buildCustomCommandLaunch = (
       const resolved = resolveNodePreset(db, node, presets)
       fallbackPreset = resolved.preset
       fallbackCaps = fallbackCaps ?? resolved.capabilities
-    } catch {
-      // Ignore unknown preset fallback when custom startup_command is explicit
-    }
+    } catch {}
   }
   let freshSessionId: string | null = null
   let resolvedCustomCommand = customCommand
@@ -325,8 +323,6 @@ export const buildNodeLaunch = (
     Boolean(capabilities?.resume_args),
     options
   )
-  // Node metadata is the launch authority for an explicit model on fresh and resumed sessions
-  // alike; `model: null` intentionally follows the preset/CLI default.
   const native = applyNativeLaunch(args, preset.env, capabilities, node)
   args = native.args
   if (

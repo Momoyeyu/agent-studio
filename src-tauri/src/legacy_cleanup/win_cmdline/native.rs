@@ -47,7 +47,6 @@ extern "system" {
     fn GetLastError() -> u32;
 }
 
-// MSVC SDKs without the WDK do not ship `ntdll.lib`; `raw-dylib` links `ntdll.dll` directly.
 #[link(name = "ntdll.dll", kind = "raw-dylib", modifiers = "+verbatim")]
 extern "system" {
     fn NtQueryInformationProcess(
@@ -70,7 +69,6 @@ impl Drop for OwnedHandle {
     }
 }
 
-// Holds one process handle across Tier 1 and Tier 2 so the PID cannot be recycled in between.
 pub(in crate::legacy_cleanup) struct NativeProbe {
     handle: Option<OwnedHandle>,
     can_read_memory: bool,

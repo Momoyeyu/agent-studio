@@ -146,7 +146,6 @@ describe('task.list cross-module contract', () => {
 
     const summaryA = result.tasks[0]!
     const summaryB = result.tasks[1]!
-    // 2 seeded on rootA + 3 on builder = 5 (child interactions do not auto-message the parent)
     expect(summaryA).toMatchObject({
       name: 'Task A',
       is_current: true,

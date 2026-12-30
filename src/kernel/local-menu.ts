@@ -23,13 +23,9 @@ import {
 
 const LOCAL_SETTINGS_TITLE_RE =
   /^\s*(?:[│┃]\s*)?(?:(?:select|choose|switch|manage|configure|change|set|search)\b[^?？]{0,32}?\b(?:models?|themes?|text[- ]styles?|output[- ]styles?|editing[- ]modes?|editor[- ]modes?|vim(?:\s+mode)?|permissions?|settings?|config(?:uration)?|reasoning(?:\s+effort)?|effort|commands?|shortcuts?|keybindings?|mcp(?:\s+servers?)?|features?)\b[^?？]*|(?:help|commands?|keyboard[- ]shortcuts?|shortcuts?|settings?|config(?:uration)?|permissions?(?:\s+settings?)?|allow rules|ask rules|deny rules|themes?|output[- ]style|vim(?:\s+mode)?|editing[- ]mode|models?|reasoning effort|experimental(?:\s+features?)?|features?)\s*:?)\s*(?:[│┃]\s*)?$/i
-// Tabbed full-screen panels (Claude /config, /permissions, /status, /help) put a Title-Case tab
-// bar directly under an upper-block rule instead of a "Select …" heading.
 export const PANEL_TOP_RULE_RE = /^\s*[▔─━]{4,}\s*$/
 export const PANEL_TAB_BAR_RE =
   /^\s*(?:[│┃]\s*)?(?:Settings|Permissions|Config|Status|Usage|Stats|Help|Theme|Model|Agents|Hooks|Memory|Shortcuts|Keybindings)(?:\s{2,}[A-Z][\w -]*)+\s*(?:[│┃]\s*)?$/
-// Menu descriptions ("everything else needs your approval first") are not prompts, so the veto
-// uses only unambiguous request phrasings; `PERMISSION_BLOCKER_RE` keeps the broader approval cue.
 const PERMISSION_REQUEST_RE =
   /Do you want to (?:proceed|allow|run|execute|make this edit|create|delete|write|modify|update|install)|Would you like to (?:run|execute|allow|proceed|apply|grant)|(?:Run|Allow|Approve|Execute) this (?:command|tool|action)\b|Allow (?:command|execution of|tool use|once|always)|Yes,\s*(?:and\s*)?(?:don'?t ask again|allow all)|Approval required|Permission required|Requesting permission/i
 const LOGIN_MENU_CUE_RE =
@@ -67,9 +63,6 @@ const isMenuCursorRow = (line: string): boolean =>
     BULLET_OPTION_CURSOR_RE.test(line)) &&
   !TOOL_ACTIVITY_LINE_RE.test(line)
 
-// Local pickers (/model, /help, /theme, /config, /permissions, command lists) share menu chrome
-// with decision prompts. Inspect only the menu's own header and options (bounded by its box or
-// turn boundary, never unrelated scrollback) and veto real permission/trust/login/question cues.
 export const isLocalSettingsMenu = (lines: string[]): boolean => {
   if (lines.length < 3) return false
   let cursorIdx = -1
@@ -112,8 +105,6 @@ export const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): bool
   if (end < 1) return false
   let start = Math.max(0, end - 40)
   let sawBoxBottom = BOX_BOTTOM_BORDER_RE.test(nonEmpty[end] ?? '')
-  // Rule-framed menus (Kimi) draw a plain ─── bottom rule above the status bar; step over that one
-  // rule so the scan reaches the menu's own top rule instead of truncating to the status bar.
   let sawRuleBottom = false
   for (let i = end; i > start; i -= 1) {
     const line = nonEmpty[i] ?? ''

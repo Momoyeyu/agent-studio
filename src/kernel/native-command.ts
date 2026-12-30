@@ -66,10 +66,6 @@ const screenLines = (service: StudioService, nodeId: string): string[] =>
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/**
- * Lines that appeared after the submission (never stale output) and any detected dialog, read only
- * while the same live process runs: a restarted or replaced process yields no evidence.
- */
 const observeOutcome = async (service: StudioService, live: LiveNode, before: Set<string>) => {
   const { nodeId } = live
   const isSameProcess = () => service.pty.liveNodes.get(nodeId) === live && !live.userStopped
@@ -92,10 +88,6 @@ const UNKNOWN_CLI = 'Native commands need a known CLI preset; this node runs ano
 const PASTED_NOTE =
   'The command text reached the composer but was not submitted; clear it or answer the CLI first.'
 
-/**
- * Explains a refusal inside the writer from the state at that moment. `stale` is reserved for a
- * replaced process or a change no guard explains.
- */
 const writerRefusal = (
   service: StudioService,
   node: AgentNode,
@@ -166,10 +158,6 @@ const recordAudit = (
   service.emit.nodes(node.task_id)
 }
 
-/**
- * Types one slash command into a descendant's (or, from the desktop, any node's) live CLI session.
- * Nothing is sent unless every gate passes; the result reflects only evidence seen afterwards.
- */
 export const dispatchNativeCommand = async (
   service: StudioService,
   input: NativeCommandInput,
@@ -186,7 +174,6 @@ export const dispatchNativeCommand = async (
   const command = parsed.name
   if (node.startup_command?.trim()) return blocked(node, command, 'custom_command')
   const brand = nodePresetBrand(service.db, node)
-  // Only a known CLI's composer receives a slash line, never a shell or an unknown program.
   if (!PUBLIC_CLI_CAPABILITIES[brand]) return blocked(node, command, 'unsupported', UNKNOWN_CLI)
   const native = nativeCapabilitiesFor(brand)
   const known = native?.commands?.find((item) => item.name === command)
@@ -207,7 +194,6 @@ export const dispatchNativeCommand = async (
   const live = service.pty.liveNodes.get(node.id)
   if (guard || !live) return blocked(node, command, guard ?? 'not_running')
   const before = new Set(screenLines(service, node.id))
-  // Re-checked right before the paste and the submit: scope may change while the writer waits.
   const isBlocked = () =>
     Boolean(service.getInteraction(node.id)) || !isCallerStillAllowed(service, node.id, callerId)
   try {

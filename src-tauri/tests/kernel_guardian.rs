@@ -203,9 +203,6 @@ fn inbox_bodies(url: &str, token: &str, task_id: &str, node_id: &str, body: &str
     .collect()
 }
 
-// Real kernel + real shell: exact-PID SIGKILL of a ready kernel triggers G3 auto-restart with new
-// credentials; disk logs keep pre-crash output, boot-B offsets stay monotonic, and persisted
-// messages are neither lost nor re-delivered.
 #[test]
 fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
     let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../out/main/kernel/index.js");
@@ -295,7 +292,6 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
     let ids_before = inbox_bodies(&url_a, &token_a, &task_id, &node_id, "GUARDIAN-MSG-1");
     assert_eq!(ids_before.len(), 1);
 
-    // Wait for the disk marker before SIGKILL so the test exercises persisted output.
     let log_path = task_storage.join("logs").join(format!("{node_id}.log"));
     poll_until(Duration::from_secs(5), || {
         fs::read_to_string(&log_path)
@@ -319,7 +315,6 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
         .expect("boot id")
         .to_string();
     assert_ne!(boot_b, boot_a);
-    // Pre-crash output survives the restart on disk and messages are not re-delivered.
     let log_after = fs::read_to_string(&log_path).expect("disk log after restart");
     assert!(log_after.contains("ECHO:MARK:ONE"));
     assert!(log_after.contains("ECHO:MARK:TWO"));
@@ -328,7 +323,6 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
         ids_before
     );
 
-    // Offsets stay monotonic within the new boot once the node runs again.
     let history_b0 = echo_history(&url_b, &token_b, &node_id);
     assert_eq!(history_b0["boot_id"], boot_b.as_str());
     let offset_b0 = history_b0["total_chars"].as_u64().expect("total_chars");

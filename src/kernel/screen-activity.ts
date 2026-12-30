@@ -67,8 +67,6 @@ export const normalizeScreenLines = (
 export const isBusyFooterHint = (line: string): boolean =>
   INTERRUPT_HINT_RE.test(line) && !ASSISTANT_PROSE_LINE_RE.test(line)
 
-// A dismiss/exit hint belongs to a dialog (active at the bottom, or closed above the composer),
-// whereas "esc to interrupt" / "Ctrl+C to interrupt" means the CLI is actively running.
 export const isDismissedCancelHint = (line: string, index: number, composerTop: number): boolean =>
   (composerTop < 0 ? CANCEL_HINT_RE.test(line) : index < composerTop) &&
   !ESC_INTERRUPT_RE.test(line) &&
@@ -89,8 +87,6 @@ const stripBoxRow = (line: string): string =>
     .replace(/\s*[│┃]\s*$/, '')
     .trim()
 
-// Distinguish a boxed option menu without numbers/Esc footer ("❯ Yes, allow once" + "  No")
-// from a multi-line composer draft ("❯ please hold on:" + "  1. first check...").
 const looksLikeBoxedMenu = (nonEmpty: string[], topIdx: number, inner: string[]): boolean => {
   const firstText = stripBoxRow(inner[0] ?? '').replace(/^(?:✨\s*)?[>❯›]\s*/, '')
   const rows = inner.slice(1).map(stripBoxRow).filter(Boolean)
@@ -104,9 +100,6 @@ const looksLikeBoxedMenu = (nonEmpty: string[], topIdx: number, inner: string[])
   )
 }
 
-// A persistent boxed composer (Claude v2 / Gemini / Codex input box) sits below the transcript
-// with 0-4 status/footer lines underneath. Modal dialogs instead contain menu rows or end in an
-// "Esc to cancel" / picker footer. Returns the box's top border index, or -1 for non-composers.
 const matchBoxedComposerTop = (nonEmpty: string[], bottomIdx: number): number => {
   const bottomBorder = BOX_BOTTOM_BORDER_RE.exec(nonEmpty[bottomIdx] ?? '')
   if (!bottomBorder) return -1
@@ -164,9 +157,6 @@ const findDialogCueAboveStatusBar = (nonEmpty: string[], statusIdx: number): num
 const hasCursorMenuBelow = (nonEmpty: string[], i: number): boolean =>
   nonEmpty.slice(i + 1).some((line) => NUMBERED_CURSOR_RE.test(line))
 
-// Locate the persistent input region (composer / idle shortcut footer / shell prompt) so upward
-// scans never mistake its box borders for dialog context or walk into scrollback above it.
-// A status bar directly below a dialog footer does not hide that dialog: scanEnd skips the bar.
 export const findBottomRegion = (nonEmpty: string[]): BottomRegion => {
   const lastIdx = nonEmpty.length - 1
   const none: BottomRegion = { composerTop: -1, composerBottom: -1, scanEnd: lastIdx }
@@ -179,8 +169,6 @@ export const findBottomRegion = (nonEmpty: string[]): BottomRegion => {
     if (isDialogFooterLine(line)) {
       return { composerTop: -1, composerBottom: -1, scanEnd: i }
     }
-    // A cursor menu drawn below an input line/footer means that composer is stale (a dialog
-    // replaced the bottom of the screen); scan the dialog instead of stopping at the composer.
     if (
       (BARE_INPUT_PROMPT_RE.test(line) || IDLE_HINT_RE.test(line)) &&
       hasCursorMenuBelow(nonEmpty, i)
@@ -247,8 +235,6 @@ const matchPersistentComposerAt = (
   return null
 }
 
-// Claude Code v2 keeps its persistent composer (`──── / > / ────` or boxed) below an open menu,
-// with `? for shortcuts` or the menu's own key hints in the footer slot underneath it.
 export const findPersistentComposer = (nonEmpty: string[]): PersistentComposer | null => {
   const lastIdx = nonEmpty.length - 1
   for (let bottom = lastIdx; bottom >= Math.max(2, lastIdx - 4); bottom -= 1) {
@@ -295,12 +281,8 @@ const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
   )
 }
 
-// Search above the composer for live interrupt chrome, including past 12 output rows.
-// Tool quotes and cues from earlier turns do not count.
 const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number): boolean => {
   if (composerTop < 0 || isShellPromptLine(nonEmpty[composerTop] ?? '')) return false
-  // Kimi/Gemini/Qwen draw live busy chrome (spinner or Kimi queue footer) directly above the
-  // composer box, even when a tall multi-line draft pushes it past the 12-line busy window.
   const above = nonEmpty[composerTop - 1] ?? ''
   if (BOX_TOP_BORDER_RE.test(nonEmpty[composerTop] ?? '') && isComposerAdjacentBusyLine(above)) {
     return true

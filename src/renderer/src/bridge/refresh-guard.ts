@@ -6,10 +6,6 @@ export interface RefreshShortcutEvent {
   altKey: boolean
 }
 
-/**
- * Production refresh guard (T0 §2.10): blocks `Cmd+R`, `Cmd+Shift+R`, and `Ctrl+Shift+R` while
- * preserving plain `Ctrl+R` (terminal reverse-i-search). Dev mode (`import.meta.env.DEV`) is exempt.
- */
 export const shouldBlockRefreshShortcut = (
   event: RefreshShortcutEvent,
   options: { isDev: boolean }

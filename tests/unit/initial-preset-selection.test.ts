@@ -102,7 +102,6 @@ describe('useInitialPresetSelection', () => {
     expect(presetId).toBe('codex')
     expect(isLaunchBlockedByInstall(afterUninstall[1], false)).toBe(true)
 
-    // Closing and reopening starts a fresh blank form that preselects an installed CLI again.
     hookHarness.render(() =>
       useInitialPresetSelection({ open: false, presets: afterUninstall, presetId, setPresetId })
     )

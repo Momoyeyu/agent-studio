@@ -30,7 +30,7 @@ use vad::{lock_detector, EnergySpeechDetector, SharedDetector};
 
 pub const VOICE_STATE_EVENT: &str = "host://voice-state";
 
-pub(super) const MIN_TRANSCRIBE_SAMPLES: usize = 4_000; // 250 ms at 16 kHz
+pub(super) const MIN_TRANSCRIBE_SAMPLES: usize = 4_000;
 const CANCELLED_MESSAGE: &str = "录音已取消";
 
 pub type VoiceEventSink = Arc<dyn Fn(VoiceStateEvent) + Send + Sync>;
@@ -137,8 +137,6 @@ impl VoiceManager {
         };
         model_config.check_files()?;
         partial::spawn_prewarm(Arc::clone(&self.engine), model_config.clone());
-        // One detector per recording session; built outside `inner` so model load never blocks
-        // `state()` / `cancel()`.
         let detector: SharedDetector = Arc::new(Mutex::new(
             self.engine
                 .create_speech_detector(&model_config)
@@ -168,13 +166,10 @@ impl VoiceManager {
         let generation = recording.generation;
         let samples = recording.release();
         let duration_ms = samples_to_ms(samples.len());
-        // release joins an in-flight partial. The user can switch nodes or
-        // cancel while that decode finishes. Do not start a second decode.
         if !matches!(self.lock_inner().phase, Phase::Transcribing { generation: active, .. } if active == generation)
         {
             return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
         }
-        // `take_samples` only drains `samples`, so `cap_reached` survives `release()`.
         let (failure, cap_reached) = {
             let buffer = lock_buffer(&recording.buffer);
             (buffer.failure(), buffer.is_cap_reached())
@@ -238,19 +233,15 @@ impl VoiceManager {
         )
     }
 
-    // Idempotent: already idle, or a `session_id` that does not own the active session, is a no-op.
     pub fn cancel(&self, session_id: &str) -> Result<(), VoiceError> {
         self.cancel_matching(Some(session_id));
         Ok(())
     }
 
-    // macOS window-hide keeps the WebView alive: cancel whatever session is active and emit `idle`
-    // so the renderer voice controller resets instead of staying stuck in `recording`.
     pub fn cancel_active(&self) {
         self.cancel_matching(None);
     }
 
-    // App quit / non-macOS window close: release the microphone without emitting to a closing WebView.
     pub fn shutdown(&self) {
         if let Detached::Recording(mut recording) = self.detach_session(None) {
             recording.release();
@@ -434,8 +425,6 @@ impl VoiceManager {
         true
     }
 
-    // Transitions an active session to `Idle`. With `Some(id)`, only the owning session is
-    // detached; with `None` (shutdown), whatever is active is detached.
     fn detach_session(&self, session_id: Option<&str>) -> Detached {
         let mut inner = self.lock_inner();
         let owns = match (&inner.phase, session_id) {
@@ -468,8 +457,6 @@ impl VoiceManager {
     }
 }
 
-// Noise that slips past the speech gate can decode to bare punctuation (".", "。"): a transcript
-// with no letter or digit (Latin, CJK, Hangul, etc.) carries no speech and never reaches the composer.
 pub(super) fn drop_punctuation_only(text: String) -> String {
     if text.chars().any(char::is_alphanumeric) {
         return text;

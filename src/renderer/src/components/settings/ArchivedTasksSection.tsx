@@ -12,7 +12,6 @@ interface ArchivedTasksSectionProps {
   onRestoreTask: (taskId: string) => Promise<boolean>
 }
 
-// Notification navigation can remount Settings while a restore is in flight.
 const restoringTaskIds = new Set<string>()
 const restoreListeners = new Set<() => void>()
 

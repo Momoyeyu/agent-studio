@@ -19,9 +19,7 @@ const withReadOnlyDb = <T>(realPath: string, read: (db: DatabaseSync) => T, fall
   } finally {
     try {
       db?.close()
-    } catch {
-      // Ignore close failures on read-only handles.
-    }
+    } catch {}
   }
 }
 
@@ -65,7 +63,6 @@ interface OrderedRow extends Record<string, unknown>, OpenCodeRow {
   chat_row: number
 }
 
-// Anchor on the actual oldest row, not an OFFSET that changes on live inserts.
 const readRows = (
   db: DatabaseSync,
   table: string,
@@ -191,8 +188,6 @@ export const readSqliteChatDocument = (
   sessionId: string
 ): ParsedChatItem[] => readSqliteChatPage(realPath, brand, sessionId).items
 
-// If more than one page arrived between polls, walk back as far as the previous head.
-// An overlap is intentional: a model can finish editing the last message in place.
 export const sqliteLiveReader = (
   readLatest: () => SqliteChatPage,
   initial: SqliteChatPage

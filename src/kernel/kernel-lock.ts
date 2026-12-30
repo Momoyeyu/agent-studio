@@ -77,7 +77,6 @@ const isExistingOwnerAlive = (existing: KernelLockRecord): boolean => {
 
 const isStaleUnparseableLock = (lockPath: string): boolean => {
   try {
-    // A concurrent creator may be between openSync('wx') and writeSync; give fresh files a moment.
     return Date.now() - statSync(lockPath).mtimeMs > 2000
   } catch {
     return true
@@ -113,9 +112,7 @@ export const acquireKernelLock = (dbPath: string): (() => void) => {
           if (readLockRecord(lockPath)?.nonce === record.nonce) {
             rmSync(lockPath, { force: true })
           }
-        } catch {
-          // Best-effort release; a stale lock is reclaimed once this PID exits.
-        }
+        } catch {}
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -124,13 +121,10 @@ export const acquireKernelLock = (dbPath: string): (() => void) => {
         throw new Error(`${KERNEL_LOCKED_MARKER}: kernel pid ${existing.pid} already owns this DB`)
       }
       if (!existing && !isStaleUnparseableLock(lockPath)) continue
-      // If another contender already replaced this stale record, retry instead of deleting theirs.
       if (existing && readLockRecord(lockPath)?.nonce !== existing.nonce) continue
       try {
         rmSync(lockPath, { force: true })
-      } catch {
-        // Another contender removed it first; retry openSync('wx').
-      }
+      } catch {}
     }
   }
   throw new Error(`${KERNEL_LOCKED_MARKER}: could not acquire ${lockPath}`)

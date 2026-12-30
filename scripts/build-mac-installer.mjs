@@ -23,9 +23,6 @@ export const INSTALLER_ICON_FILE = 'InstallerIcon.icns'
 export const DMG_BACKGROUND_FILE = '.background.tiff'
 export const DMG_ICON_SIZE = 128
 export const DMG_WINDOW_ORIGIN = { x: 360, y: 300 }
-// Finder's `WindowBounds` is the whole window frame, title bar included, so the visible content
-// rect is `height - chrome`. Reserving the standard 28pt title bar keeps the 640x400pt background
-// unclipped; even under macOS 26's 32pt unified bar the footer still clears the fold by 22pt.
 export const DMG_WINDOW_CHROME_HEIGHT = 28
 export const DMG_ICON_CENTER = { x: 320, y: 136 }
 
@@ -45,7 +42,6 @@ const PLACEHOLDERS = {
   __TARGET_BUNDLE_ID__: 'targetBundleId',
 }
 
-/** Substitutes every `__TOKEN__` in `Info.plist.in`; throws if any placeholder survives. */
 export const renderInstallerInfoPlist = (template, values) => {
   let out = template
   for (const [token, key] of Object.entries(PLACEHOLDERS)) {
@@ -77,7 +73,6 @@ export const buildSwiftcArgs = ({ sources, outBinary, target = INSTALLER_SWIFT_T
   ...sources,
 ]
 
-/** Pure description of the installer bundle layout (unit-tested without touching disk). */
 export const planInstallerBundle = ({
   productName,
   targetBundleId,
@@ -109,7 +104,6 @@ export const planInstallerBundle = ({
   }
 }
 
-/** Pure description of the DMG window contents (no `/Applications` symlink by design). */
 export const planDmgLayout = ({ productName, version, channel, buildVersion }) => ({
   volumeName: productName,
   installerName: installerBundleName(productName),
@@ -129,7 +123,6 @@ export const planDmgLayout = ({ productName, version, channel, buildVersion }) =
   installer: { productName, version, buildVersion, channel },
 })
 
-/** Ad-hoc signing rejects secure timestamps; real Developer ID identities keep the default. */
 export const buildCodesignArgs = ({ target, identity, runtime = true }) => [
   '--force',
   '--sign',
@@ -148,10 +141,6 @@ const run = (command, args) => {
   return result.stdout
 }
 
-/**
- * Compiles and assembles `<outDir>/<Product> Installer.app` around `appPath`, then signs
- * inside-out (payload is verified as-is, never re-signed, then the outer bundle is sealed).
- */
 export const buildInstallerApp = ({
   appPath,
   outDir,

@@ -6,7 +6,6 @@ import type { StudioService } from './service.ts'
 export const usesFallbackScreen = (capability: ChatCapability): boolean =>
   capability === 'terminal_fallback' || capability === 'waiting'
 
-/** How the chat view can render a node: a structured transcript, or why it falls back. */
 export const detectChatCapability = (
   service: StudioService,
   node: AgentNode,

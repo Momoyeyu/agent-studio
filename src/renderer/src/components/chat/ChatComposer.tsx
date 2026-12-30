@@ -150,7 +150,7 @@ export const ChatComposer = memo(function ChatComposer({
         drafts={failedDrafts}
         canRestore={!gate.disabled && !draft && attachments.length === 0}
       />
-      <ComposerUnconfirmedNotice nodeId={node.id} />
+      <ComposerUnconfirmedNotice key={node.id} nodeId={node.id} />
       {ptyDraftBlocked ? (
         <ComposerPtyDraftNotice onDismiss={() => handlePtyDraftBlocked(false)} />
       ) : null}

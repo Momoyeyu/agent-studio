@@ -66,19 +66,15 @@ export class StudioDb {
   constructor(path: string, options: { resetActiveStatuses?: boolean } = {}) {
     this.isMemory = path === ':memory:'
     if (path !== ':memory:') {
-      // `mode` applies only to directories created here; caller-supplied existing dirs stay as-is.
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
       tightenStudioHomeDir(dirname(path))
     }
     this.db = new DatabaseSync(path)
-    // Tighten the main file before WAL mode so SQLite derives 0600 for any -wal/-shm it creates.
     if (path !== ':memory:') chmodBestEffortSync(path, 0o600)
     this.db.exec('PRAGMA journal_mode = WAL;')
-    // WAL + NORMAL stays crash-consistent and survives process kill; only OS power loss may roll back the last few ms of workspace metadata.
     this.db.exec('PRAGMA synchronous = NORMAL;')
     this.db.exec('PRAGMA foreign_keys = ON;')
     initializeDatabase(this.db, (run) => this.transaction(run))
-    // Sidecars left behind by a pre-hardening 0644 run self-heal on open.
     if (path !== ':memory:') {
       for (const suffix of ['-wal', '-shm']) chmodBestEffortSync(`${path}${suffix}`, 0o600)
     }
@@ -117,7 +113,6 @@ export class StudioDb {
     )
   }
 
-  // Statements are cached per StudioDb instance after constructor migrations complete.
   prepare(sql: string): StatementSync {
     let stmt = this.statements.get(sql)
     if (!stmt) {
@@ -127,7 +122,6 @@ export class StudioDb {
     return stmt
   }
 
-  // node:sqlite returns null-prototype dictionary rows by default; array rows avoid per-cell hash lookups.
   private prepareArray(sql: string): StatementSync {
     const stmt = this.prepare(sql)
     if (!this.arrayStatements.has(stmt)) {
@@ -158,9 +152,7 @@ export class StudioDb {
     if (!this.isMemory) {
       try {
         this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
-      } catch {
-        // Best-effort WAL checkpoint; never block shutdown.
-      }
+      } catch {}
     }
     this.statements.clear()
     this.db.close()
@@ -601,7 +593,6 @@ export class StudioDb {
     ).run(delivery, deliveredAt, reason, id)
   }
 
-  // Called only during locked kernel startup, before the live delivery queues exist.
   failPendingMessagesFromPreviousKernel(): void {
     this.prepare(
       `UPDATE messages SET delivery = 'failed', delivered_at = NULL, delivery_reason = 'kernel_restart'

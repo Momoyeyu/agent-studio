@@ -122,7 +122,6 @@ const buildChatScrollerProps = (
   },
 })
 
-// Composer growth/shrink and takeover cards resize the viewport without firing scroll events.
 const useViewportResizePin = (
   scrollRef: RefObject<HTMLDivElement | null>,
   onResize: (element: HTMLElement) => void
@@ -327,7 +326,6 @@ export const useChatStickToBottom = (input: ChatStickToBottomInput): ChatStickTo
     (gesture, event) => {
       const scroller = event.currentTarget
       if (!gestureReachesScroller(event.target, scroller, readerGestureDirection(gesture))) return
-      // A collapsed page can be shorter than the viewport and never fire scroll.
       if (scroller.scrollTop <= 0 && readerGestureDirection(gesture) < 0) requestEarlier()
       const snapshot = sessionRef.current.controller.onGesture(gesture, geometryOf(scroller))
       setShowJump((prev) => (prev === snapshot.showJump ? prev : snapshot.showJump))

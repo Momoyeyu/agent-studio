@@ -1,5 +1,3 @@
-// Original Agent Studio installer artwork builders (installer app icon + DMG window background).
-// Shares the brand tile, gradients, and leader/worker cluster from resources/icon.svg.
 import { readFileSync } from 'node:fs'
 import { deflateSync, inflateSync } from 'node:zlib'
 
@@ -13,7 +11,6 @@ const DEFS_CLOSE = '</defs>'
 const CLUSTER_START = '    <g stroke-linecap="round">'
 const CLUSTER_END = '    <use href="#tile" stroke="#02040A"'
 
-/** Extracts the shared <defs> and leader/worker tile cluster from resources/icon.svg. */
 export const extractBrandParts = (iconSvgPath) => {
   const source = readFileSync(iconSvgPath, 'utf8')
   const defsStart = source.indexOf(DEFS_OPEN)
@@ -50,7 +47,6 @@ const betaIconRibbon = `<g>
       <text x="515" y="902" text-anchor="middle" font-family="${FONT}" font-size="56" font-weight="800" letter-spacing="6" fill="#FFFFFF" fill-opacity=".97" filter="url(#betaLabelShadow)">BETA</text>
     </g>`
 
-/** 1024x1024 installer icon: the brand cluster lowered onto an isometric install tray. */
 export const buildInstallerIconSvg = ({
   defs,
   cluster,
@@ -121,14 +117,6 @@ ${beta ? betaIconRibbon : ''}
 const escapeXml = (text) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-/**
- * 1280x800 (@2x of a 640x400pt window) DMG background with a centered isometric plinth,
- * product name, version pill, and the bilingual double-click hint.
- *
- * Finder always draws an icon caption below the icon (no `.DS_Store` key can hide it). With
- * `DMG_ICON_CENTER.y = 136` the caption pill lands at y=421..455px, so the plinth sits 44px lower
- * (top vertex y=462px) to give that caption a clear dark band instead of straddling the cyan rim.
- */
 export const buildDmgBackgroundSvg = ({ productName, version, beta = false }) => {
   const label = escapeXml(productName)
   const versionText = escapeXml(`v${version}`)
@@ -314,7 +302,6 @@ export const encodePng = ({ width, height, rgba }) => {
   ])
 }
 
-/** Replaces an opaque qlmanage render's alpha channel with the app icon's squircle + shadow. */
 export const transferAlpha = (renderedPng, alphaSourcePng) => {
   const rendered = decodePng(renderedPng)
   const alpha = decodePng(alphaSourcePng)

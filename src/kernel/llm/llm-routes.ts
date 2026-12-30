@@ -24,11 +24,6 @@ export const pickLlmTestInput = (body: RpcBody): LlmTestInput => ({
   ...(typeof body.api_key === 'string' ? { api_key: body.api_key } : {}),
 })
 
-/**
- * Merges an optional unsaved draft over stored config. When the draft omits `api_key`, the stored
- * key is reused ONLY if the normalized endpoint is unchanged — a newly typed host never receives
- * the saved secret.
- */
 export const resolveLlmTestConfig = (
   stored: LlmProviderConfig,
   input: LlmTestInput

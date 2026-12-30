@@ -9,7 +9,6 @@ export interface CliInstallButtonState {
 
 const pendingLabel = (action: CliInstallAction) => (action === 'install' ? '安装中…' : '更新中…')
 
-/** Button state for a builtin row: uninstalled → 安装 (secondary), installed/unprobed → 更新 (ghost). */
 export const resolveCliInstallButtonState = (
   installed: boolean | undefined,
   job: CliInstallJob | undefined,
@@ -23,7 +22,6 @@ export const resolveCliInstallButtonState = (
   return { action, label: action === 'install' ? '安装' : '更新', loading: false }
 }
 
-/** Exact platform command that failed, falling back to the official docs hint. */
 export const resolveManualInstallCommand = (
   job: Pick<CliInstallJob, 'command'>,
   preset: PresetAvailability
@@ -32,7 +30,6 @@ export const resolveManualInstallCommand = (
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal ANSI escapes from installer output
 const ANSI_ESCAPE_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g
 
-/** Last lines / chars of installer output (ANSI-stripped, CR progress lines split) for the failure panel. */
 export const tailCliInstallOutput = (
   output: string | undefined,
   maxLines = 12,

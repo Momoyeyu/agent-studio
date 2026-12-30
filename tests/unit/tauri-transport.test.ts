@@ -160,7 +160,6 @@ describe('tauri-host command wrappers & boot error parsing', () => {
     await flushAll()
     h.host.presentBadge(badge())
     await flushAll()
-    // The older request finished out of order, so allow one corrective sync.
     expect(h.calls).toHaveLength(4)
     h.host.presentBadge(badge())
     await flushAll()
@@ -406,14 +405,12 @@ describe('bootstrapTauriBridge', () => {
       initialFocus: { focused: true, visible: true },
     })
 
-    // host_get_app_info corrects UA-derived platform.
     expect(runtime.bridge.platform).toBe('win32')
     expect(runtime.bridge.api.platform).toBe('win32')
     expect(runtime.bridge.notifications).not.toBeNull()
     expect(await runtime.bridge.api.readClipboardText()).toBe('wired text')
     expect(h.calls.some((c) => c.command === 'host_read_clipboard_text')).toBe(true)
 
-    // Early payload click before any UI listener is buffered, then replayed synchronously on subscribe.
     const navHandler = h.listeners.get('host://notification-navigate')
     navHandler?.({ payload: { project_id: 'p1', task_id: 't1', node_id: 'n1' } })
     const clickSpy = vi.fn()
@@ -425,7 +422,6 @@ describe('bootstrapTauriBridge', () => {
     expect(navSpy).toHaveBeenCalledTimes(1)
     expect(navSpy).toHaveBeenLastCalledWith({ project_id: 'p1', task_id: 't1', node_id: 'n1' })
 
-    // Live payload click notifies both the controller (focus sync) and the UI channel exactly once.
     navHandler?.({ payload: { project_id: 'p1', task_id: 't1', node_id: 'n2' } })
     expect(clickSpy).toHaveBeenCalledTimes(2)
     expect(clickSpy).toHaveBeenLastCalledWith({
@@ -433,7 +429,6 @@ describe('bootstrapTauriBridge', () => {
     })
     expect(navSpy).toHaveBeenCalledTimes(2)
 
-    // batchId-only click goes ONLY to the controller click channel (never double-dispatched to UI).
     navHandler?.({ payload: { batchId: 'b-9' } })
     expect(clickSpy).toHaveBeenLastCalledWith({ batchId: 'b-9' })
     expect(navSpy).toHaveBeenCalledTimes(2)
@@ -441,7 +436,6 @@ describe('bootstrapTauriBridge', () => {
     navHandler?.({ payload: { batchId: 'b-10' } })
     expect(clickSpy).toHaveBeenCalledTimes(3)
 
-    // uiSettings.update post-hook reaches notification ports; focus aggregation emits focused && visible.
     const settingsSpy = vi.fn()
     runtime.bridge.notifications?.onUiSettingsChanged(settingsSpy)
     await runtime.bridge.api.updateUiSettings({ dock_badge: false })
@@ -457,7 +451,6 @@ describe('bootstrapTauriBridge', () => {
     stopFocus()
     runtime.bridge.api.reportWindowFocus(false, true)
     expect(focusSpy).toHaveBeenCalledTimes(2)
-    // Focus stays renderer-local: non-boolean fields are ignored and no native command is invoked.
     const invokesBeforeFocus = h.calls.length
     runtime.bridge.api.reportWindowFocus(undefined as unknown as boolean, true)
     expect(runtime.bridge.notifications.isUnfocused()).toBe(true)
@@ -492,7 +485,6 @@ describe('bootstrapTauriBridge', () => {
     })
     await flushAll()
 
-    // Both host listeners are live while the kernel is still starting; Cmd+, lands in the buffer.
     expect(h.listeners.has('host://open-settings')).toBe(true)
     expect(h.listeners.has('host://notification-navigate')).toBe(true)
     h.listeners.get('host://open-settings')?.({ payload: null })
@@ -529,7 +521,6 @@ describe('bootstrapTauriBridge', () => {
       task_id: 't-bare',
       node_id: 'n-bare',
     })
-    // Re-subscribing (e.g. toggleSettings identity change) must not replay the buffered event.
     runtime.bridge.api.onOpenSettings(openSpy)
     expect(openSpy).toHaveBeenCalledTimes(1)
     runtime.dispose()
@@ -628,7 +619,6 @@ describe('bootstrapTauriBridge', () => {
     const navSpy = vi.fn()
     runtime.bridge.api.onNotificationNavigate(navSpy)
 
-    // Click arriving before the controller subscribes (e.g. right after window recreation) is buffered.
     const navHandler = h.listeners.get('host://notification-navigate')
     navHandler?.({ payload: { batchId: 'early-unknown' } })
 
@@ -661,12 +651,10 @@ describe('bootstrapTauriBridge', () => {
     expect(shown[0]?.payload).toEqual({ project_id: 'p1', task_id: 't1', node_id: 'root' })
     const batchId = shown[0]?.batchId ?? ''
 
-    // Frozen `{ batchId }` contract shape: resolved by the controller and dispatched once to the UI.
     navHandler?.({ payload: { batchId } })
     expect(navSpy).toHaveBeenCalledTimes(1)
     expect(navSpy).toHaveBeenLastCalledWith({ project_id: 'p1', task_id: 't1', node_id: 'root' })
 
-    // Combined `{ batchId, ...payload }` must navigate exactly once (no double jump).
     kernelEvents.emit?.({
       type: 'interaction',
       interaction: {
@@ -690,8 +678,6 @@ describe('bootstrapTauriBridge', () => {
     })
     expect(navSpy).toHaveBeenCalledTimes(2)
 
-    // Independent-task click (`project_id: null` from Rust, or missing): single channel, no double jump
-    // even when the batchId is still pending in the controller.
     kernelEvents.emit?.({
       type: 'interaction',
       interaction: {

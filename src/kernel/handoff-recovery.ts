@@ -50,9 +50,7 @@ export const clearPendingHandoff = (db: StudioDb, nodeId: string, messageId?: st
       return
     }
     db.db.prepare('DELETE FROM pending_handoffs WHERE node_id = ?').run(nodeId)
-  } catch {
-    // Database may already be closed during kernel teardown.
-  }
+  } catch {}
 }
 
 export const getPendingHandoff = (db: StudioDb, nodeId: string): PendingHandoff | null => {
@@ -69,8 +67,6 @@ const isMessageDelivered = (db: StudioDb, messageId: string): boolean => {
   return row?.delivery === 'delivered'
 }
 
-// Delivers an interrupted handoff prompt once the restored node is ready. Ordinary pending
-// `kind='system'` rows (interaction notices) are never touched; only Handoff writes this table.
 export const deliverRecoveredHandoff = async (options: {
   db: StudioDb
   pty: Pick<PtyManager, 'submitPrompt'>
@@ -102,9 +98,7 @@ export const deliverRecoveredHandoff = async (options: {
     try {
       db.setMessageDelivery(row.message_id, status)
       if (status === 'delivered') clearPendingHandoff(db, nodeId, row.message_id)
-    } catch {
-      // Ignore teardown DB errors.
-    }
+    } catch {}
   }
 
   try {

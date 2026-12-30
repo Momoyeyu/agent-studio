@@ -42,10 +42,6 @@ export interface SubmitChatDraftInput {
   onPtyDraftBlocked?: (blocked: boolean) => void
 }
 
-/**
- * Optimistic, non-blocking submit: reads and clears live store state synchronously so a same-tick
- * second submit sees an empty draft, while a follow-up typed during the IPC round-trip sends freely.
- */
 export const submitChatDraft = async ({
   taskId,
   nodeId,
@@ -65,8 +61,6 @@ export const submitChatDraft = async ({
   const clearedDraft = { text: '', attachments: [] }
   setChatDraftSnapshot(nodeId, clearedDraft)
   clearVoicePolishRevert(nodeId)
-  // ChatView hides the timeline (and echoes) for these capabilities; an echo here would stay
-  // invisible and resurface as a ghost bubble if the capability later becomes readable.
   const { capability } = getNodeChatState(nodeId)
   const localId =
     capability === 'terminal_fallback' || capability === 'unsupported'

@@ -34,14 +34,6 @@ const BARE_PROMPT_RE = /^\s*[›❯>](?:\s|$)/
 const NUMBERED_OPTION_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\d+[.)]\s/
 const CLAUDE_PROSE_RE = /^\s*[⏺●]\s/
 
-// Claude Code: only the nearest row above the composer counts — the current turn's status row
-// (`<spinner> <Verb> for <dur> [· done <time>] · <list> still running`, `done <time> · <list> still
-// running`, or `<spinner> Waiting for N background agent(s)/dynamic workflow(s) to finish`), plus its
-// immediate soft-wrapped continuation on narrow panes. Any other row above (⏺/● prose, ⎿ completion
-// output, banners, a newer turn summary) means earlier `still running` rows are stale. Below the
-// composer, match mode badges (`· 1 shell`, `1 shell, 1 monitor · ↓ to manage`, clipped `· 1 mon…`)
-// and live subagent rows (`◯ … 1m 4s · ↓ 12.3k tokens`, `○ … waiting on 2 shells · …`). Static
-// `← N agent` is excluded: it counts finished agents too on Claude ≥2.1.284.
 const CLAUDE_SPINNER = '[·✢✳✶✻✽*]'
 const CLAUDE_DURATION = '\\d+(?:h|m|s)(?:\\s*\\d+[ms])?'
 const CLAUDE_STATUS_ROW_RE = new RegExp(
@@ -77,8 +69,6 @@ const CLAUDE_FOOTER_TOKEN_RE = /((?:^|·)\s*[1-9]\d*\s+([^·…,]{1,16}?))(…|(
 const CLAUDE_AGENT_ROW_RE =
   /^\s*[◯○]\uFE0E?\s+\S.*(?:\s\d+(?:h|m|s)(?:\s*\d+[ms])?\b|\s·\s↓\s*[\d.]+[kKmM]?\s+tokens\b|\swaiting\s+on\s+[1-9]\d*\s+(?:shells?|tasks?|monitors?|agents?)\b)/i
 
-// Kimi Code: status row below the composer shows `[N task(s) running]` / `[N agent(s) running]`,
-// clipped with `…` at narrow widths (e.g. `[1 task ru…`, `[1 agen…`, `[1 t…`).
 const KIMI_BADGE_STATES = [
   'task running',
   'tasks running',
@@ -87,17 +77,12 @@ const KIMI_BADGE_STATES = [
 ] as const
 const KIMI_BADGE_TOKEN_RE = /(\[[1-9]\d*\s+([^\]…]{1,16}))(…|\])/g
 
-// Codex CLI (`unified_exec`): 1 non-empty row above the idle `›` composer; hard-clipped without ellipsis.
 const CODEX_BG_TERMINAL_RE = /^\s*[1-9]\d*\s+background\s+terminals?\s+running(?:\s*·.*|\s*)$/
 
-// Gemini CLI (`ContextSummaryDisplay`): `N Background process(es)` as the last StatusRow item right
-// above the input box — after ` · `, right-aligned after padding, or alone on its own (wrapped) row.
 const GEMINI_BG_PROCESS_RE = /(?:^\s*|\s·\s|\s{2,})[1-9]\d*\s+Background\s+process(?:es)?\s*$/
 const GEMINI_WRAP_FRAGMENT_RE =
   /^\s*(?:·\s*)?(?:[1-9]\d*\s+)?(?:Background(?:\s+process(?:es)?)?|process(?:es)?)\s*$/
 
-// Qwen Code: footer pill (` · 1 shell, 1 local agent`, Ink-clipped `· 1 shel…`/`· 1 mo…`; excludes
-// `N task(s) done` / paused) and LiveAgentPanel running rows (`○︎ … ▶ 5s`, nested `↳ `, selected `▸ `).
 const QWEN_PILL_WORDS = [
   'shell',
   'shells',
@@ -113,11 +98,9 @@ const QWEN_PILL_WORDS = [
 const QWEN_PILL_TOKEN_RE = /((?:^|·)\s*[1-9]\d*\s+([^·…,]{1,12}?))(…|(?=\s*(?:·|,|$|\s{2,})))/gi
 const QWEN_LIVE_AGENT_ROW_RE = /^\s*(?:▸\s+)?(?:[├└│↳]\s*)*○\uFE0E?\s+\S.*\s▶\s*\d/
 
-// OpenCode V2: `↓ N subagent(s) · M shell(s)` on the footer row below the `╹▀▀▀` composer edge.
 const OPENCODE_FOOTER_RE =
   /(?:^|\s)↓\s+[1-9]\d*\s+(?:subagents?|shells?|scripts?|images?|videos?)\b/
 
-// Antigravity CLI (`agy`): active-items tray rows (excluding terminal states) and status-line counts.
 const AGY_TRAY_ROW_RE = /^\s*●\s+(?:Agent\(|Swarm\(|\[\d{2}:\d{2}:\d{2}\]\s+\S.*\brunning\b)/
 const AGY_TERMINAL_STATE_RE =
   /(?:^|[·\s])(?:finished|done|completed|failed|cancelled|canceled|stopped|error)(?=\s*(?:·|$))/i
@@ -134,7 +117,6 @@ const matchBoxTop = (nonEmpty: string[], bottom: number, isBox: boolean): number
       ? BOX_TOP_RE.test(topLine)
       : RULE_TOP_RE.test(topLine) || BLOCK_TOP_RE.test(topLine)
     if (!matched) continue
-    // A composer never contains another horizontal rule; stop so trays between rules stay below.
     if (!isComposerPrompt(nonEmpty[top + 1])) return -1
     return top
   }
@@ -167,7 +149,6 @@ const findComposerRegion = (nonEmpty: string[]): ComposerRegion | null => {
 const firstMatch = (lines: string[], test: (line: string) => boolean): string | null =>
   lines.find((line) => test(line.trimEnd())) ?? null
 
-// Match `<count> <label>` tokens against a whitelist: exact when complete, prefix when clipped by `…`.
 const hasWhitelistedToken = (line: string, tokenRe: RegExp, words: readonly string[]): boolean => {
   for (const match of line.matchAll(tokenRe)) {
     const text = (match[2] ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -194,7 +175,6 @@ const matchClaudeAbove = (above: string[], adjacentAbove: string[]): string | nu
   const first = adjacentAbove.at(-2)?.trimEnd()
   const continuation = adjacentAbove.at(-1)?.trimStart()
   if (first?.trim() && continuation) {
-    // A soft wrap can split a word, while an explicit wrap can start at a word boundary.
     const joined = `${first}${continuation}`
     if (isClaudeWaitingStatus(joined)) return joined
     const joinedAtWord = `${first} ${continuation}`
@@ -273,9 +253,6 @@ const ABOVE_ROWS_BY_BRAND: Record<string, number> = {
   gemini: GEMINI_ABOVE_ROWS,
 }
 
-// Detect live background work (background shells/tasks/subagents) from the persistent chrome rows
-// adjacent to an idle composer. Scrollback above the bounded window is never scanned, and unknown
-// CLIs return null so they are never kept awake by guesswork.
 export const detectBackgroundActivity = (
   viewportText: string,
   capabilities: Pick<PresetCapabilities, 'brand'> | null | undefined

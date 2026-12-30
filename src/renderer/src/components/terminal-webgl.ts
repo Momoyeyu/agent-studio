@@ -48,21 +48,15 @@ const shouldAttemptWebgl = (wkWebView: boolean): boolean =>
 const disposeQuietly = (disposable: { dispose: () => void } | null) => {
   try {
     disposable?.dispose()
-  } catch {
-    // Ignore teardown errors for partially initialized WebGL resources.
-  }
+  } catch {}
 }
 
-// WebglAddon.activate() appends `<canvas>` to `.xterm-screen` before shader compile/link, so a
-// throw there leaves an orphan canvas over the DOM renderer holding an un-released WebGL2 context.
 const removeOrphanWebglCanvases = (host: HTMLDivElement) => {
   for (const canvas of Array.from(host.querySelectorAll?.('.xterm-screen > canvas') ?? [])) {
     try {
       const gl = (canvas as HTMLCanvasElement).getContext?.('webgl2')
       gl?.getExtension('WEBGL_lose_context')?.loseContext()
-    } catch {
-      // Ignore contexts that are already lost or unavailable.
-    }
+    } catch {}
     canvas.remove()
   }
 }
@@ -122,8 +116,6 @@ export const attachWebgl = async <Session extends WebglSessionTarget>(
   if (session.webgl || !session.host.isConnected || refs.sessionsRef.current.get(id) !== session) {
     return
   }
-  // Strictly keep at most 1 live WebGL2 context across the entire app so multi-agent
-  // org trees never approach Chromium's 16-context limit or waste background GPU VRAM.
   if (refs.activeWebglSessionRef.current && refs.activeWebglSessionRef.current !== session) {
     detachWebgl(refs.activeWebglSessionRef.current, refs.activeWebglSessionRef)
   }
@@ -139,7 +131,6 @@ export const attachWebgl = async <Session extends WebglSessionTarget>(
     refs.activeWebglSessionRef.current = session
     onRendererChanged()
   } catch {
-    // Fall back gracefully to xterm's built-in DOM renderer when WebGL2 is unavailable.
     disposeQuietly(lossSub)
     disposeQuietly(addon)
     if (!session.webgl) removeOrphanWebglCanvases(session.host)

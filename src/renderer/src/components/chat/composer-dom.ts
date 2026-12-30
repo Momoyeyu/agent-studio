@@ -66,7 +66,6 @@ export const applyChipDisplay = (chip: HTMLElement, display: ReferenceDisplay): 
   else chip.removeAttribute('data-ref-missing')
 }
 
-/** Refreshes existing chip labels/validity in place. Never touches text nodes or selection. */
 export const refreshChipDisplays = (
   host: HTMLElement,
   resolve: (target: ReferenceTarget) => ReferenceDisplay
@@ -117,17 +116,12 @@ const readLooseElement = (element: Node, out: ComposerSegment[], live = false): 
       continue
     }
     const isBlock = isLineBlock(el)
-    // `<div><br></div>` is how browsers encode an empty line after undo; the separator alone is it.
     if (isBlock && seenContent) out.push({ type: 'text', text: '\n' })
     if (!isEmptyLineBlock(el)) readLooseElement(el, out, live)
     if (isBlock) seenContent = true
   }
 }
 
-/**
- * Serializes a composer host (or a cloned selection fragment) back to canonical segments. The
- * loose-element branch keeps native undo/redo (which can restore `<div>`/`<br>` wrappers) lossless.
- */
 export const readContainerSegments = (container: Node, live = false): ComposerSegment[] => {
   const out: ComposerSegment[] = []
   readLooseElement(container, out, live)
@@ -164,7 +158,6 @@ const needsTrailingSentinel = (host: HTMLElement): boolean => {
   return Boolean(last && last.nodeType === Node.TEXT_NODE && (last as Text).data.endsWith('\n'))
 }
 
-/** Keeps a trailing `<br>` after a final newline so `pre-wrap` renders the empty last line. */
 export const syncTrailingSentinel = (host: HTMLElement): void => {
   for (const node of Array.from(host.childNodes)) {
     if (isSentinel(node)) node.remove()
@@ -230,7 +223,6 @@ export const getHostSelectionRange = (host: HTMLElement): Range | null => {
   return host.contains(range.commonAncestorContainer) ? range : null
 }
 
-/** Inserts segments over `targetRange` (or the live selection) and leaves the caret after them. */
 export const insertSegmentsAtRange = (
   host: HTMLElement,
   segments: readonly ComposerSegment[],
@@ -251,8 +243,6 @@ export const insertSegmentsAtRange = (
   }
   if (!lastNode) return
   range.insertNode(fragment)
-  // Anchor inside the trailing text node (or right after a chip) instead of calling
-  // `host.normalize()`, which merges text nodes and invalidates a child-index boundary.
   const after = doc.createRange()
   if (lastNode.nodeType === Node.TEXT_NODE) {
     after.setStart(lastNode, (lastNode as Text).data.length)
@@ -266,28 +256,31 @@ export const insertSegmentsAtRange = (
   syncTrailingSentinel(host)
 }
 
-/**
- * Locates `needle` inside a single text run of `host`, ignoring chip cushions and provisional voice
- * spans. Staying within one text node guarantees the range can never swallow an `@` chip.
- */
-export const findHostTextRange = (host: HTMLElement, needle: string): Range | null => {
-  if (!needle) return null
-  const walker = host.ownerDocument.createTreeWalker(host)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType !== Node.TEXT_NODE) continue
-    const text = node as Text
-    if (text.parentNode && isVoicePartialElement(text.parentNode)) continue
-    const index = stripCushions(text.data).indexOf(needle)
-    if (index < 0) continue
-    const range = host.ownerDocument.createRange()
-    range.setStart(text, rawOffsetFor(text.data, index))
-    range.setEnd(text, rawOffsetFor(text.data, index + needle.length))
-    return range
-  }
-  return null
+export const committedVoiceRange = (host: HTMLElement, text: string): Range | null => {
+  const caret = getHostSelectionRange(host)
+  if (!caret?.collapsed || !text) return null
+  const run = textRunBeforeCaret(host, caret)
+  if (!run?.node.data.endsWith(text, run.end)) return null
+  const range = host.ownerDocument.createRange()
+  range.setStart(run.node, run.end - text.length)
+  range.setEnd(run.node, run.end)
+  return range
 }
 
-/** Replaces a single-text-node range in place when `execCommand` is unavailable; caret after `text`. */
+export const matchesVoiceRange = (
+  host: HTMLElement,
+  range: Range | null,
+  text: string
+): range is Range => {
+  if (!range || range.startContainer !== range.endContainer) return false
+  const node = range.startContainer
+  return (
+    node.nodeType === Node.TEXT_NODE &&
+    host.contains(node) &&
+    (node as Text).data.slice(range.startOffset, range.endOffset) === text
+  )
+}
+
 export const spliceTextRange = (range: Range, text: string): void => {
   const node = range.startContainer
   if (node.nodeType !== Node.TEXT_NODE || node !== range.endContainer) return
@@ -330,7 +323,6 @@ const textRunBeforeCaret = (
   return null
 }
 
-/** Maps an index in cushion-stripped text back to its raw DOM offset inside the same text node. */
 export const rawOffsetFor = (raw: string, strippedOffset: number): number => {
   let seen = 0
   for (let index = 0; index < raw.length; index += 1) {
@@ -341,10 +333,6 @@ export const rawOffsetFor = (raw: string, strippedOffset: number): number => {
   return raw.length
 }
 
-/**
- * Finds an active `@query` ending at a collapsed caret. Only the current text run is searched, so
- * a chip between `@` and the caret naturally closes the picker.
- */
 export const findHostTrigger = (host: HTMLElement): HostTrigger | null => {
   const selection = getHostSelectionRange(host)
   if (!selection?.collapsed) return null

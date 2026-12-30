@@ -9,8 +9,6 @@ use super::{VoiceError, VoiceManager, VoiceStateEvent, VoiceStatus};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
 
-// Emits `recording` progress (including `cap_reached`) at ~10 Hz and owns off-RT-thread failure
-// handling for stream errors. Reaching the 120 s cap is not a failure.
 pub(super) fn spawn(
     manager: &Arc<VoiceManager>,
     generation: u64,
@@ -27,10 +25,6 @@ pub(super) fn spawn(
     })
 }
 
-// One 100 ms progress tick. Returns `false` once the session left `Recording`.
-// Reads the buffer before taking `emit_lock` so the failure path can join the partial worker
-// without holding it, and snapshots `inner` under `emit_lock` so a tick never emits a partial
-// older than one already emitted by `partial::publish`.
 pub(super) fn tick(
     manager: &VoiceManager,
     generation: u64,
@@ -68,7 +62,7 @@ pub(super) fn tick(
 }
 
 fn fail_recording(manager: &VoiceManager, generation: u64, error: VoiceError) {
-    let recording = {
+    let mut recording = {
         let mut inner = manager.lock_inner();
         let ours = matches!(&inner.phase, Phase::Recording(recording) if recording.generation == generation);
         if !ours {
@@ -79,10 +73,10 @@ fn fail_recording(manager: &VoiceManager, generation: u64, error: VoiceError) {
             _ => return,
         }
     };
-    let mut recording = recording;
     let session_id = recording.session_id.clone();
     let elapsed_ms = recording.elapsed_ms();
-    recording.release();
+    recording.stop_capture();
+    let _emit = manager.lock_emit();
     manager.emit(VoiceStateEvent::idle(
         Some(session_id),
         elapsed_ms,

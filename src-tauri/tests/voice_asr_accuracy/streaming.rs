@@ -1,6 +1,3 @@
-// Live partial transcription against the real bundled SenseVoiceSmall-int8 model. Feeds fixtures
-// and synthetic room noise into `VoiceManager` in 100 ms chunks; opens zero audio devices.
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -20,10 +17,8 @@ use super::synth::{pink_noise, room_noise_cases};
 use super::wav::load_fixture_16k;
 use super::{normalize_for_compare, resolve_harness_env, EN_EXPECTED, ZH_EXPECTED};
 
-const CHUNK_SAMPLES: usize = DEFAULT_SAMPLE_RATE as usize / 10; // 100 ms
+const CHUNK_SAMPLES: usize = DEFAULT_SAMPLE_RATE as usize / 10;
 
-// Pushes `samples` into `CaptureBuffer` in 100 ms chunks from a feeder thread, pausing `pace`
-// between chunks (100 ms = real time) and stopping when the stream handle is dropped.
 struct ChunkedCapture {
     samples: Vec<f32>,
     pace: Duration,
@@ -116,7 +111,6 @@ fn run_live(engine: Arc<SenseVoiceEngine>, samples: Vec<f32>, pace: Duration) ->
     while pushed.load(Ordering::SeqCst) < total && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Let at least three 200 ms partial polls observe the fully fed buffer before stopping.
     std::thread::sleep(Duration::from_millis(700));
     let final_text = manager.stop(&started.session_id).expect("stop").text;
     let partials = partials.lock().expect("partials").clone();
@@ -131,7 +125,6 @@ fn sensevoice_streams_live_partials_before_stop() {
     let Some((_config, fixture_dir)) = resolve_harness_env() else {
         return;
     };
-    // One cold engine for zh (exercises background pre-warm), then reuse it warm for en.
     let engine = Arc::new(SenseVoiceEngine::default());
     for (name, expected) in [("zh.wav", ZH_EXPECTED), ("en.wav", EN_EXPECTED)] {
         let clip = load_fixture_16k(&fixture_dir, name);
@@ -158,8 +151,6 @@ fn sensevoice_streams_live_partials_before_stop() {
         );
     }
 
-    // Leading and trailing -45 dBFS room tone around quiet (-20 dB) speech, fed at 4x real time:
-    // the room tone must not emit partials, and speech must still stream and finish non-empty.
     let mut padded = pink_noise(32_000, -45.0);
     let zh_quiet: Vec<f32> = load_fixture_16k(&fixture_dir, "zh.wav")
         .into_iter()
@@ -186,7 +177,6 @@ fn sensevoice_streams_zero_partials_for_room_noise() {
         return;
     }
     let engine = Arc::new(SenseVoiceEngine::default());
-    // Silence plus the loudest white/pink/hum cases over both QA repro durations (3 s and 14 s).
     let cases: Vec<(String, Vec<f32>)> = room_noise_cases()
         .into_iter()
         .filter(|(name, _)| {
@@ -221,7 +211,6 @@ fn partial_decode_latency_scales_with_buffer_length() {
     speech.extend_from_slice(&load_fixture_16k(&fixture_dir, "en.wav"));
     speech.extend_from_slice(&[0.0_f32; 4_800]);
 
-    // Time-to-first-partial cost with and without `start()`'s background pre-warm.
     let cold = SenseVoiceEngine::default();
     let t0 = Instant::now();
     cold.try_transcribe(&config, &speech[..rate])
@@ -249,7 +238,6 @@ fn partial_decode_latency_scales_with_buffer_length() {
             .expect("try_transcribe")
             .expect("not busy");
         let decode_ms = started.elapsed().as_millis() as u64;
-        // Mirrors `voice::partial::next_interval`: clamp(2 * decode, 700 ms, 5 s).
         let interval_ms = (decode_ms * 2).clamp(700, 5_000);
         let duty_pct = decode_ms * 100 / (decode_ms + interval_ms).max(1);
         println!(
@@ -263,10 +251,6 @@ fn partial_decode_latency_scales_with_buffer_length() {
     }
 }
 
-// Regression test for #2: feeding >120 s of speech must latch `cap_reached` on live events and on
-// the returned transcript, surface no error, join any in-flight partial decode, and still
-// transcribe the full ~120 s captured buffer instead of discarding it. Feeds concatenated pinned
-// clips in memory at ~100x real time; opens zero audio devices and sleeps no 120 s of wall time.
 #[test]
 fn recording_past_the_120s_cap_still_transcribes_the_captured_buffer() {
     let Some((_config, fixture_dir)) = resolve_harness_env() else {
@@ -311,7 +295,6 @@ fn recording_past_the_120s_cap_still_transcribes_the_captured_buffer() {
     }
     let fed = pushed.load(Ordering::SeqCst);
     assert!(fed >= target_samples, "feeder stalled at {fed} samples");
-    // Let the 100 ms ticker observe the cap before the renderer would auto-stop.
     std::thread::sleep(Duration::from_millis(250));
 
     let t_stop = Instant::now();

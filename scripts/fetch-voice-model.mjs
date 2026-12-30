@@ -1,16 +1,5 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
-// Fetches the pinned offline-voice-input artifacts into the gitignored .voice-model/ cache:
-//   - SenseVoiceSmall sherpa-onnx int8 model + tokens + MODEL_LICENSE.md (Hugging Face)
-//   - Silero VAD v5 ONNX model + SILERO_VAD_LICENSE.md (Hugging Face)
-//   - sherpa-onnx v2.0.4 prebuilt archives per target (GitHub release)
-// Everything is pinned by revision/URL + byte size + SHA-256. Downloads are idempotent (a
-// cache hit with a matching SHA-256 skips the network) and any mismatch fails loudly.
-//
-// The macOS static archive embeds 2172 "/Users/runner/work/..." build paths that survive
-// strip and would trip package-tauri.mjs's forbidden-needle scan of the final binary, so the
-// .a files are patched with a byte-length-preserving replacement and repacked. Point cargo at
-// the result with: export "$(node scripts/fetch-voice-model.mjs --print-env)"
 import { createHash } from 'node:crypto'
 import {
   copyFileSync,
@@ -30,7 +19,6 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-// Pinned Hugging Face revisions (commit hashes), never moving refs like "main".
 const HF_SOURCES = {
   weights: {
     repo: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
@@ -111,8 +99,6 @@ export const SHERPA_ARCHIVES = [
   },
 ]
 
-// DLLs the Windows build links at runtime; sherpa-onnx-cxx-api.dll is deliberately excluded
-// (Rust links the C API only).
 export const WINDOWS_VOICE_DLLS = [
   {
     name: 'onnxruntime.dll',
@@ -131,7 +117,6 @@ export const WINDOWS_VOICE_DLLS = [
   },
 ]
 
-// Byte-length-preserving path rewrite for the macOS static libs (both are exactly 19 bytes).
 export const PATCH_FROM = '/Users/runner/work/'
 export const PATCH_TO = '/build/sherpa-onnx/'
 const FORBIDDEN_NEEDLE = '/Users/'
@@ -192,8 +177,6 @@ const walkFiles = (root) => {
   return files
 }
 
-// Rewrites PATCH_FROM -> PATCH_TO in every file under root, then asserts no forbidden
-// needle remains anywhere in the tree. Returns replacement statistics.
 export const patchTreePaths = (
   root,
   { from = PATCH_FROM, to = PATCH_TO, forbid = FORBIDDEN_NEEDLE } = {}
@@ -231,7 +214,6 @@ const repackArchive = (sourceDir, stem, outPath) => {
   renameSync(tmp, outPath)
 }
 
-// Extracts a patched archive into a scratch dir and proves it is clean.
 export const verifyPatchedArchive = (patchedPath, scratchDir) => {
   rmSync(scratchDir, { recursive: true, force: true })
   extractArchive(patchedPath, scratchDir)

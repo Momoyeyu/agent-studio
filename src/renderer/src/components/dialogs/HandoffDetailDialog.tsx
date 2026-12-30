@@ -35,9 +35,7 @@ export const HandoffDetailDialog = ({
 }: {
   nodeName: string
   handoff: NodeHandoffState
-  /** True while a return confirmation for this node is open or running. */
   returnBusy: boolean
-  /** Changes after each return attempt settles. */
   refreshKey: unknown
   onClose: () => void
   onRetry: () => Promise<void>

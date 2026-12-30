@@ -26,9 +26,7 @@ afterEach(() => {
   for (const db of dbs.splice(0)) {
     try {
       db.close()
-    } catch {
-      // Already closed by the test.
-    }
+    } catch {}
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -164,10 +162,8 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
       stopped = true
     })
 
-    // New launches during shutdown are rejected immediately.
     await expect(pty.start(root.id)).rejects.toThrow('Kernel is shutting down')
 
-    // Release both in-flight starts after stopAll began; stopAll must wait for them and kill the orphan.
     envGate.resolve({})
     spawnGate.resolve(lateProc.proc)
     await Promise.all([startRoot, startWorker, stopAll])
@@ -175,11 +171,9 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
     expect(stopped).toBe(true)
     expect(supervisor.killOrphan).toHaveBeenCalledWith(lateProc.proc)
     expect(pty.liveNodes.size).toBe(0)
-    // Not-yet-live nodes must not be marked 'stopped'/'exited' or boot crash recovery skips them.
     expect(db.getNode(root.id)?.status).toBe('starting')
     expect(db.getNode(worker.id)?.status).toBe('starting')
 
-    // Simulate late callbacks firing after db.close(): must not throw "database is not open".
     pty.lifecycle.markClosed()
     db.close()
     expect(() => pty.readiness.setStatus(root.id, 'running')).not.toThrow()
@@ -203,7 +197,6 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
     expect(pty.isLive(root.id)).toBe(true)
     expect(liveProc.exitCallbacks).toHaveLength(1)
 
-    // Graceful stop times out waiting for exitPromise, so stopAll resolves before onExit fires.
     await pty.stopAll({ graceful: true, waitMs: 5 })
     expect(db.getNode(root.id)?.status).toBe('stopped')
 
@@ -228,7 +221,6 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
       dbPath,
       masterToken: 'unit-master-token',
       autoRestore: false,
-      // PTY spawn is stubbed below; skip host CLI install probing so CI needs no real CLIs.
       cliAvailability: new CliAvailability({
         getUserPath: async () => '',
         probeExecutable: () => '/fake/cli',
@@ -255,7 +247,6 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
     const workerId = kernel.db.listNodes('t-1').find((n) => n.name === 'worker-c')!.id
 
     const shuttingDown = kernel.shutdown()
-    // While stopAll is still draining the in-flight spawn, RPC intake is already closed.
     await expect(fetch(`${kernel.server.url}/health`)).rejects.toThrow()
     spawnGate.resolve(lateProc.proc)
     await recruiting
@@ -284,7 +275,6 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
       dbPath,
       masterToken: 'unit-master-token',
       autoRestore: false,
-      // PTY spawn is stubbed below; skip host CLI install probing so CI needs no real CLIs.
       cliAvailability: new CliAvailability({
         getUserPath: async () => '',
         probeExecutable: () => '/fake/cli',
@@ -300,7 +290,6 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
     expect(kernel.pty.isLive('n-root')).toBe(true)
 
     const shuttingDown = kernel.shutdown()
-    // Process exits (e.g. SIGHUP from terminal teardown) after the snapshot but before stop() finishes.
     for (const cb of liveProc.exitCallbacks) cb({ exitCode: 0, signal: 1 })
     stopGate.resolve()
     await shuttingDown
@@ -356,7 +345,6 @@ describe('PtyReadinessMonitor lifecycle guards', () => {
     )
     const updateSpy = vi.spyOn(db, 'updateNode')
 
-    // Stale entry (no longer the current liveNode) is ignored before any DB write or timer.
     monitor.noteOutput(root.id, { ...liveNode } as LiveNode, 'stale chunk')
     expect(updateSpy).not.toHaveBeenCalled()
     expect(liveNode.activeCheckTimer).toBeNull()

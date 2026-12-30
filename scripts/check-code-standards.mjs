@@ -14,9 +14,6 @@ const AREAS = ['shared', 'kernel', 'cli', 'renderer', 'ui']
 const CODE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/
 const HYGIENE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|css)$/
 
-// Ratchet ceiling for files already above 400 lines. Lower entries as files are split;
-// raise only deliberately via `node scripts/check-code-standards.mjs --update-baseline`.
-// BASELINE_START
 const FILE_LINE_BASELINE = {
   'src/kernel/db.ts': 764,
   'src/kernel/input-writer.ts': 577,
@@ -24,7 +21,6 @@ const FILE_LINE_BASELINE = {
   'src/kernel/pty-manager.ts': 593,
   'src/kernel/service.ts': 790,
 }
-// BASELINE_END
 
 const toPosix = (p) => p.split(sep).join('/')
 const relPath = (abs) => toPosix(relative(REPO_ROOT, abs))
@@ -220,8 +216,6 @@ const buildGraph = (codeFiles, errors) => {
   const modules = new Map()
   for (const file of codeFiles) modules.set(file, { allOut: new Set(), runtimeOut: new Set() })
 
-  // Transitional: api.ts keeps window.agentStudio only while the legacy Electron bridge file
-  // exists; once it is deleted, the ban covers every file under src/ with no exceptions.
   const allowLegacyApiGlobal = existsSync(LEGACY_ELECTRON_BRIDGE)
   for (const file of codeFiles) {
     const rel = relPath(file)
@@ -269,7 +263,6 @@ const buildGraph = (codeFiles, errors) => {
 }
 
 const TAURI_COMMANDS_FILE = join(REPO_ROOT, 'src-tauri', 'src', 'commands.rs')
-// Non-blocking state read, never stops or joins a capture; every other host_voice_* command must be async.
 const SYNC_VOICE_COMMANDS = new Set(['host_voice_get_state'])
 
 const checkVoiceCommands = (errors) => {

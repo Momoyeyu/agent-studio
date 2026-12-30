@@ -171,7 +171,6 @@ describe('IME helper textarea synchronization timing', () => {
       expect(textarea.value).toBe(' 0.2')
       expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4])
 
-      // Whitespace clears surrounding context.
       handle.onTerminalData(' ')
       expect(textarea.value).toBe('')
       expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([0, 0])
@@ -191,11 +190,9 @@ describe('IME helper textarea synchronization timing', () => {
       handle.onTerminalData('0')
       expect(textarea.value).toBe(' 0')
 
-      // Simulate macOS IME direct insertText(".") at the caret (no composition events).
       textarea.dispatchEvent(new Event('beforeinput'))
       textarea.value = ' 0.'
       textarea.setSelectionRange(3, 3)
-      // xterm's capture input listener fires onData synchronously before our own input listener.
       handle.onTerminalData('.')
       expect(textarea.value).toBe(' 0.')
       textarea.dispatchEvent(new Event('input'))
@@ -221,7 +218,6 @@ describe('IME helper textarea synchronization timing', () => {
       expect(textarea.value).toBe('')
       handle.reset()
 
-      // Browser commits candidate "1" at compositionend; xterm reads it in a setTimeout(0).
       textarea.value = '1'
       textarea.setSelectionRange(1, 1)
       textarea.dispatchEvent(new Event('compositionend'))
@@ -230,7 +226,6 @@ describe('IME helper textarea synchronization timing', () => {
       expect(textarea.value).toBe(' 1')
       expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([2, 2])
 
-      // Chinese candidate keeps the Chinese character so following `。` stays full-width.
       textarea.dispatchEvent(new Event('compositionstart'))
       textarea.value = ' 1好'
       textarea.setSelectionRange(3, 3)
@@ -290,7 +285,6 @@ describe('IME mirror across Tauri host platforms', () => {
       handle.onTerminalData('0')
       expect(textarea.value).toBe(' 0')
 
-      // SCIM reads trailing " 0" via NSTextInputClient and commits half-width "." directly.
       const firstDot = dispatchDirectInsert(textarea, '.', ' 0.')
       handle.onTerminalData('.')
       expect(firstDot.defaultPrevented).toBe(false)
@@ -307,7 +301,6 @@ describe('IME mirror across Tauri host platforms', () => {
       expect(textarea.value).toBe(' 0.4.1')
       expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([6, 6])
 
-      // After a Chinese character, SCIM commits full-width "。" — also never canceled or re-sent.
       handle.onTerminalData(' ')
       handle.onTerminalData('好')
       expect(textarea.value).toBe(' 好')
@@ -328,19 +321,16 @@ describe('IME mirror across Tauri host platforms', () => {
       handle.onTerminalData('0')
       expect(textarea.value).toBe(' 0')
 
-      // A 229 keydown marks IME input pending: focus must not clobber the IME-owned textarea.
       dispatchKeydown(textarea, { key: 'Process', keyCode: 229 })
       textarea.value = ' 0n'
       textarea.dispatchEvent(new Event('focus'))
       await vi.advanceTimersByTimeAsync(0)
       expect(textarea.value).toBe(' 0n')
-      // Without terminal data, the 60ms settle fallback schedules a deferred restore of the context.
       await vi.advanceTimersByTimeAsync(59)
       expect(textarea.value).toBe(' 0n')
       await vi.advanceTimersByTimeAsync(2)
       expect(textarea.value).toBe(' 0')
 
-      // Two back-to-back compositions with no idle gap between them; xterm emits only at commit.
       dispatchKeydown(textarea, { key: 'Process', keyCode: 229, isComposing: true })
       textarea.dispatchEvent(new Event('compositionstart'))
       textarea.value = ' 0ni'
@@ -363,7 +353,6 @@ describe('IME mirror across Tauri host platforms', () => {
       expect(textarea.value).toBe(' 0你好')
       expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4])
 
-      // Non-BMP candidate keeps the full surrogate pair with the caret after it; Backspace erases it whole.
       handle.onTerminalData(' ')
       expect(textarea.value).toBe('')
       textarea.dispatchEvent(new Event('compositionstart'))

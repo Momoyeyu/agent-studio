@@ -11,10 +11,6 @@ import {
 } from '../shared/session-history.ts'
 import type { AgentNode } from '../shared/types.ts'
 
-/**
- * Predecessor launch fields that a one-step return restores. A custom startup command can embed
- * credentials, so it is never stored: such predecessors stay history-only (`custom_command`).
- */
 export interface HandoffSourceLaunch {
   preset_id: string
   model: string | null
@@ -180,7 +176,6 @@ export const insertHandoffLink = (db: DatabaseSync, link: NewHandoffLink, now = 
   )
 }
 
-/** Settles a handoff that is still switching; a settled outcome never changes again. */
 export const settleHandoffLink = (
   db: DatabaseSync,
   segmentId: string,
@@ -267,7 +262,6 @@ const toHistoryEntry = (row: Record<string, unknown>): SessionHistoryEntry => ({
   session_id: stringOrNull(row.session_id),
   cwd: String(row.cwd),
   from_preset_id: stringOrNull(row.from_preset_id),
-  // Legacy notes may embed a raw custom startup command; linked rows store credential-free labels.
   note: typeof row.note === 'string' && row.l_outcome ? row.note : null,
   started_at: Number(row.started_at),
   ended_at: row.ended_at === null ? null : Number(row.ended_at),
@@ -283,8 +277,6 @@ export const clampHistoryLimit = (limit: number | null | undefined): number => {
   return Math.min(SESSION_HISTORY_MAX_LIMIT, Math.max(1, Math.floor(limit)))
 }
 
-// Keyset page over idx_node_session_segments(node_id, seq); links join by primary key and by the
-// partial returned-segment index, so a page never scans the whole history.
 export const SESSION_HISTORY_PAGE_SQL = `
   SELECT s.id, s.seq, s.kind, s.preset_id, s.base_preset_id, s.session_id, s.cwd, s.from_preset_id,
          s.note, s.started_at, s.ended_at,

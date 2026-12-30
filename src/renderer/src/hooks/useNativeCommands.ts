@@ -5,10 +5,6 @@ import { formatNativeCommandError } from '../native-controls-view.ts'
 
 export type NativeCatalogLoad = 'initial' | 'refresh' | 'observe'
 
-/**
- * A node's native catalog. `refresh` re-reads the trusted CLI help; `observe` is the explicit live
- * palette read that briefly types into the CLI. Responses from a superseded load are dropped.
- */
 export const useNativeCatalog = (taskId: string, nodeId: string) => {
   const [catalog, setCatalog] = useState<NativeCatalog | null>(null)
   const [loading, setLoading] = useState<NativeCatalogLoad | null>('initial')
@@ -52,7 +48,6 @@ export const useNativeCatalog = (taskId: string, nodeId: string) => {
   return { catalog, loading, error, observed, load }
 }
 
-/** One native command at a time; the result is whatever the kernel observed, never retried. */
 export const useNativeCommandSender = (taskId: string, nodeId: string) => {
   const [result, setResult] = useState<NativeCommandResult | null>(null)
   const [sending, setSending] = useState(false)

@@ -36,15 +36,10 @@ const runProbe = (
     exec(file, args, { ...options, timeout: SHELL_PROBE_TIMEOUT_MS }, (error) => {
       if (!error) return resolve('found')
       const err = error as { code?: unknown; killed?: boolean }
-      // Only a real non-zero shell exit means "not found"; ENOENT (missing cwd/shell) and timeouts
-      // are unknown so a bad cwd or slow rc file fails open instead of blocking a valid CLI.
       resolve(typeof err.code === 'number' && !err.killed ? 'missing' : 'unknown')
     })
   })
 
-// Mirrors `createShellLaunch` (`presets.ts`): bash/zsh/ksh read login profiles (`~/.zprofile`,
-// `~/.bash_profile`) only with `-l`, so probe `-lic` and `-ic` in parallel. Returns true if either
-// resolves the token, false only when every probe exits non-zero, and null otherwise (fail-open).
 export const resolveInLoginShell = async (
   token: string,
   env: NodeJS.ProcessEnv,

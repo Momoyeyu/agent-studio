@@ -74,7 +74,6 @@ export interface LaunchConfigInit {
   model?: string
   startupCommand?: string
   sessionId?: string
-  /** Effort and swarm shown for a preset before any edit (inherited or current values). */
   nativeFor?: (presetId: string) => NativeLaunchDraft
 }
 
@@ -156,7 +155,6 @@ export const LaunchConfigFields = ({
 }: {
   presets: CommandPreset[]
   config: LaunchConfig
-  /** A same-CLI node catalog that may list verified effort values. */
   catalog?: NativeCatalog | null
   cliLabel?: string
   sessionLabel?: string
@@ -240,7 +238,6 @@ export const LaunchConfigFields = ({
   )
 }
 
-/** Shared launch config block (CLI / mode / model / session + collapsible custom startup command). */
 export const LaunchConfigWithAdvanced = ({
   presets,
   config,

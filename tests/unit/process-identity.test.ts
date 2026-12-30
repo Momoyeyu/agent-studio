@@ -20,7 +20,6 @@ describe('isSameProcessIdentity platform rules', () => {
     }
     expect(isSameProcessIdentity(expected, drifted, 'darwin')).toBe(false)
     expect(isSameProcessIdentity(expected, drifted, 'win32')).toBe(false)
-    // Linux ps lstart shifts with wall-clock steps, so a matching executable stays fail-closed.
     expect(isSameProcessIdentity(expected, drifted, 'linux')).toBe(true)
     const within = {
       startedAtMs: expected.startedAtMs + PROCESS_START_TOLERANCE_MS,
@@ -54,7 +53,6 @@ describe('live probeProcessIdentity', () => {
   it.skipIf(process.platform !== 'win32')(
     'resolves this process start time and executable via Win32_Process on Windows',
     () => {
-      // Warm cold PowerShell/CIM startup once on loaded CI runners before asserting.
       probeProcessIdentity(process.pid)
       const probed = probeProcessIdentity(process.pid)
       const self = currentProcessIdentity()

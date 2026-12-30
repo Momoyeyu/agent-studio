@@ -11,7 +11,6 @@ interface JsonDelta {
   error: boolean
 }
 
-/** Reads content and finish_reason from an OpenAI-shaped chunk; reasoning fields are never returned. */
 const extractJsonDelta = (value: unknown): JsonDelta => {
   if (!value || typeof value !== 'object') return { content: '', error: true }
   const record = value as Record<string, unknown>
@@ -91,8 +90,6 @@ export const readCompletionBody = async (
   let pending = ''
   let full = ''
   for await (const chunk of responseTextChunks(response, signal)) {
-    // Retain a JSON fallback for providers with generic Content-Type, but
-    // release it as soon as SSE has been identified.
     if (!state.sawDataLine) full += chunk
     if (json) continue
     const lines = (pending + chunk).split(/\r?\n/)
@@ -108,7 +105,6 @@ export const readCompletionBody = async (
   if (!state.done && pending) consumeSseLine(pending, state, onActivity)
   if (state.streamError) return { ok: false }
   if (state.sawDataLine) {
-    // EOF with neither [DONE] nor finish_reason is a mid-stream disconnect, not a completion.
     if (!state.done && !state.finishReason) return { ok: false }
     return { ok: true, body: toBody(state.content, state.finishReason) }
   }

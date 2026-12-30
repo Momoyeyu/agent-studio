@@ -26,12 +26,6 @@ export interface SafeTranscriptFile {
   stat: Stats
 }
 
-/**
- * A session id is interpolated into transcript paths and globs, and agents can supply one through
- * `studio handoff/switch --session-id`. Only a single plain path token may reach the locators:
- * separators (either platform), `..`, glob syntax, drive or stream colons and control characters
- * could otherwise resolve another session's transcript inside an allowed CLI root.
- */
 export const isPathSafeSessionId = (sessionId: string): boolean =>
   sessionId.length <= 256 &&
   !sessionId.includes('..') &&
@@ -52,8 +46,6 @@ export const openSafeTranscriptStat = (
     return null
   }
   if (isQwenSidecar(filePath)) return null
-  // A Windows profile or AppData directory may contain the more specific CLI home.
-  // Resolve against the closest enclosing root so a link cannot fall back to an ancestor.
   let owner: string | undefined
   for (const root of allowedRoots) {
     if (owner && root.length <= owner.length) continue

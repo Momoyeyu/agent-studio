@@ -58,8 +58,6 @@ export const useReportsPanelResize = ({
         )
         if (next.mode === 'overlay' && mode === 'docked') {
           mode = 'overlay'
-          // Undo intermediate docked widths from this drag so the overlay spacer matches the
-          // pre-drag docked slot and the terminal never stays squeezed or jumps on exit.
           setDockedWidth(startDockedWidth)
           setOverlayOpen(true)
         }

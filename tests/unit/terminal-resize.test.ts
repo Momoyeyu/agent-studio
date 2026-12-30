@@ -135,7 +135,6 @@ describe('syncTerminalSize', () => {
   })
 
   it('proposes and applies Stage dimensions under visibility:hidden while skipping display:none', () => {
-    // Chat view keeps layout (clientWidth/clientHeight > 0) with visibility:hidden.
     const chatHidden = createHarness(1440, 820)
     expect(proposeTerminalSize({ container: chatHidden.container, fit: chatHidden.fit })).toEqual({
       cols: expectedCols(1440),
@@ -148,7 +147,6 @@ describe('syncTerminalSize', () => {
       { cols: expectedCols(1440), rows: expectedRows(820), force: false },
     ])
 
-    // display:none removes layout (zero client size) and must still be skipped safely.
     const noneHidden = createHarness(0, 0)
     expect(proposeTerminalSize({ container: noneHidden.container, fit: noneHidden.fit })).toBeNull()
     noneHidden.sync.run()
@@ -226,9 +224,7 @@ describe('createTerminalResizeSync', () => {
     expect(h.term.cols).toBe(fullCols)
     expect(h.resizeEvents).toEqual([{ cols: fullCols, rows: fullRows, force: false }])
 
-    while (h.stepFrame()) {
-      // exhaust paint-settle retries while xterm's idle callback is delayed
-    }
+    while (h.stepFrame()) {}
     expect(h.resizeEvents).toHaveLength(1)
 
     h.container.clientWidth = 1384
@@ -292,8 +288,6 @@ describe('createTerminalResizeSync', () => {
     expect(h.stepFrame()).toBe(true)
     expect(h.resizeEvents).toEqual([{ cols: fullCols, rows: fullRows, force: false }])
 
-    // Node restarts while the terminal is hidden in Chat view: snapshot restores the PTY's
-    // default 120x32 grid, and the forced sync runs while the container has zero size.
     h.container.clientWidth = 0
     h.term.cols = 120
     h.term.rows = 32
@@ -302,7 +296,6 @@ describe('createTerminalResizeSync', () => {
     expect(h.stepFrame()).toBe(false)
     expect(h.resizeEvents).toHaveLength(1)
 
-    // Returning to Terminal must still deliver the preserved forced sync to the kernel.
     h.container.clientWidth = 1384
     h.sync.schedule()
     expect(h.stepFrame()).toBe(true)
@@ -317,9 +310,7 @@ describe('createTerminalResizeSync', () => {
     const h = createHarness(1200, 700)
     h.setCellsMeasured(false)
     h.sync.schedule(true)
-    while (h.stepFrame()) {
-      // exhaust retries while unmeasurable
-    }
+    while (h.stepFrame()) {}
     expect(h.resizeEvents).toEqual([])
 
     h.setCellsMeasured(true)

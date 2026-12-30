@@ -34,8 +34,6 @@ interface ExplicitModelLock {
 const fileByteSize = (file: string | null, stat: ReturnType<typeof statOrNull>): number =>
   file && !file.endsWith('.json') ? (stat?.size ?? 0) : 0
 
-// A transcript record only supersedes a confirmed `/model` switch once it was written after that
-// switch. Timestamp is authoritative when present; byte offset covers records without timestamps.
 const isRecordStaleForLock = (
   record: TranscriptModelRecord,
   lock: ExplicitModelLock,
@@ -51,7 +49,6 @@ const isRecordStaleForLock = (
   return fileMtimeMs < lock.switchedAt - STALE_RECORD_TOLERANCE_MS
 }
 
-// Scan each completed output line once so overlapping repaints never re-arm a released lock.
 const createModelOutputScanner = (
   input: SessionCaptureInput,
   brand: string,
@@ -69,7 +66,6 @@ const createModelOutputScanner = (
     const raw = readCaptureOutput(input, scannedOffset, totalLength)
     if (!raw) return
     if (totalLength !== undefined) {
-      // A trimmed, unread gap can leave a previous partial line or escape disconnected.
       if (totalLength - raw.length > scannedOffset) {
         pendingRawTail = ''
         pendingLine = ''
@@ -159,8 +155,6 @@ const createExplicitModelLock = (deps: ProbeDeps) => {
     arm(model, switchedAt, confirmed)
   }
 
-  // Returns the canonical model to keep when the lock stays authoritative, or null when the
-  // transcript record is fresh and should take over.
   const guardRecord = (
     record: TranscriptModelRecord,
     file: string,
@@ -192,8 +186,6 @@ const createExplicitModelLock = (deps: ProbeDeps) => {
   }
 }
 
-// Ignore out-of-order historical confirmations re-emitted by TUI repaints/resizes unless the
-// user just submitted `/model` again to switch back.
 const createSwitchHistoryGuard = (input: SessionCaptureInput) => {
   let keys: string[] = []
   return {
@@ -228,7 +220,6 @@ const createTranscriptFileResolver = (
     },
     resolve: (boundStat: ReturnType<typeof statOrNull>) => {
       const { captured, boundFile } = binding
-      // Qwen binds sessions/<pid>.json first; sample the session's chats/*.jsonl for the model.
       const usableBound =
         boundFile && !(setup.brand === 'qwen' && isQwenSidecarOrRegistry(boundFile))
           ? boundFile
@@ -269,8 +260,6 @@ export const createBoundModelProbe = (
 
   const reportModel = (model: string, meta?: DetectedModelMeta) => {
     if (!input.onModelDetected || !binding.captured) return
-    // A confirmed `/model` still reports when the session already ran that model, so a drifted
-    // `node.model` can catch up with the user's explicit choice.
     if (!meta?.confirmed && lastReported && catalog.isEquivalent(lastReported, model)) return
     lastReported = model
     input.onModelDetected(model, meta)
@@ -328,14 +317,10 @@ export const createBoundModelProbe = (
   }
 
   const scanner = createModelOutputScanner(input, setup.brand, (raw, explicit) => {
-    // Passive `model:` status lines must not override a confirmed switch before the transcript
-    // catches up (e.g. a stale TUI header repaint).
     if (!explicit && lock.isActive()) return
     const resolved = catalog.resolve(raw)
     if (explicit && history.isHistoricalRepaint(`explicit:${resolved.toLowerCase()}`)) return
     const confirmed = confirmModelRequest(resolved, { explicit })
-    // A passive footer repeating the reported model is not a switch; locking on it would block the
-    // next real footer change. It may still confirm an explicit `/model <same>`.
     const isRepeat = lastReported !== null && catalog.isEquivalent(lastReported, resolved)
     if (!explicit && !confirmed && isRepeat) return
     lock.arm(resolved, Date.now(), confirmed)

@@ -7,18 +7,12 @@ export interface BootRetrySnapshot {
 }
 
 export interface BootRetryController {
-  /** Referentially stable between state changes so React `useSyncExternalStore` never loops. */
   readonly getSnapshot: () => BootRetrySnapshot
   readonly subscribe: (listener: () => void) => Unsubscribe
   readonly retry: () => Promise<void>
   readonly dispose: () => void
 }
 
-/**
- * Drives the in-app Retry action on a terminal kernel boot error: ignores re-entrant clicks while a
- * retry is in flight, replaces the displayed error when a retry fails again, and hands the recovered
- * runtime to `onRecovered` on success.
- */
 export const createBootRetryController = <T>({
   initialError,
   recover,
@@ -54,7 +48,6 @@ export const createBootRetryController = <T>({
         publish({ error: parseKernelBootError(err), isRetrying: false })
         return
       }
-      // Stay in the loading state: `onRecovered` immediately replaces this error view with the app.
       if (!disposed) onRecovered(result)
     },
     dispose: () => {

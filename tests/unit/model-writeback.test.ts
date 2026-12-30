@@ -57,7 +57,6 @@ interface HarnessOptions {
   brand: Brand
   model: string | null
   startupCommand?: string | null
-  /** `null` starts with an empty transcript so no session model has been reported yet. */
   sessionModel: string | null
   claudeSettings?: Record<string, unknown>
 }
@@ -260,13 +259,11 @@ describe('confirmed /model write-back', () => {
         detected_model_source: 'session',
       })
 
-      // Confirming the model the session already runs still updates the drifted launch authority.
       vi.setSystemTime(h.t0 + 1000)
       h.submit('/model beta-model')
       h.emit('⏺ Set model to beta-model and saved as your default for new sessions\r\n')
       expect(h.node()).toMatchObject({ model: 'beta-model', detected_model: 'beta-model' })
 
-      // The consumed request does not let a later repaint of another switch overwrite it.
       h.emit('⏺ Set model to gamma-model\r\n')
       expect(h.node()).toMatchObject({ model: 'beta-model', detected_model: 'gamma-model' })
     } finally {
@@ -368,20 +365,17 @@ describe('confirmed /model write-back', () => {
       h.entry.sessionCapture?.flushNow()
       expect(h.node()).toMatchObject({ model: 'gpt-a', detected_model: 'gpt-old' })
 
-      // Rejected: the footer keeps reporting the old session model, which must not become intent.
       vi.setSystemTime(h.t0 + 1000)
       h.submit('/model gpt-missing')
       h.emit("Model 'gpt-missing' is unavailable. Use /model to see available models.\n")
       h.emit('  model: gpt-old\n')
       expect(h.node()).toMatchObject({ model: 'gpt-a', detected_model: 'gpt-old' })
 
-      // Flag-only effort change keeps the model untouched.
       vi.setSystemTime(h.t0 + 20_000)
       h.submit('/model --reasoning=high')
       h.emit('  model: gpt-old\n')
       expect(h.node().model).toBe('gpt-a')
 
-      // Accepted inline switch confirmed by the post-command footer.
       vi.setSystemTime(h.t0 + 40_000)
       h.submit('/model gpt-new --reasoning=xhigh')
       h.emit('  model: gpt-new\n')
@@ -444,7 +438,6 @@ describe('confirmed /model write-back', () => {
     try {
       h.entry.sessionCapture?.flushNow()
       vi.setSystemTime(h.t0 + 1000)
-      // A passive assistant record does not prove which version `/model opus` resolved to.
       h.submit('/model opus')
       h.appendRecord(
         {

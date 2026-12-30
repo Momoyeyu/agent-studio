@@ -42,21 +42,17 @@ describe('rich composer IME anti-flicker source contracts', () => {
   const imeSource = readSource('../../src/renderer/src/components/chat/use-composer-ime.ts')
 
   it('never mutates the DOM between compositionstart and compositionend', () => {
-    // Mid-composition `onInput` only reads the wire and publishes it.
     expect(handlersSource).toMatch(
       /if \(deps\.composingRef\.current\) \{\s*deps\.publishWire\(deps\.readWire\(\)\)\s*return\s*\}/
     )
-    // Both DOM-writing layout effects bail out while composing; a node switch clears the flag first.
     const composingGuards = hookSource.match(/composingRef\.current\) return/g) ?? []
     expect(composingGuards.length).toBeGreaterThanOrEqual(2)
     expect(hookSource).toMatch(
       /if \(nodeId !== renderedNodeRef\.current\) resetComposition\(\)\s*if \(composingRef\.current\) return/
     )
     expect(imeSource).toMatch(/if \(!editable\) resetComposition\(\)/)
-    // The picker stays closed while composing.
     const pickerSource = readSource('../../src/renderer/src/components/chat/use-mention-picker.ts')
     expect(pickerSource).toContain('if (!host || !editable || composingRef.current)')
-    // Reconciliation happens on compositionend.
     expect(handlersSource).toContain('deps.composingRef.current = false')
     expect(handlersSource).toContain('deps.refreshDisplays(host)')
   })
@@ -66,7 +62,6 @@ describe('rich composer IME anti-flicker source contracts', () => {
     expect(editorSource).toContain('contentEditable={editable}')
     expect(editorSource).toContain('suppressContentEditableWarning')
     expect(editorSource).toContain('data-composer-host=""')
-    // Self-closing host tag: React never reconciles children inside the editable surface.
     expect(editorSource).toMatch(/data-composer-host=""[\s\S]{0,600}?\/>/)
   })
 

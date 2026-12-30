@@ -2,10 +2,6 @@ import type { DatabaseSync } from 'node:sqlite'
 
 let savepointSeq = 0
 
-/**
- * Runs `fn` atomically. At top level it opens an IMMEDIATE transaction; nested inside another
- * transaction it uses a savepoint, so composed state transitions commit or roll back as one unit.
- */
 export const runAtomic = <T>(db: DatabaseSync, fn: () => T): T => {
   if (!db.isTransaction) {
     db.exec('BEGIN IMMEDIATE')

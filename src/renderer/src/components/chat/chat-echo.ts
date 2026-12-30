@@ -116,7 +116,6 @@ export const reconcileChatEchoes = (
       if (!isEchoTimestampMatch(echo.sent_at, item.created_at, now)) continue
       if (isEchoTextMatch(echo.text, item.text, item.truncated === true)) candidates.push(index)
     }
-    // Identical in-flight prompts can resolve differently. Wait for an RPC result to distinguish them.
     const matchIndex =
       candidates.find((index) => nextEchoes[index]?.status === 'pending_sync') ??
       candidates.find((index) => nextEchoes[index]?.status === 'queued') ??

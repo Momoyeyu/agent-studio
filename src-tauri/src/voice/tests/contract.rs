@@ -122,7 +122,6 @@ fn capture_buffer_enforces_120_second_cap_and_normalizes_level() {
     buffer.push_samples(&vec![0.9_f32; 100]);
     assert_eq!(buffer.sample_count(), MAX_RECORDING_SAMPLES);
     assert_eq!(samples_to_ms(MAX_RECORDING_SAMPLES), 120_000);
-    // Hitting the cap is not a failure: the audio must survive for the normal Stop flow.
     assert!(buffer.failure().is_none());
     assert!(!VoiceStateEvent::idle(None, 0, None).cap_reached);
 
@@ -147,13 +146,11 @@ fn speech_activity_reports_dbfs_levels_and_rejects_flat_buffers() {
     assert!(!silence.is_speech);
     assert_eq!(silence.dynamic_db(), 0.0);
 
-    // Loud but perfectly flat (0 dB dynamic range): steady tone, not speech.
     let flat = measure_speech_activity(&vec![0.1_f32; 16_000]);
     assert!(!flat.is_speech);
     assert!((flat.rms_dbfs + 20.0).abs() < 1e-3);
     assert!(flat.dynamic_db().abs() < 1e-3);
 
-    // 10 x 100 ms frames, 7 quiet (-50 dBFS) + 3 loud (-15 dBFS): p50 = -50, p95 = -15 -> speech.
     let bursty: Vec<f32> = (0..10)
         .flat_map(|i| {
             let amp = if i % 3 == 2 { 0.1778_f32 } else { 0.003_162_3 };
@@ -200,8 +197,6 @@ fn check_files_does_not_require_the_optional_vad_model() {
     );
 }
 
-// Runs the real `SenseVoiceEngine` VAD loader while stubbing decode, so the missing/corrupt
-// `silero_vad.onnx` fallback is exercised end to end without loading SenseVoice weights.
 struct VadProbingEngine {
     vad: SenseVoiceEngine,
     decode: Arc<FakeEngine>,
@@ -216,7 +211,6 @@ impl VoiceEngine for VadProbingEngine {
         self.vad.create_speech_detector(config)
     }
 
-    // Keep partial polls off the stub so `decode.calls` counts only final Stop decodes.
     fn try_transcribe(
         &self,
         _config: &VoiceModelConfig,
@@ -307,8 +301,27 @@ fn tenth_transient_error_within_two_seconds_latches_engine_failed() {
 }
 
 #[test]
+fn starvation_counts_the_last_ten_errors_across_window_boundaries() {
+    let offsets = [
+        0, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400,
+    ];
+    let buffer = feed_runtime_errors(&[ErrorKind::Xrun; 11], &offsets);
+    assert_eq!(
+        buffer.failure().map(|e| e.code),
+        Some(VoiceErrorCode::EngineFailed)
+    );
+}
+
+#[test]
+fn transient_window_excludes_an_error_exactly_two_seconds_old() {
+    let offsets = [0, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000];
+    assert!(feed_runtime_errors(&[ErrorKind::Xrun; 10], &offsets)
+        .failure()
+        .is_none());
+}
+
+#[test]
 fn transient_errors_spread_beyond_two_seconds_never_latch() {
-    // 10 xruns at 1.9 s spacing: the window always restarts before reaching the limit.
     let offsets: Vec<u64> = (0..10).map(|i| i * 1_900).collect();
     let buffer = feed_runtime_errors(&[ErrorKind::Xrun; 10], &offsets);
     assert!(buffer.failure().is_none());

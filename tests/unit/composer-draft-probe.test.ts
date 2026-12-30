@@ -183,8 +183,6 @@ describe('probeComposerDraft', () => {
   })
 
   it('ignores the queued-messages placeholder under the block cursor', async () => {
-    // Claude draws its queued-messages hint dim with the block cursor (inverse) on the first
-    // letter; the inverse cell must not turn the CLI's own placeholder into an attachment chip.
     const rule = '─'.repeat(COLS)
     const hint = '❯ \x1b[7mP\x1b[27m\x1b[2mress up to edit queued messages\x1b[22m'
     const term = await render(`✽ Galloping… (11s)\r\n${rule}\r\n${hint}\r\n${rule}\r\n`)

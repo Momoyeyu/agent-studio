@@ -56,8 +56,6 @@ export const blockSessionLaunchIfNeeded = (
 ): boolean => {
   const block = inspectSessionLaunchBlock(db, node, launch)
   if (!block) {
-    // Resolved owner_conflict / missing_transcript clear before the retry spawn. spawn_fault only
-    // clears after an explicit launch succeeds (see clearSpawnFaultAfterSpawn).
     if (node.session_issue && node.session_issue !== 'spawn_fault') {
       db.updateNode(node.id, { session_issue: null, session_issue_detail: null })
       events.onNodesChanged(node.task_id)
@@ -76,9 +74,6 @@ export const blockSessionLaunchIfNeeded = (
   return true
 }
 
-// A spawn_fault retry keeps its banner through the spawn so a synchronous spawn failure cannot
-// erase the recovery hint; clear only once the PTY actually launched (an early local_service exit
-// re-records spawn_fault via createSpawnFaultHandler).
 export const clearSpawnFaultAfterSpawn = (
   db: Pick<StudioDb, 'getNode' | 'updateNode'>,
   nodeId: string,
@@ -97,8 +92,6 @@ export const getFreshStartupCommand = (
   if (!startupCommand?.trim()) return startupCommand
   const tokens = tokenizePreservingQuotes(startupCommand)
   const { name, index } = resolveCommandName(tokens)
-  // Literal quoted arguments may contain shell operators. Keep expansions and syntax outside
-  // those literals visible so a chained or indirect launch never gets rewritten.
   const syntax = startupCommand.replace(/'[^']*'|"(?:\\.|[^"\\$`])*"/g, '')
   const args = tokens.slice(index + 1)
   const { stripped, command } = stripSessionResumeArgs(startupCommand)

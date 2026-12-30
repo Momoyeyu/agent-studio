@@ -5,7 +5,6 @@ export interface SessionIssueActionRunner {
   onError: (err: unknown) => void
 }
 
-/** Invokes `action` synchronously; sync throws and rejections both reach `onError` and always clear busy. */
 export const runSessionIssueAction = (
   action: () => Promise<unknown>,
   runner: SessionIssueActionRunner
@@ -26,7 +25,6 @@ export const runSessionIssueAction = (
   }
 }
 
-/** One-click self-rescue for owner_conflict: no confirmation dialog; the kernel releases holders and resumes the original session. */
 export const releaseSessionConflictFromBanner = (
   node: Pick<AgentNode, 'id' | 'task_id' | 'session_issue'>,
   releaseSessionConflict: (taskId: string, target: string) => Promise<unknown>,

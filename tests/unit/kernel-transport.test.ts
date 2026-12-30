@@ -631,7 +631,6 @@ describe('kernel WebSocket client', () => {
     const { transport, requests } = createHarness()
     const ws = FakeWebSocket.instances[0]
     ws?.open()
-    // Raw length ~200 KiB (< 1 MiB), but each ESC expands to 6 chars in JSON (~1.2 MiB frame).
     const escapeHeavy = '\u001b'.repeat(200 * 1024)
     await transport.api.terminalInput('n-1', escapeHeavy)
     expect(ws?.sent.filter((frame) => frame.includes('terminal_input'))).toHaveLength(0)
@@ -653,7 +652,6 @@ describe('kernel WebSocket client', () => {
     const second = FakeWebSocket.instances[1]
     second?.open()
 
-    // Calling connect() while open closes the prior socket without scheduling a stray reconnect.
     transport.connect()
     expect(second?.closed).toBe(true)
     expect(timers.size).toBe(0)
@@ -682,7 +680,6 @@ describe('kernel WebSocket client', () => {
     })
     expect(onReconnect).toHaveBeenCalledTimes(1)
 
-    // Stale socket close after replacement must not schedule another reconnect.
     first?.onclose?.()
     expect(timers.size).toBe(0)
     transport.dispose()

@@ -39,9 +39,6 @@ const setEnvValue = (env: NodeJS.ProcessEnv, key: string, value: string): void =
   env[key] = value
 }
 
-// Installer environment: probe PATH (login + common bin dirs, no `studio` shim) minus host agent
-// markers, plus non-interactive flags. Proxy variables (including loopback proxies that
-// `sanitizeInheritedEnv` strips for PTYs) and HOME/USERPROFILE are preserved for downloads.
 export const buildCliInstallEnv = (input: {
   userPath: string
   baseEnv?: NodeJS.ProcessEnv
@@ -122,7 +119,6 @@ export const summarizeInstallOutput = (raw: string): string => {
   return first >= 0xdc00 && first <= 0xdfff ? sliced.slice(1) : sliced
 }
 
-// Merged stdout+stderr tail bounded to `MAX_INSTALL_CAPTURE_CHARS`, decoding UTF-8 across chunks.
 export const attachInstallOutputCapture = (
   child: ChildProcess,
   append: (text: string) => void
@@ -142,7 +138,6 @@ export const attachInstallOutputCapture = (
   child.stderr?.on('error', () => undefined)
 }
 
-// Signals the detached POSIX process group (`-pid`) led by the installer shell we spawned.
 export const killPosixInstallGroup = (pid: number, signal: NodeJS.Signals): void => {
   if (isValidSpawnedPid(pid)) process.kill(-pid, signal)
 }

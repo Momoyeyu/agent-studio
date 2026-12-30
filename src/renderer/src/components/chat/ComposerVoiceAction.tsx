@@ -2,7 +2,6 @@ import { Loader2, Mic, SkipForward, Sparkles, Undo2, X } from 'lucide-react'
 import { memo, type RefObject, useSyncExternalStore } from 'react'
 import { cn, IconButton } from '@/ui'
 import { api } from '../../api.ts'
-import { getNodeChatState, subscribeChatStore } from '../../chat-store-state.ts'
 import {
   clearVoicePolishRevert,
   getVoicePolishRevert,
@@ -20,8 +19,6 @@ const voiceTooltip = (phase: VoiceInputPhase, shortcut: string): string => {
   return `语音输入（${shortcut}）`
 }
 
-// Clicking a toolbar button would otherwise blur the contentEditable and lose the caret before the
-// action runs; keyboard focus and activation stay untouched.
 const keepComposerFocus = (event: { preventDefault: () => void }) => event.preventDefault()
 
 const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number }) => {
@@ -49,11 +46,6 @@ const VoiceActionIcon = ({ phase }: { phase: VoiceInputPhase }) => {
   return <Mic />
 }
 
-/**
- * Mic toggle plus recording timer, cancel, and polish-skip affordances. Isolated from `ChatComposer`
- * so the ~10 Hz `host://voice-state` level/elapsed updates re-render only this control, never the
- * timeline.
- */
 export const ComposerVoiceAction = memo(function ComposerVoiceAction({
   nodeId,
   disabled,
@@ -73,18 +65,9 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
     () => getVoicePolishRevert(nodeId),
     () => null
   )
-  // Boolean selector: streaming timeline deltas and ordinary typing never re-render this control.
-  const hasPolishedInDraft = useSyncExternalStore(
-    subscribeChatStore,
-    () =>
-      Boolean(retained) &&
-      getNodeChatState(nodeId).composer.draft.text.includes(retained?.polished ?? ''),
-    () => false
-  )
   const isRecording = phase === 'recording'
   const isPolishing = phase === 'polishing'
   const isPending = phase === 'transcribing' || isPolishing
-  const canRevert = phase === 'idle' && hasPolishedInDraft
   const tooltip = voiceTooltip(phase, voiceInputShortcutLabel(api.platform))
 
   const handleRevert = () => {
@@ -132,7 +115,7 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
           <SkipForward />
         </IconButton>
       ) : null}
-      {canRevert && retained ? (
+      {phase === 'idle' && retained ? (
         <IconButton
           size="xs"
           data-testid="composer-voice-revert"

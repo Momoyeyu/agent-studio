@@ -10,7 +10,6 @@ export const runGit = (cwd: string, args: string[], timeoutMs: number = GIT_TIME
     cwd,
     timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'pipe'],
-    // Repository config can run programs (fsmonitor, diff drivers): never hand them Studio tokens.
     env: { ...auxiliaryProcessEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
     encoding: 'utf8',
   })

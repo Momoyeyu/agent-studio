@@ -1,9 +1,6 @@
-// Deterministic synthetic signals for the headless ASR gate harness (no audio devices).
-
 use agent_studio_lib::voice::capture::rms_dbfs;
 use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
 
-// Rescales `samples` in place so whole-buffer RMS sits exactly at `target_dbfs`.
 pub(super) fn scale_to_dbfs(samples: &mut [f32], target_dbfs: f32) {
     let current = rms_dbfs(samples);
     if current <= -179.0 {
@@ -36,7 +33,6 @@ pub(super) fn white_noise(len: usize, dbfs: f32) -> Vec<f32> {
     out
 }
 
-// Paul Kellet's economy 1/f ("pink") filter: models room/fan broadband noise better than white.
 pub(super) fn pink_noise(len: usize, dbfs: f32) -> Vec<f32> {
     let (mut b0, mut b1, mut b2) = (0.0_f32, 0.0_f32, 0.0_f32);
     let mut out: Vec<f32> = uniform_noise(len, 0x9E37_79B9)
@@ -52,7 +48,6 @@ pub(super) fn pink_noise(len: usize, dbfs: f32) -> Vec<f32> {
     out
 }
 
-// Steady 60 Hz mains hum + harmonics: flat envelope, yet SenseVoice decodes it into words.
 pub(super) fn mains_hum(len: usize, dbfs: f32) -> Vec<f32> {
     let rate = DEFAULT_SAMPLE_RATE as f32;
     let harmonics = [
@@ -74,9 +69,6 @@ pub(super) fn mains_hum(len: usize, dbfs: f32) -> Vec<f32> {
     out
 }
 
-// Slow HVAC-like swell: pink noise under a +/-`swing_db` sinusoidal envelope across the buffer.
-// Over 14 s its p95-p50 spread reaches ~4.1 dB, so it clears the speech gate and exercises the
-// punctuation-only transcript filter against the real model (SenseVoice decodes it to ".").
 pub(super) fn swelling_pink_noise(len: usize, dbfs: f32, swing_db: f32) -> Vec<f32> {
     pink_noise(len, dbfs)
         .into_iter()
@@ -88,7 +80,6 @@ pub(super) fn swelling_pink_noise(len: usize, dbfs: f32, swing_db: f32) -> Vec<f
         .collect()
 }
 
-// Room-tone buffers over both QA repro durations (3 s and 14 s) at -50..-30 dBFS.
 pub(super) fn room_noise_cases() -> Vec<(String, Vec<f32>)> {
     let mut cases = Vec::new();
     for seconds in [3_usize, 14] {
@@ -107,8 +98,6 @@ pub(super) fn room_noise_cases() -> Vec<(String, Vec<f32>)> {
     cases
 }
 
-// Deterministic 100 ms frame-aligned damped-sine clicks on a pink-noise floor. Each selected
-// 100 ms frame has exact click RMS `click_dbfs`, letting tests place an exact K loud frames in N.
 pub(super) fn click_train_with_floor(
     seconds: usize,
     loud_frame_indices: &[usize],
@@ -135,7 +124,6 @@ pub(super) fn click_train_with_floor(
     out
 }
 
-// Mixes noise tiled to speech length at exact SNR (speech_rms_dbfs - noise_rms_dbfs = snr_db).
 pub(super) fn mix_at_snr(speech: &[f32], noise: &[f32], snr_db: f32) -> Vec<f32> {
     if speech.is_empty() || noise.is_empty() {
         return speech.to_vec();
@@ -164,7 +152,6 @@ pub(super) fn concat_segments(segments: &[&[f32]]) -> Vec<f32> {
     out
 }
 
-// Procedural melodic pitch-sweep arpeggio with vibrato (music-like pitch dynamics, zero files).
 pub(super) fn melodic_sweep(seconds: usize, base_dbfs: f32) -> Vec<f32> {
     let len = seconds * DEFAULT_SAMPLE_RATE as usize;
     let rate = DEFAULT_SAMPLE_RATE as f32;

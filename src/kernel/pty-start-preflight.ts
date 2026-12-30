@@ -7,8 +7,6 @@ import { buildSpawnEnv } from './pty-process.ts'
 import type { LiveNode } from './pty-types.ts'
 import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 
-// Runs before the spawn try/catch so a missing CLI never marks the node `exited` (-1) (which would
-// re-queue it for recovery on every boot) nor touches `session_issue` / `spawn_fault`.
 export const assertCliInstalledForStart = async (
   lifecycle: PtyLifecycle,
   cliAvailability: CliAvailability | undefined,

@@ -242,8 +242,6 @@ fn lookup_key<'a>(entries: &'a [(String, String)], key: &str) -> Option<&'a str>
         .map(|(_, value)| value.as_str())
 }
 
-// Removes any previous entry (all case variants on Windows, where `Command::envs` is
-// last-write-wins case-insensitively) and appends the new value last.
 fn set_key(entries: &mut EnvEntries, key: &str, value: String) {
     entries.retain(|(name, _)| !keys_match(name, key));
     entries.push((key.to_string(), value));

@@ -155,8 +155,6 @@ fn no_proxy_merge_respects_platform_key_semantics_and_wildcard() {
     assert_eq!(lookup_key(&wildcard, "NO_PROXY"), Some("*"));
     assert_eq!(lookup_key(&wildcard, "no_proxy"), Some("*"));
 
-    // Unix can carry distinct values for both spellings. Windows has a single
-    // case-insensitive variable, including when supplied in mixed case.
     #[cfg(windows)]
     {
         let mixed = with_loopback_no_proxy(&entries(&[("No_Proxy", "corp")]));

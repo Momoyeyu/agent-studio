@@ -1,8 +1,6 @@
 export const COMPOSER_MIN_HEIGHT = 44
 export const COMPOSER_MAX_HEIGHT = 260
 
-// Shared metrics for the editable host. The stable scrollbar gutter keeps classic scrollbars
-// (Win11) from changing wrap width at the max-height threshold.
 export const COMPOSER_TEXT_METRICS_CLASS =
   'whitespace-pre-wrap break-words px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal [scrollbar-gutter:stable]'
 

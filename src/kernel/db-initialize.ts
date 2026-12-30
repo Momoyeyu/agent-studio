@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS messages (
   delivery TEXT NOT NULL DEFAULT 'pending',
   delivery_reason TEXT,
   dismissed_at INTEGER,
+  resent_at INTEGER,
   created_at INTEGER NOT NULL,
   delivered_at INTEGER
 );
@@ -109,7 +110,6 @@ CREATE TABLE IF NOT EXISTS pending_handoffs (
 );
 `
 
-// Applied after table migrations so legacy table rebuilds (e.g. DROP TABLE nodes) never lose indexes.
 const SCHEMA_INDEXES = `
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_nodes_task_order ON nodes(task_id, sort_order, created_at);
@@ -118,6 +118,8 @@ CREATE INDEX IF NOT EXISTS idx_nodes_task_name ON nodes(task_id, name COLLATE NO
 CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
 CREATE INDEX IF NOT EXISTS idx_nodes_auth_token ON nodes(auth_token);
 CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_direct_attempt ON messages(COALESCE(resent_at, created_at))
+  WHERE kind = 'user' AND from_node_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
 CREATE INDEX IF NOT EXISTS idx_recovery_entries_order ON recovery_entries(priority DESC, captured_at ASC);
 CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
@@ -159,7 +161,6 @@ const migrateParentCascade = (
     return transaction(() => {
       db.exec(createNodeTable('nodes_cascade'))
       const nextColumns = tableColumns(db, 'nodes_cascade')
-      // The destination schema supplies defaults for columns absent in a particular legacy DB.
       const common = [...nextColumns].filter((column) => previousColumns.has(column))
       if (common.length !== previousColumns.size) {
         throw new Error('Cannot rebuild a legacy nodes table with unrecognized columns')
@@ -228,16 +229,12 @@ const migrateUniqueNodeSession = (db: DatabaseSync, transaction: Transaction): v
         else keepers.add(row.session_id)
       }
     })
-  } catch {
-    // Never block startup on a metadata repair; CREATE UNIQUE INDEX is best-effort below.
-  }
+  } catch {}
   try {
     db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_active_session_unique ON nodes(session_id) WHERE session_id IS NOT NULL AND status != 'stopped'"
     )
-  } catch {
-    // If dedup could not complete, the conditional claim path still enforces single ownership.
-  }
+  } catch {}
 }
 
 const seedBuiltinPresets = (db: DatabaseSync): void => {
@@ -292,6 +289,7 @@ export const initializeDatabase = (db: DatabaseSync, transaction: Transaction): 
   if (!messageColumns.has('dismissed_at')) {
     db.exec('ALTER TABLE messages ADD COLUMN dismissed_at INTEGER')
   }
+  if (!messageColumns.has('resent_at')) db.exec('ALTER TABLE messages ADD COLUMN resent_at INTEGER')
   db.exec(SCHEMA_INDEXES)
   migrateNodeDrafts(db)
   normalizeTopologyRoles(db)

@@ -247,7 +247,6 @@ describe('ComposerUnconfirmedNotice explicit-click actions', () => {
     })
     const view = await mountNotice([makeRow({ message_id: 'm-42' })])
     expect(view.html).toContain(NOTICE_TESTID)
-    // After a successful resend the row is no longer delivery='failed', so the re-query is empty.
     harness.api.listUnconfirmedMessages.mockResolvedValue([])
 
     harness.clicks.get(RESEND_ID)?.()
@@ -288,6 +287,46 @@ describe('ComposerUnconfirmedNotice explicit-click actions', () => {
     expect(harness.toast.error).toHaveBeenCalledWith('终端正在等待确认，请先在终端处理后再发送')
     expect(harness.toast.success).not.toHaveBeenCalled()
     expect(failed.html).toContain(NOTICE_TESTID)
+  })
+
+  it('ignores late actions after switching to another composer, including the old refresh', async () => {
+    let finish!: () => void
+    harness.api.resendMessage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ node_id: 'n-1', name: 'First', delivery: 'delivered' })
+        })
+    )
+    await mountNotice([makeRow({ message_id: 'old' })])
+    harness.clicks.get(RESEND_ID)?.()
+    hookRuntime.reset()
+    const view = await mountNotice(
+      [makeRow({ node_id: 'n-2', message_id: 'new', body: '第二条' })],
+      'n-2'
+    )
+    finish()
+    await flush()
+    expect(view.html).toContain('第二条')
+    expect(harness.api.listUnconfirmedMessages).toHaveBeenLastCalledWith({ nodeId: 'n-2' })
+    expect(harness.toast.success).not.toHaveBeenCalled()
+  })
+
+  it('does not resurrect a dismissed message from an earlier pending refresh', async () => {
+    const row = makeRow({ message_id: 'old' })
+    const view = await mountNotice([row])
+    let finish!: () => void
+    harness.api.listUnconfirmedMessages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve([row])
+        })
+    )
+    emitEvent({ type: 'messages', task_id: 't-1', node_id: 'n-1' })
+    harness.clicks.get(DISMISS_ID)?.()
+    await flush()
+    finish()
+    await flush()
+    expect(view.html).not.toContain(NOTICE_TESTID)
   })
 
   it('clicking Dismiss calls message.dismiss and clears the card without marking anything delivered', async () => {

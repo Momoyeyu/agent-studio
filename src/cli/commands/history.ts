@@ -11,14 +11,12 @@ import { rpc } from '../client.ts'
 const HISTORY_USAGE = 'Usage: studio history [--before <seq>] [--limit <n>] | studio history <seq>'
 const LABEL_CHARS = 80
 
-// A link left at `switching` after the successor settled means the switch was never confirmed.
 const OUTCOME_LABELS: Record<HandoffLinkOutcome, string> = {
   switching: 'unconfirmed',
   switched: 'switched',
   failed: 'failed',
 }
 
-/** The page agents see: return eligibility is desktop-only and never leaves this command. */
 type HistoryPage = Pick<SessionHistoryPage, 'node_id' | 'entries' | 'next_before_seq'>
 
 const parseSeq = (value: string | boolean | undefined, name: string): number | undefined => {
@@ -43,7 +41,6 @@ const formatSpan = (startedAt: number, endedAt: number | null): string => {
   return `${start}–${sameDay ? end.slice(11) : end}`
 }
 
-// Segment notes are CLI labels; flatten and clip them so one entry always stays one line.
 const clipLabel = (text: string): string => {
   const chars = Array.from(text.replace(/[\p{Cc}\s]+/gu, ' ').trim())
   if (chars.length <= LABEL_CHARS) return chars.join('')
@@ -126,7 +123,6 @@ const history: CommandHandler = async ({ positional, flags, out }) => {
     return
   }
   if (before !== undefined || limit !== undefined) throw new Error(HISTORY_USAGE)
-  // Keyset lookup of exactly one entry: the newest segment below seq + 1.
   const page = await rpc<SessionHistoryPage>('node.sessionHistory', {
     before_seq: seq + 1,
     limit: 1,

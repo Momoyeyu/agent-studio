@@ -44,8 +44,6 @@ export const prepareSessionLaunch = (
   options?: { excludeSessionIds?: string[] }
 ) => {
   const { db, sessions, liveNodes, onNodesChanged } = deps
-  // Resolve preset (or synthetic wrapper preset from startup_command) so session capture can
-  // discover wrapper-isolated homes such as harness config dirs.
   const presets = db.listPresets()
   const preset = resolveSessionCapturePreset(db, node, launch.brand, presets)
   const initialSessionId = sessions.resolveInitialSessionId(node)
@@ -62,8 +60,6 @@ export const prepareSessionLaunch = (
     : false
   const startedAt = Date.now()
   const abortCapture = new AbortController()
-  // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
-  // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
   const sessionCapture = sessions.startCapture(node, {
     spec: launch.capabilities?.session_capture,
     brand: launch.brand,

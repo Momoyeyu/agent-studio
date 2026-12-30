@@ -7,11 +7,9 @@ const MODEL_COMMAND_BLOCKED = '请等待终端空闲并清空输入后再切换�
 const SLASH_COMMAND_BLOCKED =
   'The CLI is not ready for a command: wait until it is idle with no unsent input or dialog.'
 
-/** Single-token model IDs safe to pass as `--model <id>` on launch. */
 export const isModelCommandTarget = (value: string): boolean =>
   value.length > 0 && value.length <= 256 && MODEL_ID_RE.test(value)
 
-/** A guard failed at dispatch or right before the paste; nothing reached the composer. */
 export class SlashCommandBlockedError extends Error {
   constructor(message: string) {
     super(message)
@@ -19,11 +17,6 @@ export class SlashCommandBlockedError extends Error {
   }
 }
 
-/**
- * Types one slash-command line into an idle composer through the node's serialized writer. The
- * guards hold at dispatch and again right before the paste and the submit: the same live process
- * and input sequence, idle with no background wait, no dialog, no unsent input and no queued work.
- */
 export const writeSlashCommand = async (
   liveNode: LiveNode,
   line: string,

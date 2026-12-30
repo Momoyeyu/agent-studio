@@ -1,18 +1,4 @@
 #!/usr/bin/env node
-/**
- * Cooperative benchmark mutex so concurrent AB runs on a shared host (e.g. build-host)
- * do not inflate loadavg and distort CPU / latency numbers.
- *
- * Lock path: <lockDir>/bench.lock/ (atomic mkdir) with owner.json inside.
- * Default lockDir: <os.tmpdir()>/as-perf-v062-bench (shared across SSH sessions on the host).
- *
- * Library:
- *   import { acquireBenchLock, releaseBenchLock, DEFAULT_LOCK_ROOT } from './bench-lock.mjs'
- *
- * CLI wrapper (for bench-kernel.mjs, builds, or any ad-hoc benchmark):
- *   node scripts/bench-lock.mjs -- node scripts/bench-kernel.mjs --iters 15
- *   node scripts/bench-lock.mjs --lock-dir /tmp/as-perf-v062-bench -- pnpm build
- */
 
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -76,9 +62,7 @@ export const acquireBenchLock = async (lockRoot = DEFAULT_LOCK_ROOT, label = '')
     let current = null
     try {
       current = JSON.parse(readFileSync(ownerPath, 'utf8'))
-    } catch {
-      // Owner is mid-write or crashed before writing owner.json; fall back to mtime.
-    }
+    } catch {}
     const ageMs = Date.now() - Date.parse(current?.started_at ?? '')
     const sameHostDead =
       current && current.host === hostname() && !isProcessAlive(Number(current.pid))
@@ -87,7 +71,6 @@ export const acquireBenchLock = async (lockRoot = DEFAULT_LOCK_ROOT, label = '')
       staleByAge = Date.now() - statSync(lockPath).mtimeMs > LOCK_STALE_MS
     } catch {}
     if (sameHostDead || (Number.isFinite(ageMs) && ageMs > LOCK_STALE_MS) || staleByAge) {
-      // Re-check ownership right before removing so we never delete a freshly acquired lock.
       let sameToken = false
       try {
         const latest = JSON.parse(readFileSync(ownerPath, 'utf8'))

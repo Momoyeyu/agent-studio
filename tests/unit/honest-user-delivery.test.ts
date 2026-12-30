@@ -135,8 +135,6 @@ const kimiTurn = (turnId: string, text: string, createdAt: number): string =>
     input: [{ type: 'text', text }],
   })}\n`
 
-// Mirrors a `/clear` or handoff rotation: close the open segment and open a new one with its own
-// session_id (and optionally a new preset), leaving the old transcript untouched on disk.
 const rotateSegment = (
   db: StudioDb,
   node: AgentNode,
@@ -385,6 +383,56 @@ describe('startup reconciliation against the resumed session log', () => {
     })
   })
 
+  it('matches a repeated prompt to the closest attempt when only the second landed', () => {
+    const { db, writeTranscript, insertUserPrompt, rowOf } = seed()
+    const now = Date.now()
+    const first = insertUserPrompt('retry me', 'unconfirmed', now - 30_000)
+    const second = insertUserPrompt('retry me', 'unconfirmed', now - 10_000)
+    writeTranscript([claudeTurn('u-second', 'retry me', now - 9_000)])
+    expect(reconcileUserMessageDelivery(db, now)).toHaveLength(1)
+    expect(rowOf(first)?.delivery).toBe('failed')
+    expect(rowOf(second)?.delivery).toBe('delivered')
+  })
+
+  it('does not equate different instructions after a long shared prefix', () => {
+    const { db, writeTranscript, insertUserPrompt, rowOf } = seed()
+    const now = Date.now()
+    const context = '共享上下文'.repeat(130)
+    const lost = insertUserPrompt(`${context}不要发布`, 'unconfirmed', now - 3000)
+    writeTranscript([claudeTurn('u-different', `${context}现在发布`, now - 2000)])
+    expect(reconcileUserMessageDelivery(db, now)).toHaveLength(1)
+    expect(rowOf(lost)?.delivery_reason).toBe('not_in_session_log')
+  })
+
+  it('does not let an older day of confirmed prompts crowd out the newest unverified one', () => {
+    const { db, writeTranscript, insertUserPrompt, rowOf } = seed()
+    const now = Date.now()
+    db.transaction(() => {
+      for (let i = 0; i < 500; i++) insertUserPrompt(`seen ${i}`, 'delivered', now - 500000 + i)
+    })
+    const id = insertUserPrompt('unconfirmed after restart', 'unconfirmed', now - 2000)
+    writeTranscript([claudeTurn('u-last', 'unconfirmed after restart', now - 1000)])
+    reconcileUserMessageDelivery(db, now)
+    expect(rowOf(id)?.delivery).toBe('delivered')
+  })
+
+  it('keeps an unconfirmed message when the session log disappears after discovery', async () => {
+    const { db, writeTranscript, insertUserPrompt, rowOf } = seed()
+    const now = Date.now()
+    const id = insertUserPrompt('temporary read failure', 'unconfirmed', now - 90_000)
+    writeTranscript([claudeTurn('u-recent', 'temporary read failure', now - 89_000)])
+    const real = await vi.importActual<typeof import('../../src/kernel/chat-tailer.ts')>(
+      '../../src/kernel/chat-tailer.ts'
+    )
+    vi.mocked(readJsonlWindowBackwards).mockImplementationOnce((path, end, parser) =>
+      real.readJsonlWindowBackwards(`${path}.moved`, end, parser)
+    )
+    expect(reconcileUserMessageDelivery(db, now)).toEqual([])
+    expect(rowOf(id)?.delivery).toBe('unconfirmed')
+    expect(reconcileUserMessageDelivery(db, now)).toEqual([])
+    expect(rowOf(id)?.delivery).toBe('delivered')
+  })
+
   it('is a no-op when the session log is missing or the scan cannot reach back far enough', () => {
     const { db, transcript, writeTranscript, insertUserPrompt, rowOf } = seed()
     const now = Date.now()
@@ -410,8 +458,6 @@ describe('startup reconciliation against the resumed session log', () => {
     const beforeClear = insertUserPrompt('ran in segment 1', 'delivered', now - 120_000)
     writeTranscript([claudeTurn('u-1', 'ran in segment 1', now - 119_000)])
     rotateSegment(db, root, { kind: 'clear', sessionId: SESSION_ID_2, at: now - 60_000 })
-    // Segment 2's brand-new transcript exists on disk with only a newer turn, so a naive
-    // latest-segment scan reads it to EOF (coveredFrom = -Infinity) and false-flags segment 1.
     writeTranscript([claudeTurn('u-2', 'fresh turn after clear', now - 30_000)], SESSION_ID_2)
 
     expect(reconcileUserMessageDelivery(db, now)).toEqual([])
@@ -554,6 +600,45 @@ describe('message.unconfirmed / resend / dismiss RPCs', () => {
     expect(deliver).toHaveBeenCalledTimes(1)
   })
 
+  it('reconciles an explicit resend in the current segment without changing the original timestamp', async () => {
+    const { db, root, pty, deps, master, insertUserPrompt, rowOf, writeTranscript } = setupRpc()
+    const now = Date.now()
+    const id = insertUserPrompt('retry after clear', 'failed', now - 120_000)
+    db.setMessageDelivery(id, 'failed', 'not_in_session_log')
+    writeTranscript([claudeTurn('u-old', 'previous turn', now - 150_000)])
+    rotateSegment(db, root, { kind: 'clear', sessionId: SESSION_ID_2, at: now - 60_000 })
+    vi.spyOn(pty.wakes, 'deliverMessage').mockImplementation(async () => {
+      db.setMessageDelivery(id, 'unconfirmed')
+      return { node_id: root.id, name: root.name, delivery: 'delivered' }
+    })
+    await dispatchRpc('message.resend', { messageId: id }, master, deps)
+    writeTranscript([claudeTurn('u-new', 'retry after clear', now + 900)], SESSION_ID_2)
+    expect(reconcileUserMessageDelivery(db, now + 1500)).toEqual([])
+    expect(rowOf(id)).toMatchObject({ delivery: 'delivered', created_at: now - 120_000 })
+  })
+
+  it('retains a recovery notice after a blocked retry and rejects a stale retry after dismissal', async () => {
+    const { db, root, pty, deps, master, insertUserPrompt } = setupRpc()
+    const id = insertUserPrompt('recover exactly once', 'failed')
+    db.setMessageDelivery(id, 'failed', 'kernel_restart')
+    const send = vi.spyOn(pty.wakes, 'deliverMessage').mockImplementation(async () => {
+      db.setMessageDelivery(id, 'failed', 'interaction_blocked')
+      return {
+        node_id: root.id,
+        name: root.name,
+        delivery: 'failed',
+        reason: 'interaction_blocked',
+      }
+    })
+    await dispatchRpc('message.resend', { messageId: id }, master, deps)
+    expect(listUnconfirmedUserMessages(db, { nodeId: root.id })).toMatchObject([
+      { message_id: id, reason: 'kernel_restart' },
+    ])
+    await dispatchRpc('message.dismiss', { messageId: id }, master, deps)
+    await expect(dispatchRpc('message.resend', { messageId: id }, master, deps)).rejects.toThrow()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
   it('dismisses an unconfirmed prompt without resending it', async () => {
     const { db, root, pty, deps, master, events, insertUserPrompt } = setupRpc()
     const deliver = vi.spyOn(pty.wakes, 'deliverMessage')
@@ -577,6 +662,8 @@ describe('messages schema migration', () => {
     const raw = new DatabaseSync(dbPath)
     raw.exec('ALTER TABLE messages DROP COLUMN delivery_reason')
     raw.exec('ALTER TABLE messages DROP COLUMN dismissed_at')
+    raw.exec('DROP INDEX idx_messages_direct_attempt')
+    raw.exec('ALTER TABLE messages DROP COLUMN resent_at')
     raw.close()
 
     const migrated = new StudioDb(dbPath)
@@ -586,5 +673,6 @@ describe('messages schema migration', () => {
     ).map((c) => c.name)
     expect(columns).toContain('delivery_reason')
     expect(columns).toContain('dismissed_at')
+    expect(columns).toContain('resent_at')
   })
 })

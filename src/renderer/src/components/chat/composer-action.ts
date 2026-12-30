@@ -41,11 +41,6 @@ export const isSendNowShortcut = (event: {
 }): boolean =>
   event.key === 'Enter' && !event.shiftKey && !event.altKey && (event.metaKey || event.ctrlKey)
 
-/**
- * Alias presets inherit capabilities from their root preset; when the alias row is missing, fall
- * back to the kernel-resolved `node.resolved_brand` (same source as the PTY). Unknown CLIs use
- * interrupt.
- */
 export const resolveSendNowMode = (
   preset?: CommandPreset,
   resolvedBrand?: string | null

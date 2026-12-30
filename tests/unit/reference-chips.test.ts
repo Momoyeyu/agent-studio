@@ -39,7 +39,6 @@ const FILE_REF: ReferenceTarget = { kind: 'file', path: 'src/renderer/src/App.ts
 const FOLDER_REF: ReferenceTarget = { kind: 'folder', path: 'src/renderer/src/components' }
 const IMAGE_REF: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/a.png', index: 1 }
 
-// Typed-by-hand text that must stay plain text in the composer, sent bubble and report alike.
 const PLAIN_MENTIONS =
   '@worker @src/main.ts @src/renderer/ @foo a@b.com \\@node @[unknown] @[node:]'
 
@@ -75,8 +74,6 @@ describe('structured reference wire grammar', () => {
       const matched = matchReferenceToken(wire, 0)
       expect(matched?.raw).toBe(wire)
       expect(isSameReference(matched!.target, target)).toBe(true)
-      // Image wire form intentionally omits the display index; it is re-derived live from the
-      // attachment list so removing an image renumbers survivors instead of leaving stale numbers.
       const expected = target.kind === 'image' ? { ...target, index: 1 } : target
       expect(matched?.target).toEqual(expected)
     }

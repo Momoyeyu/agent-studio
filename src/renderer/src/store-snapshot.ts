@@ -39,8 +39,6 @@ const groupBy = <T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> 
   return groups
 }
 
-// Live tasks events replace one project's slice; merge snapshot slices for untouched projects so a
-// concurrent event for project A never drops gap changes that landed for project B before the snapshot.
 const reconcileTasksSlice = (
   collections: StoreCollections,
   snapshot: StudioSnapshot,
@@ -64,7 +62,6 @@ const reconcileTasksSlice = (
   }
   for (const task of collections.tasks) emitProject(task.project_id)
   for (const task of snapshot.tasks) emitProject(task.project_id)
-  // A touched destination wins over the same task in a stale snapshot source.
   const liveTasksById = new Map(collections.tasks.map((task) => [task.id, task]))
   const merged = new Map(
     next.map((task) => {
@@ -99,8 +96,6 @@ const reconcileTasksSlice = (
   return [...merged.values()]
 }
 
-// Build the authoritative list once. Running a whole-store update for every task
-// made one racing event turn a reconnect into a quadratic scan.
 const snapshotNodes = (
   collections: StoreCollections,
   snapshot: StudioSnapshot,

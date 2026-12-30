@@ -3,9 +3,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react'
 
-/** Bound fold memory per node across long-lived sessions. */
 export const MAX_CHAT_DISCLOSURES = 512
-/** Bound the number of per-node scopes kept across long runs and task switches (LRU). */
 export const MAX_CHAT_DISCLOSURE_SCOPES = 256
 
 const DEFAULT_SCOPE = '_default'
@@ -35,7 +33,6 @@ const evictOldestScopes = (protectedScope: string): void => {
   }
 }
 
-/** Opening with `group` (a key prefix) closes that group's other open keys: one open at a time. */
 export const nextDisclosureMap = (
   current: ReadonlyMap<string, boolean>,
   key: string,
@@ -114,7 +111,6 @@ export interface ChatDisclosure {
   setOpen: (next: boolean) => void
 }
 
-/** Remembered per `nodeId` + `key`; falls back to `initialOpen` until the reader toggles it. */
 export const useChatDisclosure = (
   nodeId: string | null | undefined,
   key: string,

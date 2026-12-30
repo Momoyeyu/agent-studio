@@ -98,7 +98,6 @@ vi.mock('../../src/renderer/src/components/chat/composer-send.ts', () => ({
   submitChatDraft: mocks.submitChatDraft,
 }))
 
-// Non-literal specifiers: `tsconfig.node.json` has no `@/ui` alias, so TS must not resolve them.
 const voiceInputSpecifier = '../../src/renderer/src/components/chat/use-voice-input.ts'
 const voiceInputModule = (await import(voiceInputSpecifier)) as {
   registerVoiceSession: (
@@ -158,7 +157,6 @@ const enterEvent = (mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey', boo
   }
 }
 
-/** Wires a real voice controller, the session registry, and the real provisional-span hook. */
 const mountComposerVoice = (nodeId: string, draft = '前后') => {
   hookSlots.reset()
   const { doc, host, asHost } = createFakeComposer()
@@ -241,7 +239,6 @@ const makeEnterHandlers = (
   const deps = {
     canSend: true,
     canSendNow: true,
-    // Same predicate `useRichComposer` passes: phase-driven gate OR a still-mounted span.
     hasVoicePartial: () => isVoiceSessionActive(nodeId) || voice.isPartialVisible(),
     onVoiceBlocked,
     composingRef: { current: false },
@@ -274,25 +271,21 @@ describe('D1a: Send gating follows voice phase, not provisional DOM span presenc
       expect(onVoiceBlocked).toHaveBeenCalledTimes(calls)
     }
 
-    // `starting`: no partial text has arrived yet, so the DOM has zero provisional spans.
     c.controller.toggle()
     expect(c.controller.getSnapshot().phase).toBe('starting')
     expect(c.partialSpans()).toHaveLength(0)
     expectBlocked(2)
 
-    // `recording` before the first partial decode: still no span.
     await flush()
     expect(c.controller.getSnapshot().phase).toBe('recording')
     expect(c.partialSpans()).toHaveLength(0)
     expectBlocked(4)
 
-    // `transcribing` after the user already deleted the span (or none was ever shown).
     c.controller.toggle()
     expect(c.controller.getSnapshot().phase).toBe('transcribing')
     expect(c.partialSpans()).toHaveLength(0)
     expectBlocked(6)
 
-    // Shift+Enter still inserts a newline rather than being swallowed by the gate.
     const newline = enterEvent({ shiftKey: true })
     handlers.onKeyDown(newline.event)
     expect(newline.preventDefault).not.toHaveBeenCalled()
@@ -326,7 +319,6 @@ describe('D1a: Send gating follows voice phase, not provisional DOM span presenc
       replaceKey: 'voice-partial',
     })
 
-    // Idle, but a span is still on screen (e.g. IME-deferred commit): must stay blocked.
     c.controller.discard()
     c.render().setVoicePartial('未提交', c.caretAt(1))
     expect(c.controller.getSnapshot().phase).toBe('idle')
@@ -356,7 +348,6 @@ describe('D1b: user span deletion drops dictation; editor re-render keeps it', (
     c.controller.toggle()
     expect(c.controller.getSnapshot().phase).toBe('transcribing')
 
-    // Backspace/Delete/cut removes the span; `syncFromDom` then runs `detectExternalRemoval`.
     c.partialSpans()[0]?.remove()
     expect(c.render().detectExternalRemoval(c.asHost)).toBe(true)
     expect(c.controller.getSnapshot().phase).toBe('idle')
@@ -388,7 +379,6 @@ describe('D1b: user span deletion drops dictation; editor re-render keeps it', (
     c.emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '临时' }))
     expect(c.partialSpans()).toHaveLength(1)
 
-    // Exactly what `useComposerDocument`'s layout effect does on draft restore / node switch.
     c.render().clearVoicePartial()
     renderSegmentsToHost(c.asHost, [{ type: 'text', text: '恢复草稿' }], {
       createChip: () => c.doc.createElement('span') as never,

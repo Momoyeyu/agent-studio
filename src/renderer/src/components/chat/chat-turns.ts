@@ -54,7 +54,6 @@ const matchesQueueExcerpt = (candidateText: string, excerpt: string): boolean =>
   return excerpt.length >= QUEUE_EXCERPT_PREFIX_MIN && normalized.startsWith(excerpt)
 }
 
-/** Claude keeps a consumed `queue:<id>` bubble as the formal message; drop it when its cancellation row arrives. */
 export const pruneCancelledQueueItems = (
   items: readonly ChatTimelineItem[]
 ): ChatTimelineItem[] => {
@@ -123,7 +122,6 @@ const isFoldableWorkEntry = (entry: ChatTimelineEntry): boolean => {
 const hasProcessEntry = (entries: readonly ChatTimelineEntry[]): boolean =>
   entries.some((entry) => entry.kind === 'process')
 
-/** Fold contiguous settled work spans of >= 2 entries (with at least one process run) into one row. */
 const foldSettledWork = (entries: readonly ChatTimelineEntry[]): ChatTurnBlock[] => {
   const blocks: ChatTurnBlock[] = []
   let span: ChatTimelineEntry[] = []
@@ -147,8 +145,6 @@ const foldSettledWork = (entries: readonly ChatTimelineEntry[]): ChatTurnBlock[]
     }
     span = []
   }
-  // A tail can start after the turn marker, or end before a separate completion
-  // event. Keep the trailing reply readable even when it still says "process".
   let replyStart = entries.length
   while (replyStart > 0) {
     const entry = entries[replyStart - 1]

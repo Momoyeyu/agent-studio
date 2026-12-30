@@ -46,7 +46,6 @@ pub(super) fn click_gate_sweep() -> Vec<GatePoint> {
 }
 
 pub(super) fn latch_curve_gate_points() -> Vec<GatePoint> {
-    // Two loud 100 ms frames in first 200 ms, then pink noise floor at -50 dBFS up to each N.
     let base = click_train_with_floor(7, &[0, 1], -20.0, -50.0);
     let mut out = Vec::new();
     for n in (5..=60_usize).step_by(1) {

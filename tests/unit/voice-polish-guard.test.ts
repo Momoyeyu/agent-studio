@@ -56,13 +56,11 @@ describe('acceptPolishOutput', () => {
   })
 
   it('rejects wild length drift while allowing heavy filler removal on short utterances', () => {
-    // Short raw: the `raw.length + 16` arm of max(2x, +16) binds.
     const short = '今天下午我们讨论一下发布计划'
     expect(short.length + 16).toBeGreaterThan(short.length * 2)
     expect(acceptPolishOutput('今'.repeat(short.length + 17), short)).toBe(false)
     expect(acceptPolishOutput('今'.repeat(short.length + 16), short)).toBe(true)
 
-    // Longer raw: the `2 * raw.length` arm binds.
     const wide = '今天下午我们讨论一下发布计划以及后续的回归验证安排'
     expect(wide.length * 2).toBeGreaterThan(wide.length + 16)
     expect(acceptPolishOutput('今'.repeat(wide.length * 2 + 1), wide)).toBe(false)
@@ -73,7 +71,6 @@ describe('acceptPolishOutput', () => {
     expect(acceptPolishOutput('开会', long)).toBe(false)
     expect(acceptPolishOutput('我们今天下午三点开会讨论发布计划', long)).toBe(true)
 
-    // Short utterance (< 20 chars) is exempt from the 0.3x floor.
     expect(acceptPolishOutput('好', '嗯嗯嗯好的')).toBe(true)
   })
 
@@ -89,7 +86,6 @@ describe('acceptPolishOutput', () => {
     expect(acceptPolishOutput("Here's the text", 'hello world')).toBe(false)
     expect(acceptPolishOutput('Certainly, done', 'hello world')).toBe(false)
 
-    // Preamble already spoken by the user is preserved.
     expect(acceptPolishOutput('好的，明天下午开会', '好的，嗯明天下午开会')).toBe(true)
   })
 
@@ -97,11 +93,8 @@ describe('acceptPolishOutput', () => {
     expect(acceptPolishOutput('5 pieces of good', '50 pieces of code')).toBe(false)
     expect(acceptPolishOutput('把版本升到 v3', '把版本升到 v2')).toBe(false)
     expect(acceptPolishOutput('2026 年发布', '2025 年发布')).toBe(false)
-    // Splitting or merging runs also invents runs that were never spoken.
     expect(acceptPolishOutput('31.4', '3.14')).toBe(false)
-    // Repeating a spoken number more times than it appeared is an invented run too.
     expect(acceptPolishOutput('5 个 5 个', '5 个')).toBe(false)
-    // Converting a spoken Chinese numeral into digits invents a digit run.
     expect(acceptPolishOutput('明天下午 3 点开会', '明天下午三点开会')).toBe(false)
 
     expect(
@@ -127,7 +120,6 @@ describe('acceptPolishOutput', () => {
     expect(acceptPolishOutput('foobar', 'foo_bar')).toBe(false)
     expect(acceptPolishOutput('force', '--force')).toBe(false)
     expect(acceptPolishOutput('api/v3/users', 'api/v2/users')).toBe(false)
-    // Unspaced CJK dictation still has its embedded identifier protected.
     expect(acceptPolishOutput('改一下 src/main.js 里的 bug。', '改一下src/main.ts里的bug')).toBe(
       false
     )

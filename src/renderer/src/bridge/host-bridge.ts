@@ -65,10 +65,8 @@ import type {
 import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
 import type { SteerQueuedResult } from '../components/chat/steer-queued.ts'
 
-/** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
 
-/** Matches `NodeJS.Platform` without coupling renderer types to `@types/node`. */
 export type AgentStudioPlatform =
   | 'aix'
   | 'android'
@@ -95,7 +93,6 @@ export const detectHostPlatformFromUserAgent = (userAgent: string): HostPlatform
   return 'linux'
 }
 
-/** Renderer capability surface. */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
   getSnapshot: () => Promise<StudioSnapshot>
@@ -138,29 +135,20 @@ export interface AgentStudioBridge {
   handoffNode: (input: HandoffNodeInput) => Promise<HandoffNodeResult>
   retryHandoff: (task_id: string, target: string) => Promise<NodeHandoffState>
   dismissHandoff: (node_id: string) => Promise<void>
-  /** Newest-first keyset page of a node's session history (handoff, resume, clear, return). */
   getSessionHistory: (input: SessionHistoryInput) => Promise<SessionHistoryPage>
-  /** Kernel-validated locations for one history entry; never file contents. */
   getSessionSources: (input: SessionSourcesInput) => Promise<SessionSources>
-  /** Desktop-only one-step return to the latest handoff's previous session. */
   returnHandoff: (input: HandoffReturnInput) => Promise<HandoffReturnResult>
-  /** Native launch options and commands of a node, each labelled by its source. */
   getNativeCommands: (input: NativeCatalogInput) => Promise<NativeCatalog>
-  /** Types one guarded slash command into a node's live CLI; never auto-answers a picker. */
   sendNativeCommand: (input: NativeCommandInput) => Promise<NativeCommandResult>
   dismissInteraction: (node_id: string) => Promise<void>
   markNodeRead: (task_id: string, node_id: string) => Promise<void>
   sendMessage: (input: Record<string, unknown>) => Promise<MessageDeliveryResult[]>
-  /** Failed direct user prompts from the last 24h, oldest-first (silent loss + write failures). */
   listUnconfirmedMessages: (input: {
     nodeId?: string
     taskId?: string
   }) => Promise<UnconfirmedUserMessage[]>
-  /** Explicit user re-send of one failed user row; never called automatically. */
   resendMessage: (messageId: string) => Promise<MessageDeliveryResult>
-  /** Clears a failed row's notice without claiming it was delivered. */
   dismissMessage: (messageId: string) => Promise<{ ok: true }>
-  /** Explicit user promotion of one Studio-queued prompt to steer-now; never called automatically. */
   steerQueuedMessage: (input: { messageId: string }) => Promise<SteerQueuedResult>
   interruptNode: (task_id: string, target: string) => Promise<NodeInterruptResult[]>
   sendModelCommand: (task_id: string, node_id: string, model: string) => Promise<void>
@@ -244,33 +232,14 @@ export interface HostNotificationRequest {
   batchId: string
   title: string
   body: string
-  /** Best-known target at show time; Tauri persists it so clicks after WebView recreation still navigate. */
   payload?: NotificationNavigatePayload
 }
 
-/**
- * Click event from the native shell. Frozen contract (`00-index.md` §2.9): Tauri emits
- * `host://notification-navigate` with `NotificationNavigatePayload`; `batchId` is also accepted so
- * a host that only echoes `host_show_notification.batchId` still resolves the target at click time.
- */
 export interface HostNotificationClick {
   payload?: NotificationNavigatePayload
   batchId?: string
 }
 
-/**
- * Native shell ports used by the Renderer-owned notification rules (on macOS close hides the WebView
- * instead of destroying it).
- * - `void` ports must swallow IPC rejections internally; `presentBadge` dedupes `flash` (`null` = no
- *   change), handles `badgeText === '99+'` (`badgeCount === 0`), and updates the native window title.
- * - Single UI navigation channel: payload clicks are delivered once via `api.onNotificationNavigate`
- *   (`host://notification-navigate` with `NotificationNavigatePayload`, §2.9); `onNotificationClick`
- *   only tells the controller to focus the window and sync focus state. Emit `{ batchId }` without
- *   `payload` only if the host cannot resolve the payload, in which case the controller resolves the
- *   target lazily at click time and emits it on `controller.onNavigate`.
- * - `onWindowFocusChange(true)` means focused AND visible (it cancels pending notification batches).
- * - `onUiSettingsChanged` must fire after `api.updateUiSettings` succeeds.
- */
 export interface HostNotificationPorts {
   showNotification: (request: HostNotificationRequest) => void
   presentBadge: (presentation: BadgePresentation) => void

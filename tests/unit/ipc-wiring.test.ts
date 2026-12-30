@@ -17,7 +17,6 @@ const KERNEL_ROUTE_FILES = [
   'kernel/voice-polish/voice-polish-routes.ts',
 ]
 
-// Routes intentionally not called by the renderer: host lifecycle (`shutdown`) and `studio` CLI only.
 const NON_RENDERER_ROUTES = [
   'message.inbox',
   'node.escalate',

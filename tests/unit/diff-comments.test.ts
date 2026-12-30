@@ -107,7 +107,6 @@ describe('diff-comments relocation on refresh', () => {
     expect(same.stale).toBeFalsy()
     expect(same.start_line).toBe(10)
 
-    // Simulate five new lines inserted above the hunk, and one line added inside it.
     const shiftedPatch = SAMPLE_PATCH.replace(
       '@@ -8,7 +8,9 @@ export const run = () => {',
       '@@ -13,8 +13,11 @@ export const run = () => {\n const inserted = 0;'
@@ -117,7 +116,6 @@ describe('diff-comments relocation on refresh', () => {
     expect(shifted.start_line).toBe(16)
     expect(shifted.end_line).toBe(17)
 
-    // Simulate the commented lines being rewritten entirely.
     const removed = relocateComment(withBody, [])
     expect(removed.stale).toBe(true)
     expect(removed.body).toBe('这里命名再清晰一点')

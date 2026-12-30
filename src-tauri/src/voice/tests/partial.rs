@@ -12,8 +12,6 @@ use crate::voice::{
 
 type Reply = Result<Option<String>, VoiceError>;
 
-// Deterministic engine: `try_transcribe` pops scripted replies (then repeats the last one), so
-// busy-skip, punctuation filtering, and stale-result races can be driven without the real model.
 struct ScriptedEngine {
     replies: Mutex<VecDeque<Reply>>,
     fallback: Reply,
@@ -53,8 +51,6 @@ impl ScriptedEngine {
         Ok(Some(text.to_string()))
     }
 
-    // Blocks the first `try_transcribe` until the test releases it, simulating a slow partial that
-    // finishes after `stop()` / `cancel()` already moved the session out of `Recording`.
     fn gated_try(
         reply: &str,
         final_text: &str,
@@ -266,7 +262,6 @@ fn tick_holds_emit_lock_so_a_newer_partial_never_emits_before_an_in_flight_tick(
         manager.emit_lock.try_lock().is_err(),
         "tick must hold emit_lock across emit"
     );
-    // `inner` is released before `emit`, so state queries never block behind an in-flight emit.
     assert_eq!(manager.state().partial_text, "v1");
 
     let partial_thread = {
@@ -380,7 +375,7 @@ fn partial_is_gated_on_silence_and_steady_noise() {
     let (manager, events, _dir) = harness_with(Arc::clone(&capture), Arc::clone(&engine) as _);
     let started = manager.start().expect("start");
     capture.push_samples(&vec![0.0_f32; 48_000]);
-    capture.push_samples(&vec![0.1_f32; 48_000]); // loud but flat: 0 dB dynamic range
+    capture.push_samples(&vec![0.1_f32; 48_000]);
 
     std::thread::sleep(Duration::from_millis(900));
     assert_eq!(engine.try_calls.load(Ordering::SeqCst), 0);
@@ -495,7 +490,6 @@ fn partial_text_rides_ticks_and_clears_on_stop_cancel_and_error() {
         capture.push_audio(16_000);
         wait_for_partial(&manager, "你好");
 
-        // The regular 10 Hz tick must also carry the latest partial for late subscribers.
         assert!(
             wait_until(Duration::from_secs(1), || snapshot(&events)
                 .iter()

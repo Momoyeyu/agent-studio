@@ -51,7 +51,6 @@ const writeTranscript = (slug: string, sessionId: string) => {
   return file
 }
 
-/** One desktop handoff through the real coordinator, so the kernel writes the real artifact. */
 const createLinkedHandoff = async () => {
   const cwd = makeDir('studio-sources-cwd-')
   const db = new StudioDb(':memory:')
@@ -172,7 +171,6 @@ describe('node.sessionSources artifact validation', () => {
     expect(basename(brief)).toBe('handoff.md')
     expect(basename(dirname(brief))).toMatch(/^\d{8}T\d{6}Z-n-root-[A-Za-z0-9]+$/)
 
-    // The file itself replaced by a link to another file of the same node still escapes review.
     const copy = join(dirname(dirname(brief)), `${basename(dirname(brief))}-copy`)
     mkdirSync(copy)
     writeFileSync(join(copy, 'handoff.md'), 'another brief')
@@ -183,7 +181,6 @@ describe('node.sessionSources artifact validation', () => {
     renameSync(`${brief}.orig`, brief)
     expect((await sources()).handoff_file).toBe(brief)
 
-    // So does the artifact directory replaced by a link to a look-alike directory.
     const dir = dirname(brief)
     renameSync(dir, `${dir}.orig`)
     symlinkSync(`${dir}.orig`, dir)

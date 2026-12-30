@@ -129,9 +129,7 @@ const useComposerChips = (
 }
 
 interface ComposerDocumentHooks {
-  /** Runs before `renderSegmentsToHost` rebuilds the host, so a re-render is not read as deletion. */
   onBeforeRender: () => void
-  /** Runs at the end of every `syncFromDom`, the single choke point after any user edit. */
   onAfterSync: () => void
 }
 
@@ -176,13 +174,9 @@ const useComposerDocument = (
     hooksRef.current.onAfterSync()
   }, [hostRef, publishWire])
 
-  // External draft changes only (node switch, draft restore, edit-prompt). Typing keeps
-  // `renderedWireRef` in sync so this never rebuilds the DOM under the caret.
   useLayoutEffect(() => {
     const host = hostRef.current
     if (!host) return
-    // Switching nodes mid-composition never delivers `compositionend`; drop the flag so the new
-    // node's draft renders instead of leaking the previous node's uncommitted text.
     if (nodeId !== renderedNodeRef.current) resetComposition()
     if (composingRef.current) return
     if (nodeId === renderedNodeRef.current && draft === renderedWireRef.current) return
@@ -190,6 +184,7 @@ const useComposerDocument = (
     renderedWireRef.current = draft
     hooksRef.current.onBeforeRender()
     renderSegmentsToHost(host, parseComposerWire(draft), { createChip })
+    hooksRef.current.onAfterSync()
     setIsEmpty(draft.length === 0)
     resetOverlays()
     applyComposerHighlights(host)
@@ -287,6 +282,29 @@ const useComposerHandle = (
   )
 }
 
+const useChipGuard = (
+  hostRef: HostRef,
+  composingRef: RefObject<boolean>,
+  syncFromDom: () => void,
+  syncHeight: () => void,
+  updateTrigger: () => void
+) => {
+  // WKWebView lets the caret step inside inline `contenteditable="false"` chips, so chip
+  // atomicity is enforced explicitly rather than relying on `contentEditable` alone.
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    return attachComposerChipGuard(host, {
+      isComposing: () => composingRef.current,
+      onMutated: () => {
+        syncFromDom()
+        syncHeight()
+        updateTrigger()
+      },
+    })
+  }, [composingRef, hostRef, syncFromDom, syncHeight, updateTrigger])
+}
+
 export const useRichComposer = (options: UseRichComposerOptions) => {
   const { hostRef, disabled, readOnly, nativeFieldSizing, canSend, onPasteImage, onSend } = options
   const editable = !disabled && !readOnly
@@ -333,20 +351,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
 
   useComposerLineBreaks(hostRef, editable, insertSegments)
 
-  // WKWebView lets the caret step inside inline `contenteditable="false"` chips, so chip
-  // atomicity is enforced explicitly rather than relying on `contentEditable` alone.
-  useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    return attachComposerChipGuard(host, {
-      isComposing: () => composingRef.current,
-      onMutated: () => {
-        syncFromDom()
-        syncHeight()
-        updateTrigger()
-      },
-    })
-  }, [composingRef, hostRef, syncFromDom, syncHeight, updateTrigger])
+  useChipGuard(hostRef, composingRef, syncFromDom, syncHeight, updateTrigger)
 
   const hostHandlers = buildRichComposerHandlers({
     hostRef,
@@ -356,11 +361,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     canSendNow: options.canSendNow,
     hasVoicePartial: () => isVoiceSessionActive(nodeId) || voice.isPartialVisible(),
     onVoiceBlocked: options.onVoiceBlocked,
-    composingRef,
-    composingEnterSeenRef: ime.composingEnterSeenRef,
-    confirmEnterPendingRef: ime.confirmEnterPendingRef,
-    lastCompositionEndAtRef: ime.lastCompositionEndAtRef,
-    resetComposition,
+    ...ime,
     pickerOpen: picker.open,
     items: picker.items,
     activeIndex: picker.activeIndex,

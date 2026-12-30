@@ -265,7 +265,6 @@ describe('project metadata and task storage', () => {
     })
     if (scope === 'task') await service.deleteTask(task.id)
     else await service.deleteProject(project.id, true)
-    // Force any missed batch to settle now rather than relying on the flush timer.
     await pty.output.flushPendingLogs(root.id)
     expect(warn).not.toHaveBeenCalledWith(
       expect.stringContaining(`log write failed for ${root.id}`)

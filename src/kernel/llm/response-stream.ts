@@ -1,7 +1,3 @@
-/**
- * Release pending reads on abort even for providers that keep the HTTP connection open.
- * A remote cancellation handshake must never hold up the caller's deadline.
- */
 export async function* responseTextChunks(
   response: Response,
   signal: AbortSignal,

@@ -13,8 +13,6 @@ use crate::process_util::{pid_is_alive, registration_dir, sleep_until};
 
 mod win_cmdline;
 
-// Caps `rpc + exit_poll + process verification` so a slow PowerShell fallback or hung legacy
-// daemon can never stall kernel boot indefinitely.
 const VERIFY_BUDGET: Duration = Duration::from_secs(20);
 #[cfg(windows)]
 const WINDOWS_TASKKILL_BUDGET: Duration = Duration::from_secs(5);
@@ -76,10 +74,6 @@ pub fn read_legacy_daemon_registration(
     Some((registration, pid))
 }
 
-// Stops a pre-0.7.7 detached kernel registered for this exact DB before spawning our child kernel.
-// Never attaches, never touches registrations for another db_path, and only signals after
-// confirming the pid is still a kernel process (guards against recycled PIDs). Runs on the
-// background kernel-boot thread, never on the Tauri UI thread; aborts promptly when `stopping`.
 pub fn cleanup_legacy_kernel_daemon(
     db_path: &Path,
     agent: &ureq::Agent,
@@ -147,9 +141,6 @@ fn wait_for_pid_exit(
     true
 }
 
-// Identity check before signaling (G4: PID alive + exe is node + start time consistent with the
-// registration, ambiguity fails closed). Windows pins a single process handle across its 3-layer
-// image/cmdline check; Unix verifies `ps` exe name and elapsed time before the command line.
 fn is_legacy_kernel_process(
     pid: u32,
     timeouts: LegacyCleanupTimeouts,
@@ -180,7 +171,6 @@ fn is_legacy_kernel_process(
             return false;
         };
         let pid_arg = pid.to_string();
-        // `comm=` must be the last column: BSD `ps` truncates non-final columns to 16 chars.
         let identity = run_with_timeout(
             "ps",
             &["-p", &pid_arg, "-o", "etime=", "-o", "comm="],
@@ -215,7 +205,6 @@ fn parse_ps_etime_comm(output: &str) -> Option<(Duration, &str)> {
     Some((parse_ps_etime(etime)?, comm))
 }
 
-// Parses `ps -o etime=` (`[[dd-]hh:]mm:ss`); rejects signs, blanks, and out-of-range fields.
 #[cfg(any(not(windows), test))]
 fn parse_ps_etime(raw: &str) -> Option<Duration> {
     let parse_digits = |part: &str| {
@@ -253,8 +242,6 @@ fn exe_basename_is_node(comm: &str) -> bool {
     name == "node" || name.eq_ignore_ascii_case("node.exe")
 }
 
-// A genuine legacy daemon wrote `kernel-daemon.json` after it started; a process that started
-// more than the tolerance after the last write is a recycled PID.
 #[cfg(any(not(windows), test))]
 fn started_after_registration(
     elapsed: Duration,

@@ -66,8 +66,6 @@ const isSameReport = (a: UserReport, b: UserReport): boolean => {
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
 }
 
-// Keep existing report references stable across refreshes so memoized Markdown cards
-// don't re-parse or re-render when an unrelated report arrives.
 export const reuseUnchangedReports = (
   previous: UserReport[],
   incoming: readonly UserReport[]

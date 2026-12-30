@@ -8,9 +8,6 @@ use super::types::{VoiceModelConfig, DEFAULT_SAMPLE_RATE};
 // Silero VAD v5 at 16 kHz consumes exact 512-sample (32 ms) windows; sherpa-onnx mis-computes its
 // recurrent state on any other chunk length, so `ChunkedVad` re-frames arbitrary callback sizes.
 pub(super) const SILERO_WINDOW_SAMPLES: usize = 512;
-// Tuned with `tests/voice_asr_accuracy` (D7) against the bundled SenseVoiceSmall model: 0.35
-// matched 0.50 on every non-speech and quiet-recall case, while 0.25 let a -35 dB melodic sweep
-// emit false partials. 0.50 is also Silero's upstream default.
 const SILERO_THRESHOLD: f32 = 0.5;
 const SILERO_MIN_SILENCE_SECONDS: f32 = 0.3;
 const SILERO_MIN_SPEECH_SECONDS: f32 = 0.1;
@@ -18,9 +15,6 @@ const SILERO_MAX_SPEECH_SECONDS: f32 = 30.0;
 const VAD_BUFFER_SECONDS: f32 = 30.0;
 const VAD_NUM_THREADS: i32 = 1;
 
-// One detector per recording session, shared by the live partial loop (`accept`) and the Stop
-// gate (`finish`). `samples` passed to `accept` is always a prefix of the whole recording, so
-// callers may hand over the growing buffer repeatedly without duplicating work.
 pub trait SpeechDetector: Send {
     fn accept(&mut self, samples: &[f32]) -> bool;
 
@@ -39,8 +33,6 @@ pub(super) fn lock_detector(detector: &SharedDetector) -> MutexGuard<'_, Box<dyn
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-// Fixed-window scorer behind `ChunkedVad`; abstracted so 512-sample framing is testable without
-// loading an ONNX model.
 pub(super) trait WindowVad: Send {
     fn accept_window(&mut self, window: &[f32]) -> bool;
 
@@ -53,7 +45,6 @@ pub(super) struct ChunkedVad<V: WindowVad> {
     filled: usize,
     fed_samples: usize,
     pub(super) windows: usize,
-    pub(super) speech_windows: usize,
     heard_speech: bool,
 }
 
@@ -65,18 +56,17 @@ impl<V: WindowVad> ChunkedVad<V> {
             filled: 0,
             fed_samples: 0,
             windows: 0,
-            speech_windows: 0,
             heard_speech: false,
         }
     }
 
     pub(super) fn accept(&mut self, samples: &[f32]) -> bool {
-        if samples.len() <= self.fed_samples {
+        if self.heard_speech || samples.len() <= self.fed_samples {
             return self.heard_speech;
         }
         let mut pending = &samples[self.fed_samples..];
         self.fed_samples = samples.len();
-        while !pending.is_empty() {
+        while !pending.is_empty() && !self.heard_speech {
             let take = (SILERO_WINDOW_SAMPLES - self.filled).min(pending.len());
             self.window[self.filled..self.filled + take].copy_from_slice(&pending[..take]);
             self.filled += take;
@@ -93,16 +83,13 @@ impl<V: WindowVad> ChunkedVad<V> {
             self.window[self.filled..].fill(0.0);
             self.push_window();
         }
-        self.heard_speech |= self.vad.finish();
+        self.heard_speech = self.heard_speech || self.vad.finish();
         self.heard_speech
     }
 
     fn push_window(&mut self) {
         self.windows += 1;
-        if self.vad.accept_window(&self.window) {
-            self.speech_windows += 1;
-            self.heard_speech = true;
-        }
+        self.heard_speech = self.vad.accept_window(&self.window);
         self.filled = 0;
     }
 }
@@ -112,8 +99,6 @@ struct SileroWindowVad {
 }
 
 impl WindowVad for SileroWindowVad {
-    // `detected()` covers ongoing speech; a queued segment covers speech that just closed. Drain
-    // the queue each window so long recordings stay bounded.
     fn accept_window(&mut self, window: &[f32]) -> bool {
         self.detector.accept_waveform(window);
         let speech = self.detector.detected() || !self.detector.is_empty();
@@ -138,8 +123,6 @@ impl SileroVadDetector {
         if config.sample_rate != DEFAULT_SAMPLE_RATE {
             return None;
         }
-        // `VadModelConfig::default()` zeroes every numeric field, so every Silero parameter is
-        // set explicitly here.
         let vad_config = VadModelConfig {
             silero_vad: SileroVadModelConfig {
                 model: Some(config.vad_path().to_string_lossy().into_owned()),
@@ -178,14 +161,12 @@ impl SpeechDetector for SileroVadDetector {
     fn summary(&self) -> String {
         let min_speech_ms = (SILERO_MIN_SPEECH_SECONDS * 1_000.0).round() as u32;
         format!(
-            "threshold={SILERO_THRESHOLD:.2} min_speech_ms={min_speech_ms} windows={} speech_windows={}",
-            self.inner.windows, self.inner.speech_windows,
+            "threshold={SILERO_THRESHOLD:.2} min_speech_ms={min_speech_ms} windows={}",
+            self.inner.windows,
         )
     }
 }
 
-// Model-free fallback: the 100 ms frame-percentile energy heuristic. Unlike Silero, this gate is
-// not latched — a brief loud burst followed by steady room tone releases back to non-speech.
 #[derive(Default)]
 pub(super) struct EnergySpeechDetector {
     gate: LiveSpeechGate,
@@ -215,7 +196,6 @@ impl SpeechDetector for EnergySpeechDetector {
 mod tests {
     use super::*;
 
-    // Deterministic stand-in for Silero: flags any window whose mean |sample| crosses `level`.
     #[derive(Default)]
     struct LevelWindowVad {
         level: f32,
@@ -239,7 +219,7 @@ mod tests {
     fn run_split(splits: &[usize]) -> (bool, usize, Vec<Vec<f32>>) {
         let audio: Vec<f32> = (0..4_000).map(|i| ((i % 97) as f32) / 400.0).collect();
         let mut vad = ChunkedVad::new(LevelWindowVad {
-            level: 0.1,
+            level: 1.0,
             ..LevelWindowVad::default()
         });
         let mut offset = 0;
@@ -249,7 +229,6 @@ mod tests {
             }
             let end = (offset + length).min(audio.len());
             vad.accept(&audio[..end]);
-            // Re-feeding the same prefix (busy-engine retry) must be a no-op.
             vad.accept(&audio[..end]);
             offset = end;
         }
@@ -297,6 +276,21 @@ mod tests {
         let tail = &partial.vad.seen[1];
         assert_eq!(&tail[..3], &[0.5, 0.5, 0.5]);
         assert!(tail[3..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn stops_inference_after_the_first_speech_decision() {
+        let mut vad = ChunkedVad::new(LevelWindowVad {
+            level: 0.4,
+            ..LevelWindowVad::default()
+        });
+        let mut audio = vec![0.0; SILERO_WINDOW_SAMPLES];
+        audio.extend_from_slice(&[0.9; SILERO_WINDOW_SAMPLES * 8]);
+        assert!(vad.accept(&audio));
+        audio.extend_from_slice(&[0.9; SILERO_WINDOW_SAMPLES * 3 + 20]);
+        assert!(vad.accept(&audio));
+        assert!(vad.finish());
+        assert_eq!(vad.vad.seen.len(), 2);
     }
 
     #[test]

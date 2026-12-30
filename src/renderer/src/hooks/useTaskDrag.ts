@@ -14,7 +14,6 @@ export const useTaskDrag = (
   const source = useRef<Task | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [movingId, setMovingId] = useState<string | null>(null)
-  // null is a valid destination (independent tasks). undefined means no target.
   const [hovered, setHovered] = useState<string | null | undefined>()
 
   const endDrag = useCallback(() => {
@@ -22,7 +21,6 @@ export const useTaskDrag = (
     setDraggingId(null)
     setHovered(undefined)
   }, [])
-  // A remote move or delete can unmount the source before its dragend fires.
   useEffect(() => {
     const task = source.current
     if (

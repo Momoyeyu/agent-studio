@@ -51,7 +51,6 @@ const hasBuiltinHomeMarkers = (rootSet: ReadonlySet<string>, candidate: string):
 
 const ANTIGRAVITY_ROOT_SUFFIX = '/.gemini/antigravity-cli'
 
-// Only the primary Skill HOME always syncs antigravity-cli; custom Alias homes only when present on disk.
 const resolveSkillHomeDir = (rootSet: ReadonlySet<string>): string | null => {
   for (const root of rootSet) {
     if (!root.endsWith(ANTIGRAVITY_ROOT_SUFFIX)) continue

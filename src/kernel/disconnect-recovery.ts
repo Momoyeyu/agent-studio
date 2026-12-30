@@ -23,7 +23,6 @@ const hasActiveUserDraft = (liveNode: LiveNode): boolean =>
 
 export class DisconnectRecovery {
   private readonly monitors = new Map<string, { owner: LiveNode; monitor: DisconnectMonitor }>()
-  // Keyed by nodeId so stop→start incarnations share the 60s cooldown instead of resetting it.
   private readonly recoveryStates = new Map<string, DisconnectRecoveryState>()
 
   constructor(private readonly deps: DisconnectRecoveryDeps) {}

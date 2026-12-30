@@ -5,11 +5,6 @@ import { getNodeDirectorySnapshot } from '../store-node-directory.ts'
 import { hasReferenceSegment, writeSegmentsToDataTransfer } from './chat/composer-clipboard.ts'
 import { readContainerSegments } from './chat/composer-dom.ts'
 
-/**
- * Lets users select rendered chips in sent bubbles or Report cards and paste them into any
- * composer (including the referenced node itself) with chip identity intact. Selections without
- * chips fall through to native copy, and the composer's own handler wins via `defaultPrevented`.
- */
 export const useReferenceCopy = (): void => {
   useEffect(() => {
     const onCopy = (event: ClipboardEvent) => {

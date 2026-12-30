@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from
 import { useToast } from '@/ui'
 import { api } from '../../api.ts'
 import { ensureLlmSettingsLoaded, getLlmSettingsSnapshot } from '../../llm-settings-store.ts'
-import { clearVoicePolishRevert, retainVoicePolishRevert } from '../../voice-polish-revert.ts'
+import { clearVoicePolishRevert } from '../../voice-polish-revert.ts'
 import { hasOpenChatOverlay } from './composer-action.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { captureComposerCaret } from './composer-insert-text.ts'
@@ -22,11 +22,6 @@ interface VoiceSessionRegistration {
 
 const voiceSessions = new Map<string, VoiceSessionRegistration>()
 
-/**
- * Publishes the live voice session bound to `nodeId`'s composer. Sibling composer hooks (Enter and
- * Send gates, provisional-span deletion) and workspace shortcuts read it imperatively at event
- * time, so no prop drilling and no 10 Hz level/elapsed re-render is needed.
- */
 export const registerVoiceSession = (
   nodeId: string,
   registration: VoiceSessionRegistration
@@ -37,18 +32,15 @@ export const registerVoiceSession = (
   }
 }
 
-/** True while `nodeId` has a non-idle dictation (`starting`/`recording`/`transcribing`/`polishing`). */
 export const isVoiceSessionActive = (nodeId: string): boolean => {
   const registration = voiceSessions.get(nodeId)
   return registration ? registration.getPhase() !== 'idle' : false
 }
 
-/** Drops `nodeId`'s in-flight dictation without inserting (the user deleted its provisional span). */
 export const discardVoiceSession = (nodeId: string): void => {
   voiceSessions.get(nodeId)?.discard()
 }
 
-/** Toggles dictation for `nodeId`; returns false when no composer voice session is mounted. */
 export const toggleVoiceSession = (nodeId: string): boolean => {
   const registration = voiceSessions.get(nodeId)
   if (!registration) return false
@@ -68,10 +60,6 @@ export interface VoiceInputBinding extends VoiceInputSnapshot {
   skipPolish: () => void
 }
 
-/**
- * Binds one voice session to one composer. Keyed by `nodeId` so switching nodes or unmounting
- * disposes the controller, which cancels any open microphone session instead of leaving it live.
- */
 export const useVoiceInput = ({
   nodeId,
   disabled,
@@ -81,7 +69,6 @@ export const useVoiceInput = ({
   const latest = useRef({ disabled, composerRef, toast })
   latest.current = { disabled, composerRef, toast }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `nodeId` is the intentional session key
   const controller = useMemo(
     () =>
       createVoiceInputController<Range>({
@@ -89,8 +76,8 @@ export const useVoiceInput = ({
         isDisabled: () => latest.current.disabled,
         captureCaret: () =>
           captureComposerCaret(latest.current.composerRef?.current?.getElement() ?? null),
-        insertTranscript: (text, caret) =>
-          latest.current.composerRef?.current?.commitVoicePartial(text, caret),
+        insertTranscript: (text, caret, raw) =>
+          latest.current.composerRef?.current?.commitVoicePartial(text, caret, raw),
         setPartialText: (text, caret) =>
           latest.current.composerRef?.current?.setVoicePartial(text, caret),
         toast: {
@@ -105,10 +92,7 @@ export const useVoiceInput = ({
           polish: (input, signal) => api.polishVoiceTranscript(input, signal),
           cancelPolish: (requestId) => api.cancelVoicePolish(requestId),
         },
-        revert: {
-          retain: (raw, polished) => retainVoicePolishRevert(nodeId, raw, polished),
-          clear: () => clearVoicePolishRevert(nodeId),
-        },
+        clearRevert: () => clearVoicePolishRevert(nodeId),
       }),
     [nodeId]
   )
@@ -141,7 +125,6 @@ export const useVoiceInput = ({
     const onKeyDown = (event: KeyboardEvent) => {
       const overlayOpen = typeof document !== 'undefined' && hasOpenChatOverlay(document)
       const phase = controller.getSnapshot().phase
-      // Capture phase + preventDefault keeps ChatView's bubble-phase Escape-to-interrupt quiet too.
       if (shouldSkipPolishOnEscape(event, { phase, overlayOpen })) {
         event.preventDefault()
         event.stopPropagation()

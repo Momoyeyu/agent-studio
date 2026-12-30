@@ -114,10 +114,6 @@ const execInsertText = (doc: Document, data: string): boolean => {
   }
 }
 
-/**
- * Redirects an element-boundary insert into the adjacent cushion text node and re-issues it via
- * `execCommand('insertText')` so the keystroke is neither routed into the chip nor swallowed.
- */
 const insertOutsideChip = (
   doc: Document,
   chip: HTMLElement,
@@ -137,7 +133,6 @@ const execDelete = (doc: Document): boolean => {
   }
 }
 
-/** Removes the whole chip via `execCommand('delete')` when possible so native undo restores it. */
 const removeChip = (doc: Document, chip: HTMLElement): void => {
   const selection = doc.getSelection()
   const fallback = chipBoundary(chip, 'before')
@@ -205,7 +200,6 @@ const snapTarget = (
   return safeCaretBesideChip(chip, snapSideForChipPoint(point, guardChip))
 }
 
-/** Moves any selection endpoint resting inside a chip to that chip's nearest outer edge. */
 export const snapSelectionOutOfChips = (host: HTMLElement): boolean => {
   const selection = host.ownerDocument.getSelection()
   if (!selection || selection.rangeCount === 0) return false
@@ -243,11 +237,6 @@ export interface ComposerChipGuardOptions {
   onMutated: () => void
 }
 
-/**
- * Enforces chip atomicity on the composer host: intercepts `beforeinput` edits that would touch a
- * chip's interior and snaps the caret out of chips on `selectionchange`. Never mutates the DOM
- * while IME composition is active.
- */
 export const attachComposerChipGuard = (
   host: HTMLElement,
   { isComposing, onMutated }: ComposerChipGuardOptions

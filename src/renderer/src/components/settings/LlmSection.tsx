@@ -25,9 +25,7 @@ import { SettingRow } from './SettingRow.tsx'
 export interface LlmSectionProps {
   config: LlmConfigView
   loaded: boolean
-  /** Persists the patch; rejects with an Error whose message is safe to show inline. */
   onSave: (patch: LlmConfigPatch) => Promise<void>
-  /** Explicit user click only. Never rejects for provider errors — returns ok:false. */
   onTest: (draft: LlmTestInput) => Promise<LlmTestResult>
 }
 

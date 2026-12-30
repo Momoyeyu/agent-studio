@@ -170,9 +170,6 @@ describe('Plan B offline session metadata repair + cold-start session associatio
       db.updateNode(id, { session_id: sid, status: 'stopped' })
     }
 
-    // Reproduce the live 950328e polluted state observed in the read-only dry-run:
-    // Boss holds 26fcfa96 (S_BOSS) while QA-Lead has session_id=null with a polluted open segment
-    // pointing at S_RELEASE (de5f2856) and GPUI has session_id=null.
     db.updateNode('n-qa', { session_id: null, status: 'stopped' })
     const first = makePty(db)
     await first.pty.start('n-boss')
@@ -192,7 +189,6 @@ describe('Plan B offline session metadata repair + cold-start session associatio
     expect(db.getNode('n-qa')?.session_id).toBeNull()
     expect(db.getNode('n-gpui')?.session_id).toBeNull()
 
-    // Graceful quit snapshot + stopAll must preserve node session pointers.
     first.pty.lifecycle.beginShutdown()
     const snapshot = first.pty.captureShutdownRecoverySnapshot()
     db.replaceRecoveryEntries(
@@ -204,7 +200,6 @@ describe('Plan B offline session metadata repair + cold-start session associatio
     expect(db.getNode('n-qa')?.session_id).toBeNull()
     expect(db.getNode('n-gpui')?.session_id).toBeNull()
 
-    // Offline window Plan B metadata repair on the closed DB, then kernel boot resetActiveStatuses.
     applyOfflinePlanBMetadata(db, [
       ['n-boss', S_BOSS],
       ['n-qa', S_QA],
@@ -226,7 +221,6 @@ describe('Plan B offline session metadata repair + cold-start session associatio
     expect(db.getNode('n-qa')?.session_id).toBe(S_QA)
     expect(db.getNode('n-gpui')?.session_id).toBeNull()
 
-    // Cold start under new kernel process + real RecoveryManager.
     const cold = makePty(db)
     const recovery = new RecoveryManager(db, cold.pty, () => undefined, {
       concurrency: 3,
@@ -253,7 +247,6 @@ describe('Plan B offline session metadata repair + cold-start session associatio
       expect(gpuiLaunch?.args).not.toContain('--resume')
       expect(gpuiLaunch?.args).not.toContain('--continue')
 
-      // Fresh node writes its pinned session file, while siblings write newer sibling transcripts.
       writeTranscript(freshUuid, 'fresh user turn for GPUI node')
       writeTranscript(S_BOSS, 'boss continuing its own 26fcfa96 context')
       writeTranscript(S_QA, 'qa continuing its own b551cf24 context')

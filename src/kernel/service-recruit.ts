@@ -43,7 +43,6 @@ export const recruitAgent = async (
   const mode: PermissionMode = startupCommand
     ? 'default'
     : (input.mode ?? reference.mode ?? 'default')
-  // A brief auto-starts even with `start: false`, so pre-check it too before creating the node.
   if (input.start !== false || input.brief?.trim()) {
     await service.assertCliLaunchable({
       presetId,
@@ -56,8 +55,6 @@ export const recruitAgent = async (
   const name = allocateUniqueNodeName(service.db, task.id, input.name)
   const nodeModel = startupCommand ? null : input.model?.trim() || null
 
-  // Launch validation can reject unsupported native options. Do it before creating
-  // a worktree and branch, which outlive a failed database insert.
   const fields = service.staticModelFields(presetId, nodeModel, startupCommand, presets, input)
   const ws = resolveRecruitWorkspace(task, cwd, name, input)
   const { node } = service.db.createNode({

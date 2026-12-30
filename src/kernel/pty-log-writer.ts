@@ -32,8 +32,6 @@ const appendBatch = async ({ nodeId, logPath }: PendingLog, payload: string) => 
   }
 }
 
-// The log belongs to the node, not the process. A restart and its markers share the
-// previous process's queue so an atomic trim cannot race the next append.
 export class PtyLogWriter {
   private readonly pending = new Map<string, PendingLog>()
 
@@ -61,7 +59,6 @@ export class PtyLogWriter {
       this.flush(nodeId)
       return
     }
-    // An idle node's startup marker must be visible to the first disk snapshot.
     appendFileSync(logPath, data)
     trimOversizedLog(logPath)
   }

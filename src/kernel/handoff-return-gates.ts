@@ -80,7 +80,6 @@ export const handoffReturnError = (
 
 const blocked = (reason: HandoffReturnBlock): ReturnEvaluation => ({ ok: false, reason })
 
-/** Database gates in contract order: already_returned → … → custom_command. */
 export const evaluateReturnRecord = (
   db: StudioDb,
   nodeId: string,
@@ -130,7 +129,6 @@ const predecessorNode = (node: AgentNode, plan: ReturnPlan): AgentNode => ({
   session_id: plan.sessionId,
 })
 
-/** Exclusive ownership: no other node may bind or legally hold the predecessor session. */
 export const isSessionContested = (db: StudioDb, nodeId: string, sessionId: string): boolean =>
   Boolean(
     db
@@ -156,7 +154,6 @@ const resumeBlock = (
   }
 }
 
-/** File-system, launch, ownership and draft gates. Never probes CLI installation. */
 export const environmentBlock = (
   host: HandoffReturnHost,
   node: AgentNode,
@@ -178,7 +175,6 @@ export const environmentBlock = (
   return null
 }
 
-/** Eligibility of the node's latest segment; `null` unless it is a linked handoff destination. */
 export const getHandoffReturnEligibility = (
   host: HandoffReturnHost,
   node: AgentNode

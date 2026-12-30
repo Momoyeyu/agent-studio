@@ -48,14 +48,11 @@ export const onSessionSegmentTransition = (
   }
 }
 
-/** Call only after the transition committed; listeners rebuild timelines from the database. */
 export const notifySessionSegmentTransition = (transition: SessionSegmentTransition): void => {
   for (const listener of listeners) {
     try {
       listener(transition)
-    } catch {
-      // Timeline notifications are best-effort and must never block session binding.
-    }
+    } catch {}
   }
 }
 
@@ -119,9 +116,7 @@ export const migrateSessionSegments = (db: DatabaseSync): void => {
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_node_session_segments_open_session_unique
        ON node_session_segments(session_id) WHERE ended_at IS NULL AND session_id IS NOT NULL`
     )
-  } catch {
-    // Metadata convergence is best-effort and must never block startup.
-  }
+  } catch {}
 }
 
 export const isSessionOpenOnOtherNode = (
@@ -193,7 +188,6 @@ const latestBrandSql = `SELECT trim(coalesce(base_preset_id, preset_id)) AS bran
   WHERE node_id = ? AND trim(coalesce(base_preset_id, preset_id)) IN (${publicBrands.map(() => '?').join(', ')})
   ORDER BY seq DESC LIMIT 1`
 
-/** Walk the (node_id, seq) index backwards without loading the node's entire chat history. */
 export const latestResolvableSegmentBrand = (db: DatabaseSync, nodeId: string): string | null => {
   const row = db.prepare(latestBrandSql).get(nodeId, ...publicBrands)
   return typeof row?.brand === 'string' ? row.brand : null
@@ -214,7 +208,6 @@ const presetBaseId = (db: DatabaseSync, nodeId: string, presetId: string): strin
     | { base_preset_id?: string | null }
     | undefined
   if (row) return row.base_preset_id ?? null
-  // Deleted alias: inherit the node's last known built-in brand so the new segment never poisons it.
   if (presetId !== 'custom') return latestResolvableSegmentBrand(db, nodeId)
   return null
 }
@@ -302,8 +295,6 @@ export const ensureNodeSessionSegment = (
   const sessionId = node.session_id?.trim() || null
   if (sessionId) closeStaleOpenSegments(db, sessionId, node.id, now)
   const latest = latestSegment(db, node.id)
-  // An active peer's open segment blocks rebinding here, but never rewrite our own bound segment
-  // to null: ownership claims close stopped peers' stale segments before reaching this point.
   if (sessionId && isSessionOpenOnOtherNode(db, sessionId, node.id)) {
     if (latest) return latest
     return insertSegment(db, node, { kind: 'launch', sessionId: null, startedAt: now })

@@ -31,7 +31,6 @@ export const findTailLineStart = (buf: Buffer, maxLines: number): number => {
     if (c !== 10 && c !== 13 && c !== 32 && c !== 9 && c !== 12 && c !== 11) break
     pos -= 1
   }
-  // Extra line margin keeps blank-line runs inside the window so summarizeTerminalTail never needs earlier bytes.
   for (let seen = 0; seen < maxLines + 32 && pos > 0; seen += 1) {
     const nl = buf.lastIndexOf(10, pos - 1)
     if (nl < 0) return 0
@@ -42,7 +41,6 @@ export const findTailLineStart = (buf: Buffer, maxLines: number): number => {
 
 export class PtyOutputPipeline {
   readonly bootId = randomUUID()
-  // Monotonic per-node char offsets survive PTY restarts so renderer baseOffset dedup never drops output.
   readonly offsets = new Map<string, number>()
   private readonly logs = new PtyLogWriter()
 
@@ -62,7 +60,6 @@ export class PtyOutputPipeline {
     liveNode.bufferChars += chunk.length
     if (liveNode.bufferChars <= BUFFER_LIMIT) return
     const target = Math.floor(BUFFER_LIMIT / 2)
-    // Drop the prefix once. Repeated shift() moves the remaining array for every tiny PTY write.
     let start = 0
     for (const part of liveNode.bufferChunks) {
       if (liveNode.bufferChars - part.length < target) break
@@ -178,18 +175,14 @@ export class PtyOutputPipeline {
       const logPath = this.logPathFor(node)
       mkdirSync(dirname(logPath), { recursive: true })
       this.logs.marker(node.id, logPath, formatNotice(text))
-    } catch {
-      // Best-effort log marker.
-    }
+    } catch {}
   }
 
   emitLiveNotice(liveNode: LiveNode, text: string): void {
     const payload = formatNotice(text)
     try {
       this.logs.marker(liveNode.nodeId, liveNode.logPath, payload)
-    } catch {
-      // Best-effort log marker.
-    }
+    } catch {}
     this.appendBuffer(liveNode, payload)
     liveNode.totalCharOffset += payload.length
     this.recordOffset(liveNode.nodeId, liveNode.totalCharOffset)
@@ -239,8 +232,6 @@ export class PtyOutputPipeline {
   ): Promise<TerminalSnapshot> {
     const liveNode = this.getLiveNode(node.id)
     if (liveNode) {
-      // Capture offset BEFORE scheduling the write barrier so every chunk up to snapOffset is
-      // reflected in headless while any chunk arriving after snapOffset stays in renderer pending.
       this.flushTerminalEmit(liveNode)
       screen.flushWrite(liveNode)
       const snapOffset = liveNode.totalCharOffset

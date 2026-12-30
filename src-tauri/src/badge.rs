@@ -55,9 +55,6 @@ impl BadgeCache {
     }
 }
 
-// Pure dedup planner mirroring `computeBadgePresentation`
-// (`src/shared/notifications/badge-presentation.ts`).
-// On macOS, clearing must pass `None` (`set_badge_count(Some(0))` renders a red "0" via tao).
 pub fn plan_badge_actions(
     platform: BadgePlatform,
     cache: &mut BadgeCache,
@@ -189,7 +186,6 @@ mod tests {
                 BadgeAction::SetTitle("(3) Agent Studio".into()),
             ]
         );
-        // >99: badgeCount is 0 and badgeText is "99+".
         assert_eq!(
             plan_badge_actions(
                 BadgePlatform::MacOS,
@@ -201,14 +197,12 @@ mod tests {
                 BadgeAction::SetTitle("(99+) Agent Studio".into()),
             ]
         );
-        // Unchanged badgeText + title -> no native calls.
         assert!(plan_badge_actions(
             BadgePlatform::MacOS,
             &mut cache,
             &input(0, "99+", "(99+) Agent Studio", false, None)
         )
         .is_empty());
-        // Clearing uses None, never Some("0").
         assert_eq!(
             plan_badge_actions(
                 BadgePlatform::MacOS,

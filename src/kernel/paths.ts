@@ -49,9 +49,7 @@ export const resolveDirectory = (dir: string, base = process.cwd()): string => {
   try {
     const canonical = realpathSync(target)
     if (statSync(canonical).isDirectory()) return canonical
-  } catch {
-    // Missing or inaccessible path.
-  }
+  } catch {}
   throw new Error(`Directory does not exist or is not accessible: ${target}`)
 }
 
@@ -128,7 +126,6 @@ const isRetryableReplaceError = (err: unknown): boolean => {
   return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
 }
 
-// Retries transient Windows AV/indexer locks (EPERM/EBUSY/EACCES) on rename within one directory.
 export const renameWithRetrySync = (fromPath: string, toPath: string): void => {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -182,9 +179,7 @@ export const writeFileAtomicSync = (
   } finally {
     try {
       rmSync(tmpPath, { force: true })
-    } catch {
-      // best-effort cleanup of temporary file
-    }
+    } catch {}
   }
 }
 
@@ -271,7 +266,6 @@ export const discoverUserPath = (options: { force?: boolean } = {}): Promise<str
     if (inflightLoginPath) return inflightLoginPath
     if (cachedLoginPath !== null) return Promise.resolve(cachedLoginPath)
   }
-  // Only the newest discovery may publish PATH. Earlier callers follow its result.
   const discovery: Promise<string> = discoverUserPathUncached()
     .then((userPath) => {
       if (inflightLoginPath !== discovery) return inflightLoginPath ?? cachedLoginPath ?? userPath
@@ -297,7 +291,6 @@ const discoverUserPathUncached = async (): Promise<string> => {
     try {
       const { stdout } = await execFileAsync(shell, ['-ilc', 'printf "%s" "$PATH"'], {
         timeout: 2500,
-        // An interactive login shell sources user rc files: no Studio tokens in its environment.
         env: { ...auxiliaryProcessEnv(process.env), HOME: home },
       })
       loginEntries = stdout.split(delimiter).filter(Boolean)

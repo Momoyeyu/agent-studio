@@ -29,7 +29,6 @@ const useWorkspaceShell = () => {
   useIdlePreload(WORKSPACE_PRELOADERS)
   useReferenceCopy()
   const store = useStudioStore()
-  // After useStudioStore so the store drains pre-mount buffered Kernel events first.
   useRendererDecisionNotifications()
   const toast = useToast()
   const dialogs = useWorkspaceDialogs()
@@ -67,6 +66,8 @@ const useWorkspaceShell = () => {
 
   useWorkspaceShortcuts({
     hasTask: Boolean(selection.task),
+    voiceNodeId:
+      settings.settingsOpen || panels.diffLayout?.overlay ? null : (selection.node?.id ?? null),
     onToggleSidebar: panels.toggleSidebar,
     onToggleReports: panels.toggleReportsPanel,
     onSearchAgents: panels.openSidebarSearch,

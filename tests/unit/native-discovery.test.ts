@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const fakePath = vi.hoisted(() => ({ value: '' }))
 vi.mock('../../src/kernel/paths.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/kernel/paths.ts')>()),
-  // Only the fake bin dir: a real CLI on the machine's PATH must never run in tests.
   discoverUserPath: async () => fakePath.value,
 }))
 
@@ -57,7 +56,6 @@ describe('native discovery parsers', () => {
     expect(
       parseHelpEffortLevels('\u001b[1m--effort\u001b[0m <l>  (choices: "low", "high")', '--effort')
     ).toEqual(['low', 'high'])
-    // Prose in parentheses is not a value list, and another flag's list never counts.
     expect(parseHelpEffortLevels(CLAUDE_HELP, '--model')).toBeNull()
     expect(parseHelpEffortLevels(CLAUDE_HELP, '--reasoning')).toBeNull()
     expect(parseHelpEffortLevels('  --effort-mode <m>  (a, b)', '--effort')).toBeNull()
@@ -126,7 +124,6 @@ describe.skipIf(process.platform === 'win32')('readTrustedHelp on a trusted CLI'
   let log = ''
   const tempDirs: string[] = []
 
-  /** A fake trusted CLI that logs argv, cwd and the env it received, then answers. */
   const installCli = (name: string, body: string) => {
     const file = join(bin, name)
     writeFileSync(
@@ -142,7 +139,6 @@ describe.skipIf(process.platform === 'win32')('readTrustedHelp on a trusted CLI'
     bin = mkdtempSync(join(tmpdir(), 'studio-trusted-bin-'))
     tempDirs.push(bin)
     log = join(bin, 'calls.log')
-    // The fake CLIs use system tools; no real CLI lives in these system directories.
     fakePath.value = [bin, '/usr/bin', '/bin'].join(':')
     vi.stubEnv('AGENT_STUDIO_MASTER_TOKEN', 'master-secret')
     vi.stubEnv('ANTHROPIC_API_KEY', 'api-secret')

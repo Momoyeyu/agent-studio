@@ -7,7 +7,6 @@ import {
 } from './reference-tokens.ts'
 import type { NodeDirectoryEntry, NodeDirectorySnapshot } from './store-node-directory.ts'
 
-/** Shared verbatim with the composer's imperative chips so both surfaces stay pixel-identical. */
 export const REFERENCE_CHIP_CLASS =
   'rounded-[3px] bg-accent/10 px-[3px] text-accent [box-decoration-break:clone]'
 
@@ -37,11 +36,6 @@ export const resolveReferenceDisplay = (
   return { label: imageRefLabel(index), missing }
 }
 
-/**
- * Resolves a composer chip's live label and validity: node names come from the live directory
- * (so renames update in place), image numbers from the chip's stable attachment id (so removing
- * an image marks only its own chips invalid instead of silently rebinding the rest).
- */
 export const resolveComposerChipDisplay = (
   target: ReferenceTarget,
   directory: NodeDirectorySnapshot,
@@ -53,7 +47,6 @@ export const resolveComposerChipDisplay = (
   if (target.kind === 'file' || target.kind === 'folder') {
     return { label: fileBaseName(target.path), missing: false }
   }
-  // Legacy `[图片 N]` chips (pasted from a sent bubble) carry no attachment id, so they stay valid.
   if (!target.attachmentId) return { label: imageRefLabel(target.index), missing: false }
   const index = resolveImageIndex(target, attachmentIds)
   return { label: imageRefLabel(index ?? target.index), missing: index === null }

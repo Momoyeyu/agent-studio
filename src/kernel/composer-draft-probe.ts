@@ -23,13 +23,9 @@ const PROMPT_TOKEN_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
 const PROMPT_CHAR_RE = /^[>❯›]$/
 const COMPOSER_FRAME_CHAR_RE = /^[╭│]$/
 const PROMPT_PLACEHOLDER_RE = /^(?:Ask anything|Type your message)$/i
-// Claude shows this hint inside its own composer while messages sit in its queue, dim except for
-// the block cursor (inverse) on the first letter, which would otherwise read as a pasted chip.
 const QUEUED_EDIT_PLACEHOLDER_RE = /^press\s+up\s+to\s+edit(?:\s+queued\s+messages?)?$/i
 const QUEUED_HINT_RE =
   /^\s*(?:[│┃]\s*)?(?:[1-9]\d*\s+(?:messages?|prompts?)\s+queued(?:\s*[(·].*)?|queued (?:messages?|prompts?):?|(?:press\s+)?ctrl[+-]x to edit|ctrl[+-]s to (?:queue|send))\s*(?:[│┃]\s*)?$/i
-// Canonical-mode PTYs (ECHOCTL) echo control keys such as Esc/Ctrl+C as literal caret pairs
-// (`^[`, `^C`, `^?`) after the prompt; a composer holding only those echoes has no real draft.
 const CARET_CONTROL_ECHO_ONLY_RE = /^(?:\^[@-_?])+$/
 
 const isGrayPlaceholderColor = (mode: number, color: number): boolean => {
@@ -164,7 +160,6 @@ const findComposerWindow = (
   return null
 }
 
-/** Non-empty screen rows and the composer window among them. */
 const readComposer = (screen: ComposerScreenSource, composerOnly: boolean) => {
   const buf = screen.buffer.active
   const nonEmpty: string[] = []
@@ -183,22 +178,18 @@ const readComposer = (screen: ComposerScreenSource, composerOnly: boolean) => {
   return { nonEmpty, lineAt, window: findComposerWindow(nonEmpty, lineAt, composerOnly) }
 }
 
-/** A prompt row's text without its prompt marker and box borders. */
 const promptText = (row: string) =>
   row
     .replace(PROMPT_TOKEN_RE, '')
     .replace(/[│┃]\s*$/, '')
     .trim()
 
-/** Whether the composer's prompt row holds nothing but `/`, the key that opens a palette. */
 export const hasLoneSlashDraft = (screen: ComposerScreenSource): boolean => {
   const { nonEmpty, window } = readComposer(screen, false)
   const row = window ? (nonEmpty[window.promptIndex] ?? '') : ''
   return PROMPT_TOKEN_RE.test(row) && promptText(row) === '/'
 }
 
-// Unfocused CLIs (e.g. Kimi on ?1004h focus-out) dim the whole composer including its prompt,
-// whereas focused composers dim only placeholder text relative to a bright prompt.
 const detectComposerDimmed = (
   window: ComposerWindow,
   nonEmpty: string[],
@@ -225,8 +216,6 @@ const detectComposerDimmed = (
   return false
 }
 
-// Reads cell attributes inside the CLI composer so dim placeholders ("Try ...") never block
-// auto-sleep while real text, attachment chips, and autocomplete/queued hints always do.
 export const probeComposerDraft = (
   screen: ComposerScreenSource,
   { composerOnly = false } = {}
@@ -259,7 +248,6 @@ export const probeComposerDraft = (
     const boxed = window.rightCol > window.leftCol && window.leftCol >= 0
     const startCol = boxed ? Math.max(promptCol, window.leftCol + 1) : promptCol
     const endCol = boxed ? Math.min(screen.cols, window.rightCol) : screen.cols
-    // Some composers draw the input row's right border one cell inside its box edge.
     const trailingPipeStart = boxed ? window.rightCol - 1 : startCol
     if (scanComposerLine(line, startCol, endCol, trailingPipeStart, composerDimmed, textParts)) {
       return { hasDraft: true, reason: 'chip' }

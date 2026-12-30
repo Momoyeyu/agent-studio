@@ -188,9 +188,7 @@ afterEach(async () => {
   for (const ws of sockets.splice(0)) {
     try {
       ws.terminate()
-    } catch {
-      // Already closed.
-    }
+    } catch {}
   }
   for (const kernel of kernels.splice(0)) {
     await kernel.shutdown()
@@ -199,9 +197,7 @@ afterEach(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       try {
         child.kill('SIGKILL')
-      } catch {
-        // Already gone.
-      }
+      } catch {}
     }
   }
   for (const pid of trackedPids) {
@@ -212,9 +208,7 @@ afterEach(async () => {
       } catch {
         try {
           process.kill(pid, 'SIGKILL')
-        } catch {
-          // Already reaped.
-        }
+        } catch {}
       }
     }
   }
@@ -304,7 +298,6 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       await queryPid(stateDir, interactionModal.id),
       await queryPid(stateDir, busyNoSession.id),
     ]
-    // Wait past one log/screen tick so modal & busy states are evaluated before snapshot.
     await sleep(450)
 
     const snapshot = k1.pty.captureShutdownRecoverySnapshot()
@@ -457,12 +450,10 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       rootDir.replace(/[^a-zA-Z0-9]/g, '-'),
       `${deltaSession}.jsonl`
     )
-    // A stopped sibling's transcript updated after peers started must never be adopted during teardown.
     appendFileSync(
       deltaTranscript,
       `${JSON.stringify({ type: 'assistant', cwd: rootDir, sessionId: deltaSession, message: { role: 'assistant', content: 'LATE_FLUSH_DELTA' } })}\n`
     )
-    // READY bytes precede the quiet-screen transition. Only beta should be active at shutdown.
     await waitFor(() =>
       [alpha, beta, gamma, wtOwner, wtPeer].every(
         (node) => k1.db.getNode(node.id)?.status === 'idle'
@@ -531,8 +522,6 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       )
     }
 
-    // On-demand wake: each dormant node resumes its own session in its own cwd, without
-    // borrowing a same-cwd sibling's (beta shares rootDir with alpha; wt-peer shares the worktree).
     const wakeTargets = [
       { node: wtOwner, cwd: worktreeDir },
       { node: alpha, cwd: rootDir },
@@ -687,7 +676,6 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     const idlePid = await queryPid(stateDir, idle.id)
     const rootPid = await queryPid(stateDir, root.id)
 
-    // Abrupt crash: SIGKILL kernel first so it cannot run graceful shutdown handlers, then kill PTY groups.
     if (child.pid) {
       child.kill('SIGKILL')
       await new Promise<void>((r) => child.once('exit', () => r()))
@@ -696,12 +684,9 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       try {
         if (process.platform !== 'win32') process.kill(-pid, 'SIGKILL')
         else process.kill(pid, 'SIGKILL')
-      } catch {
-        // Already dead.
-      }
+      } catch {}
     }
     await waitFor(() => !isPidAlive(rootPid) && !isPidAlive(busyPid) && !isPidAlive(idlePid), 5000)
-    // The manual node.stop RPC is gone; mark the idle root stopped so crash recovery only counts busy + idle.
     const crashDb = new StudioDb(dbPath)
     crashDb.db.prepare("UPDATE nodes SET status = 'stopped' WHERE id = ?").run(root.id)
     crashDb.close()
@@ -758,7 +743,6 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     const stoppedNode = k2.db.getNode(task.root_node_id)
     expect(stoppedNode?.status).toBe('stopped')
     if (!stoppedNode) throw new Error('Missing stopped root node')
-    // Fresh PtyManager hydrates stopped offsets from disk logs; post-restart output must advance past it (AGENTS.md #4).
     const hydratedOffset = k2.pty.getSnapshotWithOffset(stoppedNode).total_chars
     expect(hydratedOffset).toBeGreaterThan(0)
 
@@ -846,12 +830,10 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       },
     ])
 
-    // Human takeover: type while waitUntilReadyForRecovery is pending on the first item.
     const firstItem = k2.db.listRecoveryEntries()[0]!
     const runPromise = k2.recovery.start()
     await waitFor(() => k2.db.getRecoveryEntry(firstItem.node_id)?.state === 'restored', 5000, 5)
     k2.pty.writeInput(firstItem.node_id, 'manual-cmd')
-    // Cancel remaining queued items once the first item has been dequeued.
     k2.recovery.cancel()
     await runPromise
     const afterCancel = k2.recovery.getStatus()
@@ -861,13 +843,11 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       expect(countContinues(k2, root.id, 'human-takeover')).toBe(0)
     }
 
-    // Re-run cancelled items to let flaky-worker fail naturally (exits -> stopped).
     k2.db.markRecoveryPendingWhere(['cancelled'], 'pending')
     await k2.recovery.start({ force: true })
     await waitFor(() => k2.recovery.getStatus().phase === 'completed')
     expect(k2.db.getRecoveryEntry(failing.id)?.state).toBe('failed')
 
-    // Fix flaky-worker's preset to an idle fake-cli and retry only the failed item.
     k2.service.upsertPreset({
       id: 'rec-fail',
       display_name: 'rec-fail',
@@ -1048,7 +1028,6 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       await sleep(40)
     }
     await waitFor(() => pendingEchoes.size === 0, 8000, 20)
-    // Let background streaming continue briefly to prove sustained 0-frame filtering.
     await sleep(600)
     const totalDurationMs = performance.now() - benchStart
     histogram.disable()

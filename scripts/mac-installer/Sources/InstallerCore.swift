@@ -1,9 +1,5 @@
 import Foundation
 
-/// Parsed app version (`0.9.2` or `0.9.2-beta.abc1234`). Numeric components compare first and a
-/// release outranks a prerelease with the same numeric core. Prerelease identifiers compare
-/// lexically only as a tiebreaker for `Comparable`; `InstallDecision` never treats two beta SHAs
-/// on the same numeric core as an upgrade or downgrade.
 struct AppVersion: Equatable, Comparable, CustomStringConvertible {
   let numbers: [Int]
   let prerelease: String?
@@ -56,7 +52,6 @@ struct AppVersion: Equatable, Comparable, CustomStringConvertible {
   }
 }
 
-/// What the installer is about to do relative to whatever is already in /Applications.
 enum InstallDecision: Equatable {
   case freshInstall
   case upgrade(from: String)
@@ -82,9 +77,6 @@ enum InstallDecision: Equatable {
     return installed < payload ? .upgrade(from: installed.raw) : .downgrade(from: installed.raw)
   }
 
-  /// Pure confirmation-sheet policy so the destructive-action rules stay unit-tested without
-  /// AppKit. A downgrade is tinted destructive and never bound to Return, so a stray Return
-  /// activates Cancel instead of installing an older version.
   var confirmSheetPlan: ConfirmSheetPlan? {
     switch self {
     case .freshInstall, .upgrade:
@@ -117,7 +109,6 @@ struct ConfirmSheetPlan: Equatable {
   let isConfirmDefault: Bool
 }
 
-/// Same-volume paths for a transactional replace of `/Applications/<Product>.app`.
 struct InstallLayout: Equatable {
   let productName: String
   let applicationsDir: URL
@@ -136,7 +127,6 @@ struct InstallLayout: Equatable {
   }
 }
 
-/// Recovery action when a previous installer run died mid-swap.
 enum SwapRecovery: Equatable {
   case none
   case restoreBackup
@@ -152,7 +142,6 @@ enum SwapRecovery: Equatable {
   }
 }
 
-/// Controlled, localizable failure categories. Raw NSError details stay in the log only.
 enum InstallerFailure: String, CaseIterable, Equatable {
   case alreadyRunning = "error.alreadyRunning"
   case payloadMissing = "error.payloadMissing"

@@ -1,8 +1,6 @@
 import { clearReadSurface, setReadSurface } from '../read-state.ts'
 import type { TerminalSession } from './terminal-session.ts'
 
-// The terminal keeps its layout box under Chat (visibility:hidden) so PTY size tracks the Stage;
-// visual visibility must come from the active view, not offsetParent or IntersectionObserver.
 export const syncTerminalReadSurface = (
   session: TerminalSession,
   container: HTMLElement,
@@ -21,8 +19,6 @@ export const observeTerminalReadSurface = (
   isVisible: () => boolean
 ) => {
   const sync = () => syncTerminalReadSurface(session, container, isActive(), isVisible)
-  // `offsetParent` forces layout; trackpad scroll and TUI redraws fire many events per frame, so
-  // read it at most once per animation frame instead of on every event.
   let rafId: number | null = null
   const scheduleSync = () => {
     rafId ??= requestAnimationFrame(() => {

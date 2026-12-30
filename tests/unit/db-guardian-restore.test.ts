@@ -102,7 +102,6 @@ const writeGarbageHeader = (dbPath: string, fill = 0x41): Buffer => {
   return bytes
 }
 
-// Probes a copy so the read-only check never leaves -shm/-wal beside the original corrupt file.
 const expectQuickCheckFails = (sourcePath: string): number | null => {
   const probePath = `${sourcePath}.probe`
   copyFileSync(sourcePath, probePath)
@@ -119,9 +118,7 @@ const expectQuickCheckFails = (sourcePath: string): number | null => {
   } finally {
     try {
       probe?.close()
-    } catch {
-      // Ignore close errors on a corrupt probe copy.
-    }
+    } catch {}
     for (const suffix of ['', '-wal', '-shm']) rmSync(`${probePath}${suffix}`, { force: true })
   }
   expect(isOk).toBe(false)

@@ -16,7 +16,6 @@ const SWARM_OPTIONS: { value: SwarmChoice; label: string }[] = [
   { value: 'off', label: '关闭' },
 ]
 
-/** Cached, read-only catalog of an existing node; used only to offer verified effort values. */
 export const useNodeCatalog = (
   node: { task_id: string; id: string } | null | undefined
 ): NativeCatalog | null => {
@@ -41,10 +40,6 @@ export const useNodeCatalog = (
   return catalog
 }
 
-/**
- * Effort and swarm for a CLI that declares them. Known effort values come from a catalog of the
- * same CLI with their source; otherwise the value is free text that the kernel validates.
- */
 export const NativeLaunchFields = ({
   brand,
   draft,

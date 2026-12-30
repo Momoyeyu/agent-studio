@@ -1,8 +1,5 @@
 import type { NativeCapabilities } from './native-controls.ts'
 
-// In-session and launch controls observed on the public CLIs (see the 0.9.0 observations). They are
-// discovery context and launch data. Commands not listed here still work after a live observation.
-
 export const CLAUDE_NATIVE: NativeCapabilities = {
   effort: { flag: '--effort' },
   unknown_command: 'rejected',

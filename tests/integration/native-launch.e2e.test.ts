@@ -25,7 +25,6 @@ import {
   waitIdle,
 } from './native-e2e-helpers.ts'
 
-// PATH discovery sees only this suite's trusted-bin: a CLI installed on the machine never runs.
 const trusted = vi.hoisted(() => ({ dir: '' }))
 vi.mock('../../src/kernel/paths.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/kernel/paths.ts')>()),
@@ -65,16 +64,11 @@ const presetsFor = (sandbox: Sandbox) =>
   ])
 
 const setup = async () => {
-  // The desktop's own environment carries a swarm switch that must never leak into a launch.
   const sandbox = createSandbox({ KIMI_CODE_SWARM: '1' })
   const kernel = await bootKernel(sandbox, presetsFor(sandbox))
   return { sandbox, kernel }
 }
 
-/**
- * Binds a Codex session, then relaunches it twice. The node is stopped afterwards, so the next one
- * never shares its cwd with a live Codex peer.
- */
 const resumeCodex = async (
   { sandbox, kernel, team }: { sandbox: Sandbox; kernel: Kernel; team: Team },
   name: string,
@@ -107,7 +101,6 @@ const recruitIdle = async (kernel: Kernel, team: Team, body: Record<string, unkn
   return node
 }
 
-// The wrapper is a POSIX shell script; Windows covers the same paths through tests/unit.
 describe.skipIf(process.platform === 'win32')('native launch options on real PTYs', () => {
   it(
     'launches with exactly the requested effort, model and swarm at creation, recruitment, handoff and switch',
@@ -149,7 +142,6 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
       expect(on).toMatchObject({ argv: ['--model', 'k2-pro'], env: { KIMI_CODE_SWARM: '1' } })
       expect((await swarmEnv('kimi-off', { swarm: false })).env.KIMI_CODE_SWARM).toBe('0')
       expect((await swarmEnv('kimi-default', {})).env).not.toHaveProperty('KIMI_CODE_SWARM')
-      // A preset's own swarm environment stays as configured unless the node sets it.
       const presetSwarm = await swarmEnv('kimi-preset', { preset_id: 'nat-kimi-swarm' })
       expect(presetSwarm.env.KIMI_CODE_SWARM).toBe('1')
       const presetOff = await swarmEnv('kimi-preset-off', {
@@ -159,7 +151,6 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
       expect(presetOff.env.KIMI_CODE_SWARM).toBe('0')
       expect(eventsOf(sandbox, on.id, 'start')[0]).toMatchObject({ swarm: true })
 
-      // Options go before a preset's `--`; its positional tail is never rewritten.
       const tail = await recruitIdle(kernel, team, {
         name: 'tail',
         preset_id: 'nat-codex-tail',
@@ -221,7 +212,6 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
     TEST_TIMEOUT_MS
   )
 
-  // Codex `-c` is a config override (`value_flags`), unlike Claude's `-c` (--continue).
   it(
     "keeps the preset's `-c key=value` overrides when a Codex session is resumed",
     async () => {
@@ -239,7 +229,6 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
           'resume',
           session,
         ])
-      // Without a node effort, the preset's own effort override must survive the resume too.
       const presetOnly = await resumeCodex(context, 'preset-only', 'nat-codex-low', {})
       expect
         .soft(presetOnly.first)
@@ -303,7 +292,6 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
       ]
       for (const [code, attempt] of refusals) expect(await codeOf(attempt())).toBe(code)
 
-      // Live predecessors keep their process, session and history when a switch is refused.
       const live = (id: string) => ({
         pid: livePid(kernel, id),
         session: kernel.db.getNode(id)?.session_id,
@@ -333,7 +321,6 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
       expect(kernel.db.getNode(team.rootId)).toMatchObject({ effort: null, swarm: null })
       expect(snapshot()).toEqual(before)
 
-      // Effort values are checked against the trusted CLI's help once discovery has read it.
       const helpLog = join(trusted.dir, 'claude-help.log')
       writeFileSync(
         join(trusted.dir, 'claude'),
@@ -370,7 +357,6 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
         expect(token).toBe('none')
         expect(cwd).toContain('studio-cli-help-')
       }
-      // Discovery reads only the bare public CLI, never a wrapper, alias or preset command.
       expect(wrapperRuns()).toBe(runsBefore)
       expect(await codeOf(team.recruit({ name: 'ultra', effort: 'ultra', start: false }))).toBe(
         'native_launch.unsupported_value'

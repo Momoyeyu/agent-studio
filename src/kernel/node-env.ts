@@ -9,7 +9,6 @@ export const createNodeEnvProvider = (
   getServerUrl: () => string
 ) => {
   return async (node: AgentNode): Promise<Record<string, string>> => {
-    // Read the latest PATH after boot discovery so forced re-discovery applies to spawns.
     const userPath = await userPathPromise.then(() => discoverUserPath().catch(() => ''))
     const task = db.getTask(node.task_id)
     const project = task?.project_id ? db.getProject(task.project_id) : undefined

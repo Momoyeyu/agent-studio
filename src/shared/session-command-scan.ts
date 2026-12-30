@@ -94,7 +94,6 @@ const unwrapScriptQuotes = (tokens: CommandToken[], isCmd: boolean): string | nu
   const rawScript = tokens.map((t) => t.raw).join(' ')
   if (!rawScript) return null
   if (isWrappedInOuterQuotes(rawScript)) return rawScript.slice(1, -1)
-  // `cmd /c ""C:\Program Files\...\claude.cmd" args"` wraps an already-quoted command line.
   if (isCmd && rawScript.length >= 4 && rawScript.startsWith('""') && rawScript.endsWith('"')) {
     const inner = rawScript.slice(1, -1)
     if (hasBalancedQuotes(inner)) return inner
@@ -282,7 +281,6 @@ const scanCommandArgs = (
     if (!tok) continue
     const val = tok.value
     if (COMMAND_SEPARATORS.has(val) || val === '--') break
-    // `codex exec ...` treats subsequent words as prompt/exec input, not the top-level `resume` subcommand.
     if (commandName === 'codex' && val === 'exec') break
 
     const match = matchResumeToken(tokens, i, commandName, allowStrip)

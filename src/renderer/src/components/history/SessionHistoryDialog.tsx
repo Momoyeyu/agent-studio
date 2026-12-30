@@ -10,7 +10,6 @@ import { SessionHistoryEntryRow } from './SessionHistoryEntry.tsx'
 export interface SessionHistoryDialogProps {
   node: AgentNode
   presets: CommandPreset[]
-  /** Changes after each return attempt settles. */
   refreshKey: unknown
   returnBusy: boolean
   onClose: () => void
@@ -26,7 +25,6 @@ export const SessionHistoryDialog = ({
   onRequestReturn,
 }: SessionHistoryDialogProps) => {
   const [recheck, setRecheck] = useState(0)
-  // A new session (handoff, /clear, return) or a settled return attempt re-reads the first page.
   const history = useSessionHistory(
     node.task_id,
     node.id,

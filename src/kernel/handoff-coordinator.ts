@@ -151,7 +151,6 @@ export class HandoffCoordinator {
     return state
   }
 
-  /** Persists the prompt as a pending system message plus its crash-recovery row. */
   private enqueue(
     taskId: string,
     nodeId: string,
@@ -190,12 +189,9 @@ export class HandoffCoordinator {
     const handoff = callerId ? input.handoff !== false : input.handoff === true
     const { task, node: initialNode } = this.authorize(input, callerId, handoff)
 
-    // Probe session capture one last time before stopping the predecessor process.
     host.pty.flushSessionCapture(initialNode.id)
     const prevNode = host.requireNode(initialNode.id)
     const plan = planHandoff(host, input, task, prevNode, handoff, callerId)
-    // Refuse switching to an uninstalled CLI before stopping the healthy predecessor or starting
-    // the agent handoff cooldown.
     if (plan.shouldStart && host.assertCliLaunchable) {
       await host.assertCliLaunchable({
         presetId: plan.nextPresetId,
@@ -214,7 +210,6 @@ export class HandoffCoordinator {
     }
     host.assertTaskWritable(task.id)
 
-    // Re-probe transcript paths after the predecessor exits (CLIs may flush final turns on exit).
     const finalPrevSessionId =
       host.db.getNode(prevNode.id)?.session_id?.trim() || plan.prevSessionId
     plan.prevSessionId = finalPrevSessionId
@@ -317,9 +312,7 @@ export class HandoffCoordinator {
       try {
         host.db.setMessageDelivery(messageId, status)
         host.emit.nodes(state.task_id)
-      } catch {
-        // Ignore teardown DB errors.
-      }
+      } catch {}
       if (status === 'delivered') {
         updateIfCurrent({ status: 'delivered', reason: null })
         return

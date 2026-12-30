@@ -7,10 +7,6 @@ import { HandoffDetailDialog } from '../dialogs/HandoffDetailDialog.tsx'
 import { HandoffReturnConfirm, type HandoffReturnRequest } from './HandoffReturnConfirm.tsx'
 import { SessionHistoryDialog } from './SessionHistoryDialog.tsx'
 
-/**
- * The handoff details panel, the node history dialog and the one-step return they share. The
- * confirmation lives here so it survives the panel closing when the kernel dismisses the handoff.
- */
 export const HandoffHistoryDialogs = ({
   presets,
   allNodes,
@@ -34,7 +30,6 @@ export const HandoffHistoryDialogs = ({
     ? (allNodes.find(({ id }) => id === historyNode.id) ?? historyNode)
     : null
   const isReturning = (nodeId: string) => returnRequest?.node.id === nodeId
-  // One confirmation at a time; later clicks are ignored until it closes.
   const requestReturn = (request: HandoffReturnRequest) =>
     setReturnRequest((current) => current ?? request)
 

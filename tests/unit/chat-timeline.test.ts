@@ -166,7 +166,6 @@ describe('ChatTimelineService', () => {
     expect(locate).toHaveBeenCalledTimes(initialLocates)
     events.length = 0
 
-    // A wrong-thread hint must not replace the currently verified transcript.
     const foreign = rollout('01', SESSION_B)
     writeFileSync(foreign, meta(SESSION_B) + user('foreign', 'foreign'))
     boundFile = foreign
@@ -363,8 +362,6 @@ describe('ChatTimelineService', () => {
     await timeline.subscribe(root.id)
     events.length = 0
 
-    // TranscriptTailer opens and closes per read, so no descriptor is held on the destination:
-    // renameSync (MoveFileExW on Windows) can atomically replace it while subscribed.
     const compactedPath = `${file}.tmp`
     writeFileSync(compactedPath, claudeUser('u-new', 'after compact'))
     renameSync(compactedPath, file)
@@ -439,8 +436,6 @@ describe('ChatTimelineService', () => {
     mkdirSync(dirname(link), { recursive: true })
     symlinkSync(outside, link)
 
-    // On Windows TEMP can itself be under USERPROFILE or LOCALAPPDATA. A broader
-    // discovery root must not override the CLI directory containing this link.
     const profile = dirname(outside)
     const cliDir = join(profile, 'sandbox-claude')
     for (const roots of [
@@ -621,7 +616,6 @@ describe('ChatTimelineService', () => {
         .join('')
     )
 
-    // Probe polls history before the 500ms poll attaches the tailer.
     await tick(40)
     const probe = await timeline.history(root.id, undefined, 200)
     expect(probe.items.map((i) => i.kind)).toEqual(['user', 'assistant'])
@@ -655,7 +649,6 @@ describe('ChatTimelineService', () => {
     ])
     expect(deltaItems.some((i) => i.kind === 'assistant' && i.text === 'First reply.')).toBe(true)
     expect(deltaItems.some((i) => i.text.includes('<system-reminder>'))).toBe(false)
-    // The final marker updates the existing bubble after the initial history frame.
     const replies = deltaItems.filter((i) => i.kind === 'assistant')
     expect(replies.map((i) => i.turn_role)).toEqual(['process', 'final'])
     expect(replies[1]?.id).toBe(replies[0]?.id)

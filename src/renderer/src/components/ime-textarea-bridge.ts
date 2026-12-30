@@ -75,7 +75,6 @@ const createMirrorListeners = (
       handlers.armSettleFallback()
     }
   },
-  // Defer textarea writes until the web engine finishes applying insertText / insertCompositionText.
   beforeinput: () => {
     state.isNativeInputPending = true
     handlers.clearSyncTimer()
@@ -192,8 +191,6 @@ const createTextareaMirror = (textarea: HTMLTextAreaElement): TerminalImeContext
       timers.clearSettleTimer()
     }
     if (!state.isComposing && !state.isNativeInputPending) {
-      // Non-IME keystrokes have already been read by xterm; sync immediately so a fast following
-      // IME punctuation key sees the updated surrounding context before its NSEvent reaches the IME.
       sync()
     }
     scheduleSync()
@@ -220,8 +217,6 @@ export const attachTerminalImeContext = (
   term: Terminal,
   enabled = true
 ): TerminalImeContextHandle | null => {
-  // Only enable the helper-textarea context patch on macOS (NSTextInputClient);
-  // mutating textarea value/selection around composition disrupts Windows 11 TSF IMEs.
   const textarea = enabled ? term.textarea : undefined
   if (!textarea) return null
   return createTextareaMirror(textarea)

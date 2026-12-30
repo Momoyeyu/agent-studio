@@ -20,8 +20,6 @@ const hasModelNotFoundCode = (value: Record<string, unknown>): boolean => {
   return typeof value.message === 'string' && MODEL_NOT_FOUND_CODE_RE.test(value.message)
 }
 
-// Custom gateways often return 404 for an unimplemented /v1/models route; only an explicit
-// backend 404 model_not_found for the selected model is a hard rejection.
 export const isExplicitModelNotFoundError = (err: unknown): boolean => {
   let current: unknown = err
   for (let depth = 0; depth < 4 && current !== null && current !== undefined; depth++) {

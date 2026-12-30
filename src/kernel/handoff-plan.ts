@@ -250,13 +250,10 @@ export const writeHandoffArtifact = (
       context,
     }
   } catch {
-    // A read-only task directory must not strand the stopped predecessor.
     return { ...EMPTY_HANDOFF_ARTIFACTS, context }
   }
 }
 
-// The prompt is built after the destination segment is recorded, so it is the newest handoff row.
-// Walking the (node_id, seq) index from the newest stops at a second handoff row: an older one.
 export const OLDER_HANDOFF_SQL = `SELECT 1 FROM node_session_segments WHERE node_id = ? AND kind = 'handoff'
   ORDER BY seq DESC LIMIT 1 OFFSET 1`
 
@@ -319,7 +316,6 @@ export const captureHandoffLaunch = (node: AgentNode, sessionId: string | null) 
   swarm: node.swarm ?? null,
 })
 
-/** Opens the destination segment; a context handoff also links it to its predecessor. */
 export const recordHandoffDestination = (
   db: StudioDb,
   plan: HandoffPlan,
@@ -339,7 +335,6 @@ export const recordHandoffDestination = (
       : undefined,
   })
 
-/** Native records of the predecessor session; a plain switch reads none. */
 export const findHandoffTranscripts = (plan: HandoffPlan, sessionId: string | null): string[] => {
   if (!plan.handoff) return []
   return locateSessionTranscripts({

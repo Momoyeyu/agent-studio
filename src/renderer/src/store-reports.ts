@@ -76,7 +76,6 @@ const useReportReadProgress = (
           if (pending.get(taskId) === request) pending.delete(taskId)
         },
         () => {
-          // Keep the locally seen watermark queued for the next flush or reconnect.
           request.sending = false
         }
       )
@@ -163,7 +162,6 @@ export const useReportsStore = (selectedTaskId: string | null) => {
           prev[taskId] === lastReadAt ? prev : { ...prev, [taskId]: lastReadAt }
         )
       } catch {
-        // Non-fatal: reports may be unavailable before the kernel handler is ready.
       } finally {
         if (requests.get(taskId) === request) {
           request.loading = false
@@ -174,8 +172,6 @@ export const useReportsStore = (selectedTaskId: string | null) => {
     [mergeReportRead]
   )
 
-  // After a Tauri WS reconnect: drop cached reports for tasks deleted during the gap and re-pull
-  // reports for cached/selected tasks whose `reports` events may have been missed.
   const syncReportsAfterReconnect = useCallback(
     (validTaskIds: ReadonlySet<string>, selectedTaskId: string | null) => {
       const requested = [...reportsRequestsRef.current.keys()]

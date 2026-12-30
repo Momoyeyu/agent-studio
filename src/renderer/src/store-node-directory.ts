@@ -19,7 +19,6 @@ export const nodePresenceOf = (entry: NodeDirectoryEntry): NodePresenceInput => 
 })
 
 export interface NodeDirectorySnapshot {
-  /** False until the first snapshot lands, so chips do not flash "deleted" during boot. */
   hydrated: boolean
   byId: ReadonlyMap<string, NodeDirectoryEntry>
   byTask: ReadonlyMap<string, readonly NodeDirectoryEntry[]>
@@ -53,11 +52,6 @@ const sameList = (
   b: readonly NodeDirectoryEntry[]
 ): boolean => Boolean(a && a.length === b.length && a.every((entry, index) => entry === b[index]))
 
-/**
- * Mirrors the studio subscription's node list into a module store so rendered chips anywhere in
- * the tree (composer, sent bubbles, Report cards) resolve live names without prop drilling.
- * Unchanged entries keep their object identity so status ticks never re-render unrelated chips.
- */
 export const rememberNodeDirectory = (nodes: readonly AgentNode[]): void => {
   const byId = new Map<string, NodeDirectoryEntry>()
   const taskBuckets = new Map<string, NodeDirectoryEntry[]>()
@@ -107,7 +101,6 @@ export const resetNodeDirectory = (): void => {
   for (const listener of listeners) listener()
 }
 
-// Composer chips only render names and membership. Ignore unrelated activity/status ticks.
 export const getNodeLabelRevision = (): number => labelRevision
 
 export const getNodeDirectorySnapshot = (): NodeDirectorySnapshot => snapshot

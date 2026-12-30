@@ -14,7 +14,6 @@ const COMMAND_USAGE =
   'Usage: studio command <target> [--allow-persistent] [--json] (/command [args...] | --stdin)'
 const COMMAND_FLAGS = new Set(['json', 'allow-persistent', 'stdin'])
 
-/** 0 typed or applied, 3 a picker or dialog awaits an explicit answer, 2 blocked or rejected. */
 const EXIT_CODES: Record<NativeCommandStatus, number> = {
   sent: 0,
   applied: 0,
@@ -139,7 +138,6 @@ const assertCommandFlags = (flags: Flags) => {
   }
 }
 
-/** The native line: verbatim tokens after the target, or exact stdin text. */
 const readCommandLine = async (tokens: string[], flags: Flags): Promise<string> => {
   if (flags.stdin !== true) return tokens.join(' ')
   if (tokens.length) throw new Error('Pass the command as arguments or with --stdin, not both.')

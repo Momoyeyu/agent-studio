@@ -100,8 +100,6 @@ const KITTY_KEY_CODES: Record<string, number> = {
   bs: 127,
 }
 
-// US-ASCII base keys for shifted punctuation so Kitty flag 4 (alternate keys) can report
-// `base:shifted` pairs such as `\x1b[45:95;6u` (Ctrl+Shift+-) and `\x1b[61:43;6u` (Ctrl+Shift+=).
 const SHIFTED_ASCII_TO_BASE: Record<string, string> = {
   '~': '`',
   '!': '1',
@@ -131,7 +129,6 @@ const BASE_ASCII_TO_SHIFTED: Record<string, string> = Object.fromEntries(
 )
 
 const splitKeyModifiers = (normalized: string): { mods: string[]; base: string } => {
-  // Preserve a literal `+` base key (`ctrl++` / `ctrl+shift++`).
   if (normalized.endsWith('++')) {
     const head = normalized.slice(0, -2)
     return { mods: head ? head.split('+') : [], base: '+' }
@@ -228,7 +225,6 @@ const parseLegacyModifiers = (
     } else if (mod === 'shift') {
       mask |= 1
     } else {
-      // Super/Cmd/Win has no legacy terminal encoding.
       return null
     }
   }
