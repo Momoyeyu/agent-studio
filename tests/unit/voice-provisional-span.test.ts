@@ -172,6 +172,18 @@ describe('voice provisional span DOM', () => {
     expect(h.heightSyncs()).toBe(1)
   })
 
+  it('rejoins the original text after cancelling a mid-word preview', () => {
+    const h = createHarness()
+    h.setDraft([{ type: 'text', text: '已有输入' }])
+    const original = h.host.firstChild!
+    const caret = h.caretAt(original, 2)
+    h.controller.update(h.asHost, '录音', caret)
+    h.controller.clear()
+    expect(h.host.childNodes).toHaveLength(1)
+    expect(h.host.firstChild).toBe(original)
+    expect(h.wire()).toBe('已有输入')
+  })
+
   it('anchors at the captured caret and replaces in place without duplicating', () => {
     const h = createHarness()
     h.setDraft([{ type: 'text', text: '前面后面' }])

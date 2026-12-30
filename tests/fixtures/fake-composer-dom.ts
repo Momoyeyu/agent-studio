@@ -29,6 +29,10 @@ export class FakeText {
     return null
   }
 
+  appendData(text: string): void {
+    this.data += text
+  }
+
   get textContent(): string {
     return this.data
   }

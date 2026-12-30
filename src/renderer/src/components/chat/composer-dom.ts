@@ -266,25 +266,29 @@ export const insertSegmentsAtRange = (
   syncTrailingSentinel(host)
 }
 
-/**
- * Locates `needle` inside a single text run of `host`, ignoring chip cushions and provisional voice
- * spans. Staying within one text node guarantees the range can never swallow an `@` chip.
- */
-export const findHostTextRange = (host: HTMLElement, needle: string): Range | null => {
-  if (!needle) return null
-  const walker = host.ownerDocument.createTreeWalker(host)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType !== Node.TEXT_NODE) continue
-    const text = node as Text
-    if (text.parentNode && isVoicePartialElement(text.parentNode)) continue
-    const index = stripCushions(text.data).indexOf(needle)
-    if (index < 0) continue
-    const range = host.ownerDocument.createRange()
-    range.setStart(text, rawOffsetFor(text.data, index))
-    range.setEnd(text, rawOffsetFor(text.data, index + needle.length))
-    return range
-  }
-  return null
+export const committedVoiceRange = (host: HTMLElement, text: string): Range | null => {
+  const caret = getHostSelectionRange(host)
+  if (!caret?.collapsed || !text) return null
+  const run = textRunBeforeCaret(host, caret)
+  if (!run?.node.data.endsWith(text, run.end)) return null
+  const range = host.ownerDocument.createRange()
+  range.setStart(run.node, run.end - text.length)
+  range.setEnd(run.node, run.end)
+  return range
+}
+
+export const matchesVoiceRange = (
+  host: HTMLElement,
+  range: Range | null,
+  text: string
+): range is Range => {
+  if (!range || range.startContainer !== range.endContainer) return false
+  const node = range.startContainer
+  return (
+    node.nodeType === Node.TEXT_NODE &&
+    host.contains(node) &&
+    (node as Text).data.slice(range.startOffset, range.endOffset) === text
+  )
 }
 
 /** Replaces a single-text-node range in place when `execCommand` is unavailable; caret after `text`. */

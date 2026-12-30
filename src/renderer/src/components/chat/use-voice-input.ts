@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from
 import { useToast } from '@/ui'
 import { api } from '../../api.ts'
 import { ensureLlmSettingsLoaded, getLlmSettingsSnapshot } from '../../llm-settings-store.ts'
-import { clearVoicePolishRevert, retainVoicePolishRevert } from '../../voice-polish-revert.ts'
+import { clearVoicePolishRevert } from '../../voice-polish-revert.ts'
 import { hasOpenChatOverlay } from './composer-action.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { captureComposerCaret } from './composer-insert-text.ts'
@@ -81,7 +81,6 @@ export const useVoiceInput = ({
   const latest = useRef({ disabled, composerRef, toast })
   latest.current = { disabled, composerRef, toast }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `nodeId` is the intentional session key
   const controller = useMemo(
     () =>
       createVoiceInputController<Range>({
@@ -89,8 +88,8 @@ export const useVoiceInput = ({
         isDisabled: () => latest.current.disabled,
         captureCaret: () =>
           captureComposerCaret(latest.current.composerRef?.current?.getElement() ?? null),
-        insertTranscript: (text, caret) =>
-          latest.current.composerRef?.current?.commitVoicePartial(text, caret),
+        insertTranscript: (text, caret, raw) =>
+          latest.current.composerRef?.current?.commitVoicePartial(text, caret, raw),
         setPartialText: (text, caret) =>
           latest.current.composerRef?.current?.setVoicePartial(text, caret),
         toast: {
@@ -105,10 +104,7 @@ export const useVoiceInput = ({
           polish: (input, signal) => api.polishVoiceTranscript(input, signal),
           cancelPolish: (requestId) => api.cancelVoicePolish(requestId),
         },
-        revert: {
-          retain: (raw, polished) => retainVoicePolishRevert(nodeId, raw, polished),
-          clear: () => clearVoicePolishRevert(nodeId),
-        },
+        clearRevert: () => clearVoicePolishRevert(nodeId),
       }),
     [nodeId]
   )

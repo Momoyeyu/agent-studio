@@ -37,17 +37,13 @@ export interface VoiceInputDeps<TRange> {
   bridge: VoiceBridge
   isDisabled: () => boolean
   captureCaret: () => TRange | null
-  insertTranscript: (text: string, caret: TRange | null) => void
+  insertTranscript: (text: string, caret: TRange | null, raw?: string) => void
   /** Pushes provisional transcript updates (`''` clears) to the composer's provisional span. */
   setPartialText: (text: string, caret: TRange | null) => void
   toast: VoiceToastSink
   /** Optional post-stop LLM polish; omitted commits raw ASR with no `polishing` phase. */
   polish?: VoicePolishRunnerDeps
-  /** Optional per-node raw/polished retention; cleared on dictation start and dispose. */
-  revert?: {
-    retain: (raw: string, polished: string) => void
-    clear: () => void
-  }
+  clearRevert?: () => void
 }
 
 export interface VoiceEscapeEvent extends ImeKeyEventLike {
@@ -242,8 +238,8 @@ const runVoiceStop = async <TRange>(
       if (session.skipPolish === handle.skip) session.skipPolish = null
       if (session.disposed || session.revision !== revision) return
     }
-    deps.insertTranscript(outcome.text, session.caret)
-    if (outcome.polished) deps.revert?.retain(outcome.raw, outcome.text)
+    if (outcome.polished) deps.insertTranscript(outcome.text, session.caret, outcome.raw)
+    else deps.insertTranscript(outcome.text, session.caret)
     if (transcript.capReached) deps.toast.info(CAP_REACHED_TOAST)
   } catch (err) {
     if (session.disposed || session.revision !== revision) return
@@ -275,7 +271,7 @@ const runVoiceStart = async <TRange>(
   session: VoiceSessionState<TRange>
 ) => {
   if (session.disposed || store.getSnapshot().phase !== 'idle' || deps.isDisabled()) return
-  deps.revert?.clear()
+  deps.clearRevert?.()
   const attempt: VoiceStartAttempt = { sessionId: null, stopRequested: false }
   session.startAttempt = attempt
   session.revision += 1
@@ -378,7 +374,7 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
       session.disposed = true
       session.skipPolish?.()
       session.skipPolish = null
-      deps.revert?.clear()
+      deps.clearRevert?.()
       unsubscribe?.()
       unsubscribe = null
       const activeId = store.getSessionId()

@@ -319,13 +319,14 @@ const createComposerHost = () => {
       )
     },
     setVoicePartial: vi.fn(),
-    commitVoicePartial: (text, targetRange) => {
+    commitVoicePartial: (text, targetRange, raw) => {
       insertTextAtSavedCaret(
         host as unknown as HTMLElement,
         text,
         targetRange,
         insertSegments as never
       )
+      if (raw) retainVoicePolishRevert('n-1', raw, text)
     },
     clearVoicePartial: vi.fn(),
     hasVoicePartial: vi.fn(() => false),
@@ -711,9 +712,11 @@ describe('composer voice input UX', () => {
       expect(render()).not.toContain('composer-voice-revert')
     })
 
-    it('hides once the user edits the polished text out of the draft', () => {
-      setChatDraft('n-1', '已经改成别的内容')
+    it('hides immediately when the editor invalidates the insertion, even if the same text remains', () => {
+      setChatDraft('n-1', POLISHED)
       retainVoicePolishRevert('n-1', RAW, POLISHED)
+      expect(render()).toContain('composer-voice-revert')
+      clearVoicePolishRevert('n-1')
       expect(render()).not.toContain('composer-voice-revert')
     })
 

@@ -190,6 +190,7 @@ const useComposerDocument = (
     renderedWireRef.current = draft
     hooksRef.current.onBeforeRender()
     renderSegmentsToHost(host, parseComposerWire(draft), { createChip })
+    hooksRef.current.onAfterSync()
     setIsEmpty(draft.length === 0)
     resetOverlays()
     applyComposerHighlights(host)
@@ -287,6 +288,29 @@ const useComposerHandle = (
   )
 }
 
+const useChipGuard = (
+  hostRef: HostRef,
+  composingRef: RefObject<boolean>,
+  syncFromDom: () => void,
+  syncHeight: () => void,
+  updateTrigger: () => void
+) => {
+  // WKWebView lets the caret step inside inline `contenteditable="false"` chips, so chip
+  // atomicity is enforced explicitly rather than relying on `contentEditable` alone.
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    return attachComposerChipGuard(host, {
+      isComposing: () => composingRef.current,
+      onMutated: () => {
+        syncFromDom()
+        syncHeight()
+        updateTrigger()
+      },
+    })
+  }, [composingRef, hostRef, syncFromDom, syncHeight, updateTrigger])
+}
+
 export const useRichComposer = (options: UseRichComposerOptions) => {
   const { hostRef, disabled, readOnly, nativeFieldSizing, canSend, onPasteImage, onSend } = options
   const editable = !disabled && !readOnly
@@ -333,20 +357,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
 
   useComposerLineBreaks(hostRef, editable, insertSegments)
 
-  // WKWebView lets the caret step inside inline `contenteditable="false"` chips, so chip
-  // atomicity is enforced explicitly rather than relying on `contentEditable` alone.
-  useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    return attachComposerChipGuard(host, {
-      isComposing: () => composingRef.current,
-      onMutated: () => {
-        syncFromDom()
-        syncHeight()
-        updateTrigger()
-      },
-    })
-  }, [composingRef, hostRef, syncFromDom, syncHeight, updateTrigger])
+  useChipGuard(hostRef, composingRef, syncFromDom, syncHeight, updateTrigger)
 
   const hostHandlers = buildRichComposerHandlers({
     hostRef,
@@ -356,11 +367,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     canSendNow: options.canSendNow,
     hasVoicePartial: () => isVoiceSessionActive(nodeId) || voice.isPartialVisible(),
     onVoiceBlocked: options.onVoiceBlocked,
-    composingRef,
-    composingEnterSeenRef: ime.composingEnterSeenRef,
-    confirmEnterPendingRef: ime.confirmEnterPendingRef,
-    lastCompositionEndAtRef: ime.lastCompositionEndAtRef,
-    resetComposition,
+    ...ime,
     pickerOpen: picker.open,
     items: picker.items,
     activeIndex: picker.activeIndex,

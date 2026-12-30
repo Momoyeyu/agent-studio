@@ -56,26 +56,59 @@ const createPartialSpan = (host: HTMLElement): HTMLSpanElement => {
  * range, so an actively typing or IME-composing user never loses their live selection. Caret
  * cushions mirror `@` chips so WKWebView cannot canonicalize a boundary caret into this island.
  */
+interface Preview {
+  span: HTMLSpanElement
+  split?: { left: Text; right: Text }
+}
+
+const removePreview = ({ span, split }: Preview) => {
+  const adjacent = split && span.previousSibling === split.left && span.nextSibling === split.right
+  span.remove()
+  if (!split || !adjacent) return
+  const { left, right } = split
+  const selection = left.ownerDocument.getSelection()
+  const offset = left.data.length
+  const anchor = selection?.anchorNode
+  const focus = selection?.focusNode
+  const start = selection?.anchorOffset ?? 0
+  const end = selection?.focusOffset ?? 0
+  left.appendData(right.data)
+  right.remove()
+  if (anchor && focus && (anchor === right || focus === right)) {
+    selection?.setBaseAndExtent(
+      anchor === right ? left : anchor,
+      anchor === right ? start + offset : start,
+      focus === right ? left : focus,
+      focus === right ? end + offset : end
+    )
+  }
+}
+
 const insertPartialSpan = (
   host: HTMLElement,
   span: HTMLSpanElement,
   caret: Range | null,
   isLiveCaret: VoicePartialDomDeps['isLiveCaret']
-): void => {
+): Preview => {
+  const preview: Preview = { span }
   const doc = host.ownerDocument
   if (caret && isLiveCaret(host, caret)) {
     const anchor = caret.cloneRange()
     anchor.collapse(false)
+    const left = anchor.startContainer
     anchor.insertNode(span)
+    const right = span.nextSibling
+    if (isNonEmptyText(left) && isNonEmptyText(right)) preview.split = { left, right }
   } else {
     host.appendChild(span)
   }
   const parent = span.parentNode
-  if (!parent) return
+  if (!parent) return preview
   if (!isNonEmptyText(span.previousSibling)) parent.insertBefore(doc.createTextNode(CUSHION), span)
   if (!isNonEmptyText(span.nextSibling)) {
     parent.insertBefore(doc.createTextNode(CUSHION), span.nextSibling)
   }
+  return preview
 }
 
 /**
@@ -83,16 +116,18 @@ const insertPartialSpan = (
  * (`execCommand('insertText')` when available) drops the final transcript there with the caret
  * right after it. Anchoring inside the preceding text node avoids a host child-index boundary.
  */
-const collapseSelectionOntoSpan = (host: HTMLElement, span: HTMLSpanElement): boolean => {
+const collapseSelectionOntoSpan = (host: HTMLElement, preview: Preview): boolean => {
+  const { span } = preview
   const selection = host.ownerDocument.getSelection()
   const parent = span.parentNode
   if (!selection || !parent) return false
   const previous = span.previousSibling
   const index = Array.from(parent.childNodes).indexOf(span)
-  span.remove()
+  const offset = isNonEmptyText(previous) ? previous.data.length : 0
+  removePreview(preview)
   const range = host.ownerDocument.createRange()
   if (isNonEmptyText(previous) && previous.isConnected) {
-    range.setStart(previous, previous.data.length)
+    range.setStart(previous, offset)
   } else {
     range.setStart(parent, Math.max(0, Math.min(index, parent.childNodes.length)))
   }
@@ -113,7 +148,7 @@ const collapseSelectionOntoSpan = (host: HTMLElement, span: HTMLSpanElement): bo
  * `syncExternalRemoval` can only be a user edit (Backspace/Delete/cut/selection replace).
  */
 export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePartialController => {
-  let span: HTMLSpanElement | null = null
+  let preview: Preview | null = null
   let visible = false
 
   const setVisible = (next: boolean) => {
@@ -123,11 +158,11 @@ export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePa
   }
 
   const detach = () => {
-    const current = span
-    span = null
+    const current = preview
+    preview = null
     setVisible(false)
     if (!current) return
-    current.remove()
+    removePreview(current)
     deps.syncHeight()
   }
 
@@ -137,7 +172,7 @@ export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePa
         detach()
         return
       }
-      const current = livePartialSpan(host, span)
+      const current = livePartialSpan(host, preview?.span ?? null)
       if (current) {
         setVisible(true)
         if (current.textContent === text) return
@@ -147,17 +182,16 @@ export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePa
       }
       const next = createPartialSpan(host)
       next.textContent = text
-      insertPartialSpan(host, next, caret, deps.isLiveCaret)
-      span = next
+      preview = insertPartialSpan(host, next, caret, deps.isLiveCaret)
       setVisible(true)
       deps.syncHeight()
     },
     commit: (host, text) => {
-      const current = livePartialSpan(host, span)
-      span = null
+      const current = preview
+      preview = null
       setVisible(false)
-      if (!current || !text) {
-        current?.remove()
+      if (!current || !text || !livePartialSpan(host, current.span)) {
+        if (current) removePreview(current)
         return false
       }
       host.focus({ preventScroll: true })
@@ -167,15 +201,12 @@ export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePa
     },
     clear: detach,
     syncExternalRemoval: (host) => {
-      const current = span
-      // `host.contains` (not `isConnected`) so detaching the whole host on unmount is never
-      // mistaken for the user deleting the span out of a still-mounted composer.
-      if (!current || host.contains(current)) return false
-      span = null
+      if (!preview || host.contains(preview.span)) return false
+      preview = null
       setVisible(false)
       deps.onUserRemove?.()
       return true
     },
-    hasVisiblePartial: (host) => Boolean(livePartialSpan(host, span)),
+    hasVisiblePartial: (host) => Boolean(livePartialSpan(host, preview?.span ?? null)),
   }
 }
