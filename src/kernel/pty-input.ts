@@ -32,6 +32,7 @@ import {
   syncComposingWatchdog,
 } from './pty-types.ts'
 import { interactionBlockedError, readRpcErrorFields, userTypingError } from './rpc-error.ts'
+import { SCREEN_PENDING } from './screen-pending.ts'
 import type { SessionBindingArbiter } from './session-binding.ts'
 import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
@@ -81,7 +82,8 @@ export class PtyInputController {
       (entry) => isCurrentLiveNode(live, entry),
       (nodeId, delayMs) => this.deferred.scheduleFlush(nodeId, delayMs),
       onDraftChange,
-      (entry) => this.hasScreenDraft(entry)
+      (entry) => this.hasScreenDraft(entry),
+      (entry) => this.hasDialogBlocker(entry)
     )
   }
 
@@ -89,6 +91,12 @@ export class PtyInputController {
     if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return true
     this.screen.flushWrite(liveNode)
     return probeComposerDraft(liveNode.headless, { composerOnly: true }).hasDraft
+  }
+
+  private hasDialogBlocker(liveNode: LiveNode): boolean {
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return false
+    const blocker = liveNode.writer.currentBlocker()
+    return blocker !== null && blocker !== SCREEN_PENDING
   }
 
   private clearSubmittedDraft(liveNode: LiveNode): void {

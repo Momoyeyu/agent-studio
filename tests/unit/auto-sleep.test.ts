@@ -648,7 +648,9 @@ describe('AutoSleepController', () => {
 
     oldProc.emitExit(0)
     spawned.emitData(idleScreen(''))
-    await vi.advanceTimersByTimeAsync(2500)
+    await vi.advanceTimersByTimeAsync(1200)
+    spawned.emitData(idleScreen('restore after wake'))
+    await vi.advanceTimersByTimeAsync(1500)
     expect(await waking).toEqual({ ok: true })
     expect(newLive?.promptDraft).toBe('restore after wake')
     expect(restoredDrafts).toEqual([{ nodeId: worker.id, chars: 18 }])

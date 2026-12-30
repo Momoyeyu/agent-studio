@@ -101,6 +101,14 @@ export const restoreTrackedDraft = (liveNode: LiveNode, text: string): void => {
   liveNode.userTyping = true
 }
 
+export const clearTrackedDraft = (liveNode: LiveNode): void => {
+  liveNode.promptDraft = ''
+  liveNode.userTyping = false
+  liveNode.userDraftChars = 0
+  liveNode.draftCursor = 0
+  liveNode.draftSlashCommand = false
+}
+
 export class UserInputTracker {
   constructor(
     private readonly sessions: SessionBindingArbiter,
@@ -110,7 +118,8 @@ export class UserInputTracker {
       liveNode: LiveNode,
       kind: 'edit' | 'submit' | 'clear'
     ) => void,
-    private readonly hasScreenDraft: (liveNode: LiveNode) => boolean = () => true
+    private readonly hasScreenDraft: (liveNode: LiveNode) => boolean = () => true,
+    private readonly hasDialogBlocker: (liveNode: LiveNode) => boolean = () => false
   ) {}
 
   private flushIfQueued(liveNode: LiveNode, delayMs: number): void {
@@ -134,13 +143,10 @@ export class UserInputTracker {
       liveNode.userIdleTimer = null
       if (!this.isCurrent(liveNode)) return
       if (!liveNode.userTyping || liveNode.userComposing || liveNode.draftCursor !== null) return
-      if (this.hasScreenDraft(liveNode)) return
       const hadDraft = liveNode.promptDraft.length > 0 || liveNode.userDraftChars > 0
-      liveNode.promptDraft = ''
-      liveNode.userTyping = false
-      liveNode.userDraftChars = 0
-      liveNode.draftCursor = 0
-      liveNode.draftSlashCommand = false
+      // A dialog's option text reads as a composer draft; ignore it only when nothing is tracked.
+      if ((hadDraft || !this.hasDialogBlocker(liveNode)) && this.hasScreenDraft(liveNode)) return
+      clearTrackedDraft(liveNode)
       if (hadDraft) this.onDraftChange?.(liveNode, 'clear')
       this.flushIfQueued(liveNode, 120)
     }, USER_UNKNOWN_DRAFT_RECHECK_MS)
@@ -150,11 +156,7 @@ export class UserInputTracker {
   private resetDraft(liveNode: LiveNode): void {
     clearTimer(liveNode, 'userIdleTimer')
     clearComposing(liveNode)
-    liveNode.draftSlashCommand = false
-    liveNode.promptDraft = ''
-    liveNode.draftCursor = 0
-    liveNode.userDraftChars = 0
-    liveNode.userTyping = false
+    clearTrackedDraft(liveNode)
     liveNode.lastUserKeyAt = Date.now()
   }
 
@@ -305,6 +307,17 @@ export class UserInputTracker {
     const printable = [...stripped].length
     if (printable === 0 && !(hadBracketedPaste && /[\r\n]/.test(data))) return
     this.markDraftActive(liveNode)
+    // A bare key answering a dialog is not a composer edit; leave it unconfirmed and unpersisted.
+    if (
+      !hadBracketedPaste &&
+      !/[\r\n]/.test(data) &&
+      printable === 1 &&
+      this.hasDialogBlocker(liveNode)
+    ) {
+      liveNode.draftCursor = null
+      this.armUnknownDraftRecheck(liveNode)
+      return
+    }
     insertDraft(liveNode, data)
   }
 }
