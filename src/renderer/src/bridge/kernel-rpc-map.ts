@@ -56,6 +56,7 @@ import type {
   VoiceSettingsView,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
+import type { UnconfirmedUserMessage } from '../unconfirmed-messages.ts'
 
 export type KernelRpcCall = <T>(
   method: string,
@@ -158,6 +159,11 @@ const createNodeApi = (call: KernelRpcCall) => ({
     call<void>('node.markRead', { task_id, node_id }),
   sendMessage: (input: Record<string, unknown>) =>
     call<MessageDeliveryResult[]>('message.send', input),
+  listUnconfirmedMessages: (input: { nodeId?: string; taskId?: string }) =>
+    call<UnconfirmedUserMessage[]>('message.unconfirmed', { ...input }),
+  resendMessage: (messageId: string) =>
+    call<MessageDeliveryResult>('message.resend', { messageId }),
+  dismissMessage: (messageId: string) => call<{ ok: true }>('message.dismiss', { messageId }),
   interruptNode: (task_id: string, target: string) =>
     call<NodeInterruptResult[]>('node.interrupt', { task_id, target }),
   sendModelCommand: (task_id: string, node_id: string, model: string) =>
@@ -238,9 +244,9 @@ const createLlmVoiceApi = (call: KernelRpcCall) => ({
 })
 
 /**
- * The 74 Kernel HTTP RPC members of `AgentStudioBridge` (73 pass-through routes + whitelisted
+ * The 77 Kernel HTTP RPC members of `AgentStudioBridge` (76 pass-through routes + whitelisted
  * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
- * Kernel control RPC contract exactly; reports keep camelCase keys.
+ * Kernel control RPC contract exactly; reports and unconfirmed-message routes keep camelCase keys.
  */
 export const createKernelHttpApi = (deps: KernelHttpApiDeps) => ({
   ...createProjectTaskApi(deps.call),
