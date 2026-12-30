@@ -66,17 +66,25 @@ pub(super) fn spawn(
         config,
     };
     std::thread::spawn(move || {
-        let mut wait = POLL_INTERVAL;
+        let mut next_poll = Instant::now() + POLL_INTERVAL;
         let mut audio = PartialAudio::default();
-        while sleep_unless_stopped(&stop, wait) {
-            match run_once(&manager, generation, &handles, &mut audio, &stop) {
-                Step::Stop => return,
-                Step::PollSoon => wait = POLL_INTERVAL,
-                Step::Backoff => wait = MIN_PARTIAL_INTERVAL,
-                Step::Decoded(decode) => {
-                    wait = next_interval(decode);
-                }
+        loop {
+            let wait = next_poll.saturating_duration_since(Instant::now());
+            if !sleep_unless_stopped(&stop, wait.min(POLL_INTERVAL)) {
+                return;
             }
+            if Instant::now() < next_poll
+                && !audio.commit_due(lock_buffer(&handles.buffer).sample_count())
+            {
+                continue;
+            }
+            let delay = match run_once(&manager, generation, &handles, &mut audio, &stop) {
+                Step::Stop => return,
+                Step::PollSoon => POLL_INTERVAL,
+                Step::Backoff => MIN_PARTIAL_INTERVAL,
+                Step::Decoded(decode) => next_interval(decode),
+            };
+            next_poll = Instant::now() + delay;
         }
     })
 }
@@ -101,6 +109,19 @@ struct PartialAudio {
 }
 
 impl PartialAudio {
+    fn commit_due(&self, captured: usize) -> bool {
+        self.pending_cut.is_none() && captured >= self.committed.end + FORCE_CUT_SAMPLES
+    }
+
+    fn decoded(&mut self, end: usize, elapsed: Duration, buffer: &Mutex<CaptureBuffer>) -> Step {
+        let first = self.last_decoded == 0;
+        self.last_decoded = end;
+        if first && lock_buffer(buffer).sample_count() >= end + MIN_NEW_SAMPLES {
+            return Step::PollSoon;
+        }
+        Step::Decoded(elapsed)
+    }
+
     fn copied_end(&self) -> usize {
         self.committed.end + self.samples.len()
     }
@@ -219,8 +240,7 @@ fn run_once(
     if !publish(manager, generation, &handles.buffer, joined) {
         return Step::Stop;
     }
-    audio.last_decoded = end;
-    Step::Decoded(decode)
+    audio.decoded(end, decode, &handles.buffer)
 }
 
 // Decodes `[committed.end..cut)` one final time, freezes it, and drops its PCM from the mirror. A
@@ -270,8 +290,7 @@ fn commit_segment(
     if !publish(manager, generation, &handles.buffer, text) {
         return Step::Stop;
     }
-    audio.last_decoded = end;
-    Step::Decoded(decode)
+    audio.decoded(end, decode, &handles.buffer)
 }
 
 pub(super) fn publish(
@@ -316,6 +335,41 @@ mod tests {
     use super::*;
     use crate::voice::capture::measure_speech_activity;
     use crate::voice::vad::{EnergySpeechDetector, SpeechDetector};
+
+    #[test]
+    fn only_a_full_uncommitted_tail_preempts_the_decode_delay() {
+        let mut audio = PartialAudio::default();
+        audio.committed.end = COMMIT_MIN_TAIL_SAMPLES;
+        let deadline = audio.committed.end + FORCE_CUT_SAMPLES;
+        assert!(!audio.commit_due(deadline - 1));
+        assert!(audio.commit_due(deadline));
+        audio.pending_cut = Some(deadline);
+        assert!(!audio.commit_due(deadline));
+    }
+
+    #[test]
+    fn only_the_first_decode_catches_up_if_audio_accumulated() {
+        let mut audio = PartialAudio::default();
+        let buffer = Mutex::new(CaptureBuffer::default());
+        let frame = vec![0.02; MIN_NEW_SAMPLES];
+        let lag = Duration::from_secs(1);
+        lock_buffer(&buffer).push_samples(&frame);
+        assert!(matches!(
+            PartialAudio::default().decoded(frame.len(), lag, &buffer),
+            Step::Decoded(d) if d == lag
+        ));
+        lock_buffer(&buffer).push_samples(&frame);
+        assert!(matches!(
+            audio.decoded(frame.len(), lag, &buffer),
+            Step::PollSoon
+        ));
+        lock_buffer(&buffer).push_samples(&frame);
+        assert!(matches!(
+            audio.decoded(2 * frame.len(), lag, &buffer),
+            Step::Decoded(d) if d == lag
+        ));
+        assert_eq!(audio.last_decoded, 2 * frame.len());
+    }
 
     #[test]
     fn incremental_energy_detector_matches_the_whole_recording_across_frame_boundaries() {

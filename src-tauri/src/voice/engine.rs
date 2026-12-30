@@ -5,6 +5,8 @@ use sherpa_onnx::{
     OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig,
 };
 
+use super::capture::split_at_pauses;
+use super::cleanup::join_segments;
 use super::types::{VoiceError, VoiceModelConfig, DEFAULT_SAMPLE_RATE};
 use super::vad::{SileroVadDetector, SpeechDetector};
 
@@ -109,13 +111,16 @@ fn decode(
     let Some(recognizer) = slot.as_ref() else {
         return Err(VoiceError::engine_failed("SenseVoice 识别器未初始化"));
     };
-    let stream = recognizer.create_stream();
-    stream.accept_waveform(config.sample_rate as i32, samples);
-    recognizer.decode(&stream);
-    let Some(result) = stream.get_result() else {
-        return Ok(String::new());
-    };
-    Ok(result.text.trim().to_string())
+    let mut text = String::new();
+    for phrase in split_at_pauses(samples) {
+        let stream = recognizer.create_stream();
+        stream.accept_waveform(config.sample_rate as i32, phrase);
+        recognizer.decode(&stream);
+        if let Some(result) = stream.get_result() {
+            text = join_segments(&text, result.text.trim());
+        }
+    }
+    Ok(text)
 }
 
 fn build_recognizer_config(config: &VoiceModelConfig) -> OfflineRecognizerConfig {
@@ -143,6 +148,21 @@ fn path_string(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::voice::types::VoiceErrorCode;
+
+    #[test]
+    fn only_long_internal_pauses_split_phrases_without_dropping_samples() {
+        let second = DEFAULT_SAMPLE_RATE as usize;
+        let mut audio = vec![0.0; 10 * second + 17];
+        audio[..second].fill(0.005);
+        audio[2 * second..3 * second].fill(0.02);
+        audio[3 * second + second / 2..5 * second].fill(0.02);
+        audio[5 * second..7 * second].fill(0.0001);
+        audio[7 * second..8 * second].fill(0.02);
+        audio[9 * second..].fill(0.005);
+        let parts: Vec<_> = split_at_pauses(&audio).collect();
+        assert_eq!(parts, [&audio[..6 * second], &audio[6 * second..]]);
+        assert_eq!(split_at_pauses(&audio[..7 * second]).count(), 1);
+    }
 
     #[test]
     fn try_transcribe_skips_while_recognizer_is_busy() {

@@ -61,7 +61,6 @@ const FIXTURE_DIR_ENV: &str = "AGENT_STUDIO_VOICE_FIXTURE_DIR";
 const ZH_EXPECTED: &str = "开饭时间早上9点至下午5点。";
 const EN_EXPECTED: &str =
     "The tribal chieftain called for the boy and presented him with 50 pieces of code.";
-const MIXED_EXPECTED: &str = "开饭时间早9点至下午5点 the tribal chieftain called for the boy and presented him with 5 pieces of good.";
 
 fn normalize_for_compare(text: &str) -> String {
     text.chars()
@@ -241,7 +240,7 @@ fn resolve_harness_env() -> Option<(VoiceModelConfig, PathBuf)> {
     fixture_dir.map(|dir| (config, dir))
 }
 
-fn load_reference_clips(fixture_dir: &Path) -> Vec<(String, Vec<f32>, &'static str)> {
+fn load_reference_clips(fixture_dir: &Path) -> Vec<(String, Vec<f32>, String)> {
     let zh = load_fixture_16k(fixture_dir, "zh.wav");
     let en = load_fixture_16k(fixture_dir, "en.wav");
     let mut mixed = Vec::with_capacity(zh.len() + en.len() + 4_800);
@@ -250,20 +249,24 @@ fn load_reference_clips(fixture_dir: &Path) -> Vec<(String, Vec<f32>, &'static s
     mixed.extend_from_slice(&en);
 
     let mut clips = vec![
-        ("zh.wav".to_string(), zh.clone(), ZH_EXPECTED),
-        ("en.wav".to_string(), en.clone(), EN_EXPECTED),
-        ("mixed(zh+300ms+en)".to_string(), mixed, MIXED_EXPECTED),
+        ("zh.wav".to_string(), zh.clone(), ZH_EXPECTED.to_owned()),
+        ("en.wav".to_string(), en.clone(), EN_EXPECTED.to_owned()),
+        (
+            "mixed(zh+300ms+en)".to_string(),
+            mixed,
+            format!("{ZH_EXPECTED} {EN_EXPECTED}"),
+        ),
     ];
     for db in [20.0_f32, 25.0] {
         clips.push((
             format!("zh.wav -{db:.0}dB"),
             attenuate(&zh, db),
-            ZH_EXPECTED,
+            ZH_EXPECTED.to_owned(),
         ));
         clips.push((
             format!("en.wav -{db:.0}dB"),
             attenuate(&en, db),
-            EN_EXPECTED,
+            EN_EXPECTED.to_owned(),
         ));
     }
     clips
@@ -287,7 +290,7 @@ fn sensevoice_transcribes_reference_and_attenuated_clips_accurately() {
         println!("  decode_ms={decode_ms}\n  expected: {expected}\n  actual:   {actual}");
         assert_eq!(
             normalize_for_compare(&actual),
-            normalize_for_compare(expected),
+            normalize_for_compare(&expected),
             "{name} transcript mismatch"
         );
     }
