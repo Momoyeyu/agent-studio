@@ -9,8 +9,8 @@ use super::{VoiceError, VoiceManager, VoiceStateEvent, VoiceStatus};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
 
-// Emits `recording` progress at ~10 Hz and owns off-RT-thread failure handling (stream errors and
-// the 120 s cap).
+// Emits `recording` progress (including `cap_reached`) at ~10 Hz and owns off-RT-thread failure
+// handling for stream errors. Reaching the 120 s cap is not a failure.
 pub(super) fn spawn(
     manager: &Arc<VoiceManager>,
     generation: u64,
@@ -36,9 +36,9 @@ pub(super) fn tick(
     generation: u64,
     buffer: &Arc<Mutex<CaptureBuffer>>,
 ) -> bool {
-    let (level, failure) = {
+    let (level, cap_reached, failure) = {
         let guard = lock_buffer(buffer);
-        (guard.level(), guard.failure())
+        (guard.level(), guard.is_cap_reached(), guard.failure())
     };
     if let Some(error) = failure {
         fail_recording(manager, generation, error);
@@ -59,6 +59,7 @@ pub(super) fn tick(
             elapsed_ms: recording.elapsed_ms(),
             level,
             partial_text: recording.partial_text.clone(),
+            cap_reached,
             error: None,
         }
     };

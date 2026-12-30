@@ -147,12 +147,17 @@ pub(super) fn publish(
             return true;
         }
         recording.partial_text = partial_text.clone();
+        let (level, cap_reached) = {
+            let guard = lock_buffer(buffer);
+            (guard.level(), guard.is_cap_reached())
+        };
         VoiceStateEvent {
             session_id: Some(recording.session_id.clone()),
             status: VoiceStatus::Recording,
             elapsed_ms: recording.elapsed_ms(),
-            level: lock_buffer(buffer).level(),
+            level,
             partial_text,
+            cap_reached,
             error: None,
         }
     };

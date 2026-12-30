@@ -97,22 +97,31 @@ impl VoiceManager {
                 elapsed_ms: 0,
                 level: 0.0,
                 partial_text: String::new(),
+                cap_reached: false,
                 error: None,
             },
-            Phase::Recording(recording) => VoiceStateEvent {
-                session_id: Some(recording.session_id.clone()),
-                status: VoiceStatus::Recording,
-                elapsed_ms: recording.elapsed_ms(),
-                level: lock_buffer(&recording.buffer).level(),
-                partial_text: recording.partial_text.clone(),
-                error: None,
-            },
+            Phase::Recording(recording) => {
+                let (level, cap_reached) = {
+                    let guard = lock_buffer(&recording.buffer);
+                    (guard.level(), guard.is_cap_reached())
+                };
+                VoiceStateEvent {
+                    session_id: Some(recording.session_id.clone()),
+                    status: VoiceStatus::Recording,
+                    elapsed_ms: recording.elapsed_ms(),
+                    level,
+                    partial_text: recording.partial_text.clone(),
+                    cap_reached,
+                    error: None,
+                }
+            }
             Phase::Transcribing { session_id, .. } => VoiceStateEvent {
                 session_id: Some(session_id.clone()),
                 status: VoiceStatus::Transcribing,
                 elapsed_ms: 0,
                 level: 0.0,
                 partial_text: String::new(),
+                cap_reached: false,
                 error: None,
             },
         }
@@ -144,6 +153,7 @@ impl VoiceManager {
             elapsed_ms: 0,
             level: 0.0,
             partial_text: String::new(),
+            cap_reached: false,
             error: None,
         });
         let buffer = Arc::new(Mutex::new(CaptureBuffer::default()));
@@ -164,9 +174,20 @@ impl VoiceManager {
         {
             return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
         }
-        let failure = lock_buffer(&recording.buffer).failure();
+        // `take_samples` only drains `samples`, so `cap_reached` survives `release()`.
+        let (failure, cap_reached) = {
+            let buffer = lock_buffer(&recording.buffer);
+            (buffer.failure(), buffer.is_cap_reached())
+        };
         if let Some(error) = failure {
-            return self.finish_transcript(session_id, generation, Err(error), duration_ms, 0);
+            return self.finish_transcript(
+                session_id,
+                generation,
+                Err(error),
+                duration_ms,
+                0,
+                cap_reached,
+            );
         }
         self.emit(VoiceStateEvent {
             session_id: Some(session_id.to_string()),
@@ -174,6 +195,7 @@ impl VoiceManager {
             elapsed_ms: duration_ms,
             level: 0.0,
             partial_text: String::new(),
+            cap_reached,
             error: None,
         });
         let activity = measure_speech_activity(&samples);
@@ -199,13 +221,21 @@ impl VoiceManager {
                 Ok(String::new()),
                 duration_ms,
                 0,
+                cap_reached,
             );
         }
         let decode_started = Instant::now();
         let result = self.engine.transcribe(&model_config, &samples);
         let elapsed_ms = millis(decode_started.elapsed());
         let result = result.map(|text| cleanup::postprocess_asr_text(&text));
-        self.finish_transcript(session_id, generation, result, duration_ms, elapsed_ms)
+        self.finish_transcript(
+            session_id,
+            generation,
+            result,
+            duration_ms,
+            elapsed_ms,
+            cap_reached,
+        )
     }
 
     // Idempotent: already idle, or a `session_id` that does not own the active session, is a no-op.
@@ -363,6 +393,7 @@ impl VoiceManager {
         result: Result<String, VoiceError>,
         duration_ms: u64,
         elapsed_ms: u64,
+        cap_reached: bool,
     ) -> Result<VoiceTranscript, VoiceError> {
         if !self.clear_transcribing(generation) {
             return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
@@ -379,6 +410,7 @@ impl VoiceManager {
                     text,
                     duration_ms,
                     elapsed_ms,
+                    cap_reached,
                 })
             }
             Err(error) => {

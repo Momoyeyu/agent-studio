@@ -53,6 +53,9 @@ const IDLE_SNAPSHOT: VoiceInputSnapshot = { phase: 'idle', elapsedMs: 0, level: 
 
 export const EMPTY_TRANSCRIPT_TOAST = '没有识别到语音内容'
 
+/** Non-blocking notice after a capped recording commits through the normal Stop + polish flow. */
+export const CAP_REACHED_TOAST = '已达 2 分钟录音上限，已转写当前内容，点击麦克风继续'
+
 /** Compact `m:ss` elapsed label for the recording pill. */
 export const formatVoiceElapsed = (elapsedMs: number): string => {
   const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
@@ -196,6 +199,8 @@ const applyHostState = <TRange>(
     level: event.level,
     partialText: event.partialText,
   })
+  // The host holds capture at the 2-minute cap and keeps ticking until the renderer stops normally.
+  if (event.capReached) requestVoiceStop(deps, store, session)
 }
 
 const runVoiceStop = async <TRange>(
@@ -212,7 +217,7 @@ const runVoiceStop = async <TRange>(
     const transcript = await deps.bridge.voiceStop(activeId)
     if (session.disposed || session.revision !== revision) return
     if (!transcript.text.trim()) {
-      deps.toast.info(EMPTY_TRANSCRIPT_TOAST)
+      deps.toast.info(transcript.capReached ? CAP_REACHED_TOAST : EMPTY_TRANSCRIPT_TOAST)
       return
     }
     let text = transcript.text
@@ -225,12 +230,32 @@ const runVoiceStop = async <TRange>(
       if (session.disposed || session.revision !== revision) return
     }
     deps.insertTranscript(text, session.caret)
+    if (transcript.capReached) deps.toast.info(CAP_REACHED_TOAST)
   } catch (err) {
     if (session.disposed || session.revision !== revision) return
     reportVoiceError(deps.toast, parseVoiceError(err))
   } finally {
     if (session.revision === revision) resetVoice(deps, store, session)
   }
+}
+
+/**
+ * Shared Stop entry point for a manual Stop click and the host's 2-minute cap. `session.stopping`
+ * (set synchronously by `runVoiceStop`) and `attempt.stopRequested` keep repeated 10 Hz cap ticks
+ * and a racing manual Stop from ever calling `voiceStop` twice.
+ */
+const requestVoiceStop = <TRange>(
+  deps: VoiceInputDeps<TRange>,
+  store: VoiceStore,
+  session: VoiceSessionState<TRange>
+) => {
+  // An early recording event does not mean the device can be stopped yet.
+  if (session.startAttempt) {
+    session.startAttempt.stopRequested = true
+    emitPendingPhase(store, 'transcribing')
+    return
+  }
+  void runVoiceStop(deps, store, session)
 }
 
 const runVoiceStart = async <TRange>(
@@ -351,13 +376,7 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
       const { phase } = store.getSnapshot()
       if (phase === 'idle') return void runVoiceStart(deps, store, session)
       if (phase !== 'recording') return
-      // An early recording event does not mean the device can be stopped yet.
-      if (session.startAttempt) {
-        session.startAttempt.stopRequested = true
-        emitPendingPhase(store, 'transcribing')
-        return
-      }
-      void runVoiceStop(deps, store, session)
+      requestVoiceStop(deps, store, session)
     },
     cancel: () => cancelVoiceSession(deps, store, session),
     discard: () => discardPendingVoice(deps, store, session),

@@ -76,7 +76,9 @@ export const requiredAppResources = (
     ? [
         'runtime/voice/sensevoice/model.int8.onnx',
         'runtime/voice/sensevoice/tokens.txt',
+        'runtime/voice/sensevoice/silero_vad.onnx',
         'runtime/voice/sensevoice/MODEL_LICENSE.md',
+        'runtime/voice/sensevoice/SILERO_VAD_LICENSE.md',
       ]
     : []),
 ]

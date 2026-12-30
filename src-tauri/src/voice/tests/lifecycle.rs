@@ -40,27 +40,69 @@ fn stream_error_during_recording_releases_stream_and_emits_idle() {
     );
 }
 
+fn wait_for_cap_event(events: &Arc<Mutex<Vec<VoiceStateEvent>>>) -> bool {
+    wait_until(Duration::from_secs(2), || {
+        events
+            .lock()
+            .expect("events")
+            .iter()
+            .any(|event| event.status == VoiceStatus::Recording && event.cap_reached)
+    })
+}
+
 #[test]
-fn recording_cap_during_recording_releases_stream_and_emits_idle() {
+fn recording_cap_emits_cap_reached_without_failing_the_session() {
     let capture = FakeCapture::ok();
     let (manager, events, _dir) = harness(Arc::clone(&capture), FakeEngine::ok("x"));
     manager.start().expect("start");
     capture.fill_to_cap();
 
-    let released = wait_until(Duration::from_secs(2), || capture.is_released());
-    assert!(released, "stream must be dropped at the 120 s cap");
-    assert!(wait_for_idle_event(&events), "idle event must be emitted");
+    assert!(
+        wait_for_cap_event(&events),
+        "ticker must emit recording with cap_reached=true"
+    );
+    assert!(
+        !capture.is_released(),
+        "cap must not tear down the stream; the renderer drives Stop"
+    );
+    let state = manager.state();
+    assert_eq!(state.status, VoiceStatus::Recording);
+    assert!(state.cap_reached);
+    assert!(
+        events
+            .lock()
+            .expect("events")
+            .iter()
+            .all(|e| e.error.is_none()),
+        "cap must never emit an error"
+    );
+}
+
+#[test]
+fn stop_after_cap_transcribes_captured_audio_instead_of_discarding_it() {
+    let capture = FakeCapture::ok();
+    let engine = FakeEngine::ok("capped transcript");
+    let (manager, events, _dir) = harness(Arc::clone(&capture), Arc::clone(&engine));
+    let started = manager.start().expect("start");
+    capture.fill_to_cap();
+    assert!(wait_for_cap_event(&events), "cap tick must arrive");
+
+    let transcript = manager.stop(&started.session_id).expect("stop at cap");
+    assert!(transcript.cap_reached);
+    assert_eq!(transcript.text, "capped transcript");
+    assert_eq!(transcript.duration_ms, 120_000);
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 1);
+    assert!(capture.is_released());
     assert_eq!(manager.state().status, VoiceStatus::Idle);
     let last = events
         .lock()
         .expect("events")
         .last()
         .cloned()
-        .expect("event");
+        .expect("idle");
     assert_eq!(last.status, VoiceStatus::Idle);
-    let error = last.error.expect("cap error");
-    assert_eq!(error.code, VoiceErrorCode::EngineFailed);
-    assert_eq!(error.message, "录音已达 120 秒上限");
+    assert!(!last.cap_reached);
+    assert_eq!(last.error, None);
 }
 
 #[test]

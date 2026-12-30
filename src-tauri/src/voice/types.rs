@@ -105,6 +105,7 @@ pub struct VoiceTranscript {
     pub text: String,
     pub duration_ms: u64,
     pub elapsed_ms: u64,
+    pub cap_reached: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -116,6 +117,7 @@ pub struct VoiceStateEvent {
     pub level: f32,
     // Provisional live transcript while `recording`; always empty on transcribing, idle, or error.
     pub partial_text: String,
+    pub cap_reached: bool,
     pub error: Option<VoiceError>,
 }
 
@@ -127,6 +129,7 @@ impl VoiceStateEvent {
             elapsed_ms,
             level: 0.0,
             partial_text: String::new(),
+            cap_reached: false,
             error,
         }
     }
