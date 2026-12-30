@@ -70,9 +70,36 @@ const hasOnlyOriginalDigitRuns = (cleaned: string, rawInput: string): boolean =>
   return true
 }
 
+const ASCII_TOKEN = /[A-Za-z0-9_./-]+/g
+const HAS_ASCII_ALNUM = /[A-Za-z0-9]/
+// Internal `/` or `_`, `--`, `.` between alphanumerics, or camelCase.
+const IDENTIFIER_MARKER = /.\/.|._.|--|[A-Za-z0-9]\.[A-Za-z0-9]|[a-z][A-Z]/
+
 /**
- * Rejects empty, punctuation-only, wildly resized, markup-leaking, meta-prefaced, or
- * digit-altering rewrites.
+ * Extracts identifier-like ASCII tokens (paths, filenames, flags, snake_case, camelCase) straight
+ * from raw dictation instead of splitting on whitespace, so unspaced CJK such as
+ * "改一下src/main.ts里的bug" yields "src/main.ts". Edge `.`/`/`/`-` and a lone leading `-` are
+ * trimmed as punctuation; a leading `--` stays so flags like `--force` cannot be silently dropped.
+ */
+const extractIdentifiers = (rawInput: string): string[] => {
+  const identifiers = new Set<string>()
+  for (const match of rawInput.match(ASCII_TOKEN) ?? []) {
+    const token = match
+      .replace(/^[./]+/, '')
+      .replace(/[./-]+$/, '')
+      .replace(/^-(?!-)/, '')
+    if (HAS_ASCII_ALNUM.test(token) && IDENTIFIER_MARKER.test(token)) identifiers.add(token)
+  }
+  return [...identifiers]
+}
+
+/** Every identifier-like token in the raw transcript must survive verbatim (case-sensitive). */
+const hasPreservedIdentifiers = (cleaned: string, rawInput: string): boolean =>
+  extractIdentifiers(rawInput).every((identifier) => cleaned.includes(identifier))
+
+/**
+ * Rejects empty, punctuation-only, wildly resized, markup-leaking, meta-prefaced, digit-altering,
+ * or identifier-corrupting rewrites.
  * The `<0.3x` floor only applies from 20 chars up so heavy filler removal on short utterances
  * (e.g. "嗯嗯嗯好的" → "好") is not false-rejected.
  */
@@ -83,6 +110,7 @@ export const acceptPolishOutput = (cleaned: string, rawInput: string): boolean =
   if (RESIDUAL_MARKUP.test(cleaned)) return false
   if (hasAddedMetaPreamble(cleaned, rawInput)) return false
   if (!hasOnlyOriginalDigitRuns(cleaned, rawInput)) return false
+  if (!hasPreservedIdentifiers(cleaned, rawInput)) return false
   return true
 }
 
