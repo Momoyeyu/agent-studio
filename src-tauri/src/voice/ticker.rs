@@ -28,8 +28,24 @@ pub(super) fn spawn(
 }
 
 // One 100 ms progress tick. Returns `false` once the session left `Recording`.
-fn tick(manager: &VoiceManager, generation: u64, buffer: &Arc<Mutex<CaptureBuffer>>) -> bool {
-    let (session_id, elapsed_ms, partial_text) = {
+// Reads the buffer before taking `emit_lock` so the failure path can join the partial worker
+// without holding it, and snapshots `inner` under `emit_lock` so a tick never emits a partial
+// older than one already emitted by `partial::publish`.
+pub(super) fn tick(
+    manager: &VoiceManager,
+    generation: u64,
+    buffer: &Arc<Mutex<CaptureBuffer>>,
+) -> bool {
+    let (level, failure) = {
+        let guard = lock_buffer(buffer);
+        (guard.level(), guard.failure())
+    };
+    if let Some(error) = failure {
+        fail_recording(manager, generation, error);
+        return false;
+    }
+    let _emit = manager.lock_emit();
+    let event = {
         let inner = manager.lock_inner();
         let Phase::Recording(recording) = &inner.phase else {
             return false;
@@ -37,38 +53,20 @@ fn tick(manager: &VoiceManager, generation: u64, buffer: &Arc<Mutex<CaptureBuffe
         if recording.generation != generation {
             return false;
         }
-        (
-            recording.session_id.clone(),
-            recording.elapsed_ms(),
-            recording.partial_text.clone(),
-        )
+        VoiceStateEvent {
+            session_id: Some(recording.session_id.clone()),
+            status: VoiceStatus::Recording,
+            elapsed_ms: recording.elapsed_ms(),
+            level,
+            partial_text: recording.partial_text.clone(),
+            error: None,
+        }
     };
-    let (level, failure) = {
-        let guard = lock_buffer(buffer);
-        (guard.level(), guard.failure())
-    };
-    if let Some(error) = failure {
-        fail_recording(manager, generation, &session_id, elapsed_ms, error);
-        return false;
-    }
-    manager.emit(VoiceStateEvent {
-        session_id: Some(session_id),
-        status: VoiceStatus::Recording,
-        elapsed_ms,
-        level,
-        partial_text,
-        error: None,
-    });
+    manager.emit(event);
     true
 }
 
-fn fail_recording(
-    manager: &VoiceManager,
-    generation: u64,
-    session_id: &str,
-    elapsed_ms: u64,
-    error: VoiceError,
-) {
+fn fail_recording(manager: &VoiceManager, generation: u64, error: VoiceError) {
     let recording = {
         let mut inner = manager.lock_inner();
         let ours = matches!(&inner.phase, Phase::Recording(recording) if recording.generation == generation);
@@ -81,9 +79,11 @@ fn fail_recording(
         }
     };
     let mut recording = recording;
+    let session_id = recording.session_id.clone();
+    let elapsed_ms = recording.elapsed_ms();
     recording.release();
     manager.emit(VoiceStateEvent::idle(
-        Some(session_id.to_string()),
+        Some(session_id),
         elapsed_ms,
         Some(error),
     ));

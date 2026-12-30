@@ -39,6 +39,11 @@ struct VoiceInner {
 
 pub struct VoiceManager {
     inner: Mutex<VoiceInner>,
+    // Serializes live `recording` emissions (`ticker::tick` vs `partial::publish`) so a 10 Hz tick
+    // can never emit a stale snapshot after a newer partial. Lock order: `emit_lock` -> `inner` ->
+    // `buffer`; `inner` is always released before `emit`, and `emit_lock` is never held across
+    // `ActiveRecording::release`.
+    emit_lock: Mutex<()>,
     next_generation: AtomicU64,
     event_sink: OnceLock<VoiceEventSink>,
     capture: Arc<dyn AudioCapture>,
@@ -58,6 +63,7 @@ impl VoiceManager {
                 phase: Phase::Idle,
                 model_config: VoiceModelConfig::resolve(None),
             }),
+            emit_lock: Mutex::new(()),
             next_generation: AtomicU64::new(0),
             event_sink: OnceLock::new(),
             capture,
@@ -214,6 +220,12 @@ impl VoiceManager {
 
     fn lock_inner(&self) -> MutexGuard<'_, VoiceInner> {
         self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_emit(&self) -> MutexGuard<'_, ()> {
+        self.emit_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }

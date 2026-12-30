@@ -121,14 +121,16 @@ fn run_once(
 }
 
 // Stores and emits a changed partial only while this generation still owns `Recording`, so stale
-// decodes finishing after `stop()` / `cancel()` / error are dropped. Returns `false` once the
-// session left `Recording`.
+// decodes finishing after `stop()` / `cancel()` / error are dropped. Holds `emit_lock` across the
+// update and `emit` (releasing `inner` first) so ticks and partials reach the sink newest-first.
+// Returns `false` once the session left `Recording`.
 pub(super) fn publish(
     manager: &VoiceManager,
     generation: u64,
     buffer: &Arc<Mutex<CaptureBuffer>>,
     partial_text: String,
 ) -> bool {
+    let _emit = manager.lock_emit();
     let event = {
         let mut inner = manager.lock_inner();
         let Phase::Recording(recording) = &mut inner.phase else {

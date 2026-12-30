@@ -175,6 +175,184 @@ fn publish_emits_only_on_change_and_drops_stale_generations() {
     assert_eq!(partials, ["你好", "你好世界"]);
 }
 
+type ArmedEmit = (String, mpsc::Sender<()>, mpsc::Receiver<()>);
+
+#[derive(Default)]
+struct EmitGate {
+    armed: Mutex<Option<ArmedEmit>>,
+}
+
+impl EmitGate {
+    fn arm(&self, partial_text: &str) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        *self.armed.lock().expect("gate") =
+            Some((partial_text.to_string(), entered_tx, release_rx));
+        (entered_rx, release_tx)
+    }
+}
+
+struct GatedHarness {
+    manager: Arc<VoiceManager>,
+    capture: Arc<FakeCapture>,
+    events: Arc<Mutex<Vec<VoiceStateEvent>>>,
+    gate: Arc<EmitGate>,
+    _dir: super::TempModelDir,
+}
+
+fn gated_harness() -> GatedHarness {
+    let capture = FakeCapture::ok();
+    let dir = super::TempModelDir::populated();
+    let manager = Arc::new(VoiceManager::new(
+        Arc::clone(&capture) as _,
+        ScriptedEngine::scripted(Vec::new(), "final"),
+    ));
+    manager.set_model_config(VoiceModelConfig::in_dir(dir.path.clone()));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(EmitGate::default());
+    let sink_events = Arc::clone(&events);
+    let sink_gate = Arc::clone(&gate);
+    manager.set_event_sink(Arc::new(move |event| {
+        let wait = {
+            let mut armed = sink_gate.armed.lock().expect("gate");
+            if armed
+                .as_ref()
+                .is_some_and(|(target, _, _)| *target == event.partial_text)
+            {
+                armed.take()
+            } else {
+                None
+            }
+        };
+        if let Some((_, entered, release)) = wait {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
+        sink_events.lock().expect("events").push(event);
+    }));
+    GatedHarness {
+        manager,
+        capture,
+        events,
+        gate,
+        _dir: dir,
+    }
+}
+
+#[test]
+fn tick_holds_emit_lock_so_a_newer_partial_never_emits_before_an_in_flight_tick() {
+    let GatedHarness {
+        manager,
+        capture,
+        events,
+        gate,
+        _dir,
+    } = gated_harness();
+    let started = manager.start().expect("start");
+    let buffer = capture.active_buffer();
+    assert!(publish(&manager, 1, &buffer, "v1".into()));
+    let baseline = snapshot(&events).len();
+
+    let (entered_rx, release_tx) = gate.arm("v1");
+    let ticker_thread = {
+        let manager = Arc::clone(&manager);
+        let buffer = Arc::clone(&buffer);
+        std::thread::spawn(move || crate::voice::ticker::tick(&manager, 1, &buffer))
+    };
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("tick entered emit");
+    assert!(
+        manager.emit_lock.try_lock().is_err(),
+        "tick must hold emit_lock across emit"
+    );
+    // `inner` is released before `emit`, so state queries never block behind an in-flight emit.
+    assert_eq!(manager.state().partial_text, "v1");
+
+    let partial_thread = {
+        let manager = Arc::clone(&manager);
+        let buffer = Arc::clone(&buffer);
+        std::thread::spawn(move || publish(&manager, 1, &buffer, "v2".into()))
+    };
+    release_tx.send(()).expect("release tick");
+    assert!(ticker_thread.join().expect("ticker thread"));
+    assert!(partial_thread.join().expect("partial thread"));
+
+    let after: Vec<String> = snapshot(&events)[baseline..]
+        .iter()
+        .map(|event| event.partial_text.clone())
+        .collect();
+    manager.cancel(&started.session_id).expect("cleanup");
+    let first_v2 = after
+        .iter()
+        .position(|text| text == "v2")
+        .expect("v2 emitted");
+    assert!(
+        first_v2 >= 1 && after[..first_v2].iter().all(|text| text == "v1"),
+        "v2 must follow the in-flight v1 tick: {after:?}"
+    );
+    assert!(
+        after[first_v2..].iter().all(|text| text == "v2"),
+        "no tick may regress after v2: {after:?}"
+    );
+}
+
+#[test]
+fn publish_holds_emit_lock_so_a_concurrent_tick_never_emits_a_stale_partial() {
+    let GatedHarness {
+        manager,
+        capture,
+        events,
+        gate,
+        _dir,
+    } = gated_harness();
+    let started = manager.start().expect("start");
+    let buffer = capture.active_buffer();
+    assert!(publish(&manager, 1, &buffer, "old".into()));
+    let baseline = snapshot(&events).len();
+
+    let (entered_rx, release_tx) = gate.arm("new");
+    let partial_thread = {
+        let manager = Arc::clone(&manager);
+        let buffer = Arc::clone(&buffer);
+        std::thread::spawn(move || publish(&manager, 1, &buffer, "new".into()))
+    };
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("publish entered emit");
+    assert!(
+        manager.emit_lock.try_lock().is_err(),
+        "publish must hold emit_lock across emit"
+    );
+
+    let ticker_thread = {
+        let manager = Arc::clone(&manager);
+        let buffer = Arc::clone(&buffer);
+        std::thread::spawn(move || crate::voice::ticker::tick(&manager, 1, &buffer))
+    };
+    release_tx.send(()).expect("release publish");
+    assert!(partial_thread.join().expect("partial thread"));
+    assert!(ticker_thread.join().expect("ticker thread"));
+
+    let after: Vec<String> = snapshot(&events)[baseline..]
+        .iter()
+        .map(|event| event.partial_text.clone())
+        .collect();
+    manager.cancel(&started.session_id).expect("cleanup");
+    let first_new = after
+        .iter()
+        .position(|text| text == "new")
+        .expect("new partial emitted");
+    assert!(
+        after.len() - first_new >= 2,
+        "tick must emit after publish released emit_lock: {after:?}"
+    );
+    assert!(
+        after[first_new..].iter().all(|text| text == "new"),
+        "stale partial emitted after newer partial: {after:?}"
+    );
+}
+
 #[test]
 fn partial_streams_while_recording_and_skips_busy_engine() {
     let capture = FakeCapture::ok();
