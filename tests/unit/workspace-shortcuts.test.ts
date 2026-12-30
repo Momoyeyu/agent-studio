@@ -3,6 +3,7 @@ import {
   isEditableOrTerminalTarget,
   resolveWorkspaceShortcut,
   shouldRestoreReportsOverlayOnEscape,
+  voiceInputShortcutLabel,
 } from '../../src/renderer/src/components/workspace-shortcuts.ts'
 
 const keyEvent = (
@@ -114,5 +115,93 @@ describe('workspace-shortcuts', () => {
       shouldRestoreReportsOverlayOnEscape({ key: 'Escape', isComposing: true }, { tagName: 'BODY' })
     ).toBe(false)
     expect(shouldRestoreReportsOverlayOnEscape({ key: 'a' }, { tagName: 'BODY' })).toBe(false)
+  })
+
+  it('toggles voice dictation on Cmd/Ctrl+Shift+M only while Chat is active', () => {
+    const macChat = { platform: 'darwin', targetEditable: true, chatActive: true }
+    const winChat = { platform: 'win32', targetEditable: true, chatActive: true }
+    const linuxChat = { platform: 'linux', targetEditable: true, chatActive: true }
+
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), macChat)
+    ).toBe('toggle-voice-input')
+    expect(
+      resolveWorkspaceShortcut(keyEvent('m', { ctrlKey: true, shiftKey: true }), winChat)
+    ).toBe('toggle-voice-input')
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { ctrlKey: true, shiftKey: true }), linuxChat)
+    ).toBe('toggle-voice-input')
+    // Non-US layouts can report `Unidentified` while holding Shift; `code` still identifies the key.
+    expect(
+      resolveWorkspaceShortcut(
+        keyEvent('Unidentified', { code: 'KeyM', metaKey: true, shiftKey: true }),
+        macChat
+      )
+    ).toBe('toggle-voice-input')
+
+    // Global listeners omit `chatActive`, so the chord never leaks into sidebar search or menus.
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), {
+        platform: 'darwin',
+        targetEditable: true,
+      })
+    ).toBeNull()
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), {
+        ...macChat,
+        chatActive: false,
+      })
+    ).toBeNull()
+  })
+
+  it('guards the voice chord against overlays, key repeat, IME, and wrong modifiers', () => {
+    const macChat = { platform: 'darwin', targetEditable: true, chatActive: true }
+    const chord = keyEvent('M', { metaKey: true, shiftKey: true })
+
+    expect(resolveWorkspaceShortcut(chord, { ...macChat, overlayOpen: true })).toBeNull()
+    expect(resolveWorkspaceShortcut({ ...chord, repeat: true }, macChat)).toBeNull()
+    expect(resolveWorkspaceShortcut({ ...chord, isComposing: true }, macChat)).toBeNull()
+    expect(resolveWorkspaceShortcut({ ...chord, keyCode: 229 }, macChat)).toBeNull()
+    expect(
+      resolveWorkspaceShortcut(keyEvent('Process', { metaKey: true, shiftKey: true }), macChat)
+    ).toBeNull()
+    expect(resolveWorkspaceShortcut({ ...chord, type: 'keyup' }, macChat)).toBeNull()
+
+    // Bare Cmd+M is macOS native minimize; bare Ctrl+M is terminal CR. Neither may be intercepted.
+    expect(resolveWorkspaceShortcut(keyEvent('m', { metaKey: true }), macChat)).toBeNull()
+    expect(
+      resolveWorkspaceShortcut(keyEvent('m', { ctrlKey: true }), {
+        ...macChat,
+        platform: 'win32',
+      })
+    ).toBeNull()
+    expect(
+      resolveWorkspaceShortcut(
+        keyEvent('M', { metaKey: true, shiftKey: true, altKey: true }),
+        macChat
+      )
+    ).toBeNull()
+    expect(
+      resolveWorkspaceShortcut(
+        keyEvent('M', { metaKey: true, ctrlKey: true, shiftKey: true }),
+        macChat
+      )
+    ).toBeNull()
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { ctrlKey: true, shiftKey: true }), macChat)
+    ).toBeNull()
+    expect(
+      resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), {
+        ...macChat,
+        platform: 'win32',
+      })
+    ).toBeNull()
+  })
+
+  it('formats the voice shortcut hint per platform', () => {
+    expect(voiceInputShortcutLabel('darwin')).toBe('⌘⇧M')
+    expect(voiceInputShortcutLabel('win32')).toBe('Ctrl+Shift+M')
+    expect(voiceInputShortcutLabel('linux')).toBe('Ctrl+Shift+M')
+    expect(voiceInputShortcutLabel(undefined)).toBe('Ctrl+Shift+M')
   })
 })

@@ -67,20 +67,26 @@ vi.mock('../../src/renderer/src/components/chat/voice-input-controller.ts', asyn
 
 // Non-literal specifier: `tsconfig.node.json` has no `@/ui` alias, so TS must not resolve it.
 const useVoiceInputSpecifier = '../../src/renderer/src/components/chat/use-voice-input.ts'
-const { discardVoiceSession, isVoiceSessionActive, registerVoiceSession, useVoiceInput } =
-  (await import(useVoiceInputSpecifier)) as {
-    useVoiceInput: (options: {
-      nodeId: string
-      disabled: boolean
-      composerRef: { current: null }
-    }) => unknown
-    registerVoiceSession: (
-      nodeId: string,
-      registration: { getPhase: () => VoiceInputPhase; toggle: () => void; discard: () => void }
-    ) => () => void
-    isVoiceSessionActive: (nodeId: string) => boolean
-    discardVoiceSession: (nodeId: string) => void
-  }
+const {
+  discardVoiceSession,
+  isVoiceSessionActive,
+  registerVoiceSession,
+  toggleVoiceSession,
+  useVoiceInput,
+} = (await import(useVoiceInputSpecifier)) as {
+  useVoiceInput: (options: {
+    nodeId: string
+    disabled: boolean
+    composerRef: { current: null }
+  }) => unknown
+  registerVoiceSession: (
+    nodeId: string,
+    registration: { getPhase: () => VoiceInputPhase; toggle: () => void; discard: () => void }
+  ) => () => void
+  isVoiceSessionActive: (nodeId: string) => boolean
+  discardVoiceSession: (nodeId: string) => void
+  toggleVoiceSession: (nodeId: string) => boolean
+}
 
 type KeyListener = (event: unknown) => void
 
@@ -241,5 +247,22 @@ describe('voice session registry', () => {
 
     unregisterSecond()
     expect(isVoiceSessionActive('n-reg')).toBe(false)
+  })
+
+  it('routes toggleVoiceSession to the mounted controller and reports unmounted nodes', () => {
+    installWindow()
+    expect(toggleVoiceSession('n-unmounted')).toBe(false)
+
+    const unregister = registerVoiceSession('n-toggle', {
+      getPhase: () => 'idle',
+      toggle: harness.controller.toggle,
+      discard: harness.controller.discard,
+    })
+    expect(toggleVoiceSession('n-toggle')).toBe(true)
+    expect(harness.controller.toggle).toHaveBeenCalledTimes(1)
+
+    unregister()
+    expect(toggleVoiceSession('n-toggle')).toBe(false)
+    expect(harness.controller.toggle).toHaveBeenCalledTimes(1)
   })
 })

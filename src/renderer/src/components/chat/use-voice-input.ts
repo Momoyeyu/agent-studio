@@ -47,6 +47,14 @@ export const discardVoiceSession = (nodeId: string): void => {
   voiceSessions.get(nodeId)?.discard()
 }
 
+/** Toggles dictation for `nodeId`; returns false when no composer voice session is mounted. */
+export const toggleVoiceSession = (nodeId: string): boolean => {
+  const registration = voiceSessions.get(nodeId)
+  if (!registration) return false
+  registration.toggle()
+  return true
+}
+
 export interface UseVoiceInputOptions {
   nodeId: string
   disabled: boolean
@@ -56,6 +64,7 @@ export interface UseVoiceInputOptions {
 export interface VoiceInputBinding extends VoiceInputSnapshot {
   toggle: () => void
   cancel: () => void
+  skipPolish: () => void
 }
 
 /**
@@ -143,5 +152,10 @@ export const useVoiceInput = ({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [controller, isArmed])
 
-  return { ...snapshot, toggle: controller.toggle, cancel: controller.cancel }
+  return {
+    ...snapshot,
+    toggle: controller.toggle,
+    cancel: controller.cancel,
+    skipPolish: controller.skipPolish,
+  }
 }

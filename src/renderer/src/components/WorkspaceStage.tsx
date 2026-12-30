@@ -21,10 +21,13 @@ import { handleDiffNodeStatusChange } from '../store-diff.ts'
 import { isNodeRecovering } from '../store-events.ts'
 import { hasOpenWorkspacePopup, onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
 import type { DiffDrawerLayout } from '../workspace-drawers.ts'
+import { hasOpenChatOverlay } from './chat/composer-action.ts'
+import { toggleVoiceSession } from './chat/use-voice-input.ts'
 import { WorkspaceDiffDrawer } from './diff/WorkspaceDiffDrawer.tsx'
 import type { TerminalViewProps } from './TerminalView.tsx'
 import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
+import { isEditableOrTerminalTarget, resolveWorkspaceShortcut } from './workspace-shortcuts.ts'
 
 export const loadTerminalView = () => import('./TerminalView.tsx')
 const TerminalView = lazy(() => loadTerminalView().then((m) => ({ default: m.TerminalView })))
@@ -58,6 +61,26 @@ const shouldShowInteractionBanner = (
       interaction &&
       (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
   )
+
+// Chat-only dictation chord (Cmd/Ctrl+Shift+M): only the active Chat composer owns a voice session.
+const useVoiceInputShortcut = (nodeId: string | null, enabled: boolean) => {
+  useEffect(() => {
+    if (!enabled || !nodeId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = resolveWorkspaceShortcut(event, {
+        platform: api.platform,
+        targetEditable: isEditableOrTerminalTarget(event.target),
+        chatActive: true,
+        overlayOpen: typeof document !== 'undefined' && hasOpenChatOverlay(document),
+      })
+      if (action !== 'toggle-voice-input' || !toggleVoiceSession(nodeId)) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [enabled, nodeId])
+}
 
 const useRefreshDiffOnIdle = (nodeId: string | null, nodeStatus: string | undefined) => {
   const previousRef = useRef({ nodeId, nodeStatus })
@@ -280,6 +303,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
     [node, presets]
   )
   useRefreshDiffOnIdle(nodeId, node?.status)
+  useVoiceInputShortcut(nodeId, canUseStage && chatActive)
   const focusView = useStageViewFocus(nodeId, canUseStage, terminalWrapRef, chatWrapRef)
 
   const openTerminalView = useCallback(() => {

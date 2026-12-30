@@ -1,4 +1,8 @@
-export type WorkspaceShortcut = 'toggle-sidebar' | 'toggle-reports' | 'search-agents'
+export type WorkspaceShortcut =
+  | 'toggle-sidebar'
+  | 'toggle-reports'
+  | 'search-agents'
+  | 'toggle-voice-input'
 
 export interface WorkspaceShortcutKeyEvent {
   key: string
@@ -9,7 +13,17 @@ export interface WorkspaceShortcutKeyEvent {
   altKey: boolean
   shiftKey: boolean
   isComposing?: boolean
+  repeat?: boolean
   type?: string
+}
+
+export interface WorkspaceShortcutOptions {
+  platform: string
+  targetEditable: boolean
+  /** Chat view owns the voice shortcut; omitted elsewhere so global listeners ignore it. */
+  chatActive?: boolean
+  /** Open dialogs, menus, mention popup, or overlays keep the shortcut inert. */
+  overlayOpen?: boolean
 }
 
 interface TargetLike {
@@ -44,7 +58,7 @@ export const isEditableOrTerminalTarget = (target: unknown): boolean => {
 // straight through to the terminal (readline / TUI control keys).
 export const resolveWorkspaceShortcut = (
   event: WorkspaceShortcutKeyEvent,
-  options: { platform: string; targetEditable: boolean }
+  options: WorkspaceShortcutOptions
 ): WorkspaceShortcut | null => {
   if (event.type && event.type !== 'keydown') return null
   if (event.isComposing || event.keyCode === 229 || event.key === 'Process') return null
@@ -61,6 +75,9 @@ export const resolveWorkspaceShortcut = (
 
   if (primary && !secondary && !event.altKey && event.shiftKey) {
     if (isSingleKey(event, 'f', 'KeyF')) return 'search-agents'
+    // Bare Cmd+M is the native macOS minimize item, so dictation always requires Shift.
+    const wantsVoice = options.chatActive && !options.overlayOpen && !event.repeat
+    if (wantsVoice && isSingleKey(event, 'm', 'KeyM')) return 'toggle-voice-input'
   }
 
   if (
@@ -75,6 +92,9 @@ export const resolveWorkspaceShortcut = (
 
   return null
 }
+
+export const voiceInputShortcutLabel = (platform?: string): string =>
+  platform === 'darwin' ? '⌘⇧M' : 'Ctrl+Shift+M'
 
 export const shouldRestoreReportsOverlayOnEscape = (
   event: Pick<WorkspaceShortcutKeyEvent, 'key' | 'isComposing' | 'keyCode'>,

@@ -68,11 +68,13 @@ const hookRuntime = vi.hoisted(() => {
 
 const harness = vi.hoisted(() => ({
   clicks: new Map<string, () => void>(),
+  mouseDowns: new Map<string, (event: { preventDefault: () => void }) => void>(),
   keydownListeners: new Set<(event: Record<string, unknown>) => void>(),
   mentionOpen: false,
   voiceListener: null as ((event: VoiceStateEvent) => void) | null,
   toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
   api: {
+    platform: 'darwin',
     voiceGetState: vi.fn(),
     voiceStart: vi.fn(),
     voiceStop: vi.fn(),
@@ -109,12 +111,19 @@ vi.mock('@/ui', () => ({
     if (testId && !props.disabled && typeof props.onClick === 'function') {
       harness.clicks.set(testId, props.onClick as () => void)
     }
+    if (testId && typeof props.onMouseDown === 'function') {
+      harness.mouseDowns.set(
+        testId,
+        props.onMouseDown as (event: { preventDefault: () => void }) => void
+      )
+    }
     return createElement(
       'button',
       {
         type: 'button',
         disabled: Boolean(props.disabled),
         'aria-label': props['aria-label'] as string | undefined,
+        title: props.tooltip as string | undefined,
         'data-testid': testId,
         'data-voice-state': props['data-voice-state'] as string | undefined,
         'data-action': props['data-action'] as string | undefined,
@@ -357,6 +366,7 @@ describe('composer voice input UX', () => {
 
   const render = () => {
     harness.clicks.clear()
+    harness.mouseDowns.clear()
     hookRuntime.beginRender()
     return renderToStaticMarkup(
       createElement(ComposerVoiceAction, { nodeId: 'n-1', disabled: false, composerRef })
@@ -440,7 +450,8 @@ describe('composer voice input UX', () => {
     const sendStart = html.lastIndexOf('<button', sendIndex)
     expect(html.slice(micEnd + '</button>'.length, sendStart)).not.toContain('<button')
     expect(html).toContain('data-voice-state="idle"')
-    expect(html).toContain('aria-label="语音输入"')
+    expect(html).toContain('aria-label="语音输入（⌘⇧M）"')
+    expect(html).toContain('title="语音输入（⌘⇧M）"')
 
     hookRuntime.unmount()
     hookRuntime.beginRender()
@@ -461,6 +472,14 @@ describe('composer voice input UX', () => {
     expect(recordingHtml).toContain('data-voice-state="recording"')
     expect(recordingHtml).toContain('data-testid="composer-voice-cancel"')
     expect(recordingHtml).toContain('取消录音')
+    expect(recordingHtml).toContain('aria-label="停止录音（⌘⇧M）"')
+
+    // Neither the mic toggle nor Cancel may steal focus (and the caret) out of the contentEditable.
+    for (const id of ['composer-voice-action', 'composer-voice-cancel']) {
+      const preventDefault = vi.fn()
+      harness.mouseDowns.get(id)?.({ preventDefault })
+      expect(preventDefault).toHaveBeenCalledTimes(1)
+    }
 
     harness.voiceListener?.({
       sessionId: 'vs-1',
@@ -590,37 +609,65 @@ describe('composer voice input UX', () => {
   })
 
   // `use-voice-input.ts` only passes `polish` once Dev-Lead wires the bridge, so stub the hook to
-  // render the `'polishing'` phase directly.
-  it('renders the polishing phase with its tooltip, a disabled mic button, and the spinner', async () => {
+  // render the `'polishing'` / `'transcribing'` phases directly.
+  const renderStubbedPhase = async (phase: 'polishing' | 'transcribing') => {
+    const skipPolish = vi.fn()
     vi.resetModules()
     vi.doMock('../../src/renderer/src/components/chat/use-voice-input.ts', () => ({
       useVoiceInput: () => ({
-        phase: 'polishing',
+        phase,
         elapsedMs: 0,
         level: 0,
         partialText: '',
         toggle: vi.fn(),
         cancel: vi.fn(),
+        skipPolish,
       }),
     }))
     try {
       // Non-literal specifier: `tsconfig.node.json` has no `--jsx`, so TS must not resolve `.tsx`.
       const specifier = '../../src/renderer/src/components/chat/ComposerVoiceAction.tsx'
-      const { ComposerVoiceAction: PolishingAction } = (await import(specifier)) as {
+      const { ComposerVoiceAction: StubbedAction } = (await import(specifier)) as {
         ComposerVoiceAction: typeof ComposerVoiceAction
       }
       harness.clicks.clear()
+      harness.mouseDowns.clear()
       const html = renderToStaticMarkup(
-        createElement(PolishingAction, { nodeId: 'n-1', disabled: false, composerRef })
+        createElement(StubbedAction, { nodeId: 'n-1', disabled: false, composerRef })
       )
-      expect(html).toContain('data-voice-state="polishing"')
-      expect(html).toContain('aria-label="正在润色…"')
-      expect(html).toContain('disabled=""')
-      expect(html).toContain('motion-safe:animate-spin')
-      expect(harness.clicks.has('composer-voice-action')).toBe(false)
+      return { html, skipPolish }
     } finally {
       vi.doUnmock('../../src/renderer/src/components/chat/use-voice-input.ts')
       vi.resetModules()
     }
+  }
+
+  it('renders polishing with a distinct Sparkles icon and a focus-safe skip-polish control', async () => {
+    const { html, skipPolish } = await renderStubbedPhase('polishing')
+    expect(html).toContain('data-voice-state="polishing"')
+    expect(html).toContain('aria-label="正在润色…"')
+    expect(html).toContain('disabled=""')
+    expect(html).toContain('motion-safe:animate-pulse')
+    expect(html).not.toContain('motion-safe:animate-spin')
+    expect(harness.clicks.has('composer-voice-action')).toBe(false)
+
+    // The skip control is an icon button, so it stays usable below the 345px status-text cutoff.
+    expect(html).toContain('data-testid="composer-voice-skip-polish"')
+    expect(html).toContain('aria-label="跳过润色"')
+    const preventDefault = vi.fn()
+    harness.mouseDowns.get('composer-voice-skip-polish')?.({ preventDefault })
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    harness.clicks.get('composer-voice-skip-polish')?.()
+    expect(skipPolish).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the transcribing spinner without offering polish skip', async () => {
+    const { html } = await renderStubbedPhase('transcribing')
+    expect(html).toContain('data-voice-state="transcribing"')
+    expect(html).toContain('aria-label="正在识别…"')
+    expect(html).toContain('motion-safe:animate-spin')
+    expect(html).not.toContain('motion-safe:animate-pulse')
+    expect(html).not.toContain('composer-voice-skip-polish')
+    expect(harness.clicks.has('composer-voice-skip-polish')).toBe(false)
   })
 })
