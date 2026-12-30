@@ -29,12 +29,25 @@ struct OptInBaselineReport {
     polish_loopback_stderr_fallback_lines: usize,
 }
 
+fn commit_label() -> String {
+    std::env::var("AGENT_STUDIO_D7_COMMIT_LABEL")
+        .ok()
+        .map(|s| {
+            s.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "current".to_string())
+}
+
 fn write_report_if_requested(report: &OptInBaselineReport) {
     if let Some(dir) = std::env::var_os("AGENT_STUDIO_D7_REPORT_DIR").filter(|v| !v.is_empty()) {
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).expect("create AGENT_STUDIO_D7_REPORT_DIR");
         let json = serde_json::to_vec_pretty(report).expect("serialize baseline report");
-        std::fs::write(dir.join("d7-baseline-3151ea05.json"), json).expect("write baseline json");
+        let path = dir.join(format!("d7-baseline-{}.json", report.commit_label));
+        std::fs::write(path, json).expect("write baseline json");
     }
 }
 
@@ -103,7 +116,7 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
     let mock_loopback = run_loopback_harness(&super::polish_tests::default_loopback_cases())
         .expect("mock loopback polish harness must run");
     let report = OptInBaselineReport {
-        commit_label: "3151ea05".to_string(),
+        commit_label: commit_label(),
         stress_and_m1: stress_report,
         reference_asr_scores,
         polish_loopback_scorecard: loopback.scorecard,
