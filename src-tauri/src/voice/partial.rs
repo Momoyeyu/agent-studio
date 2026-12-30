@@ -91,7 +91,13 @@ fn run_once(
     audio: &mut PartialAudio,
     stop: &AtomicBool,
 ) -> Step {
-    let end = lock_buffer(buffer).sample_count();
+    let end = {
+        let capture = lock_buffer(buffer);
+        if capture.is_cap_reached() || capture.failure().is_some() {
+            return Step::Stop;
+        }
+        capture.sample_count()
+    };
     if end < MIN_TRANSCRIBE_SAMPLES {
         return Step::PollSoon;
     }

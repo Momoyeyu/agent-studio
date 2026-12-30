@@ -15,7 +15,7 @@ pub const MAX_RECORDING_SAMPLES: usize = MAX_RECORDING_SECONDS * DEFAULT_SAMPLE_
 // Only sustained starvation — `TRANSIENT_ERROR_LIMIT` transient errors inside one rolling window —
 // latches a fatal error.
 const TRANSIENT_ERROR_WINDOW: Duration = Duration::from_secs(2);
-const TRANSIENT_ERROR_LIMIT: u32 = 10;
+const TRANSIENT_ERROR_LIMIT: usize = 10;
 
 // Shared between the real-time audio callback and the 100 ms ticker; holds 16 kHz mono f32 PCM.
 #[derive(Default)]
@@ -273,25 +273,18 @@ where
         .map_err(|error| map_cpal_error(&error))
 }
 
-/// O(1), allocation-free counter for the real-time error callback: counts transient errors inside
-/// a fixed window that restarts once `TRANSIENT_ERROR_WINDOW` has elapsed.
 #[derive(Default)]
 pub(super) struct TransientErrorWindow {
-    window_start: Option<Instant>,
-    count: u32,
+    recent: [Option<Instant>; TRANSIENT_ERROR_LIMIT],
+    next: usize,
 }
 
 impl TransientErrorWindow {
     pub(super) fn record(&mut self, now: Instant) -> bool {
-        let active = self
-            .window_start
-            .is_some_and(|start| now.saturating_duration_since(start) < TRANSIENT_ERROR_WINDOW);
-        if !active {
-            self.window_start = Some(now);
-            self.count = 0;
-        }
-        self.count += 1;
-        self.count >= TRANSIENT_ERROR_LIMIT
+        self.recent[self.next] = Some(now);
+        self.next = (self.next + 1) % TRANSIENT_ERROR_LIMIT;
+        self.recent[self.next]
+            .is_some_and(|oldest| now.saturating_duration_since(oldest) < TRANSIENT_ERROR_WINDOW)
     }
 }
 

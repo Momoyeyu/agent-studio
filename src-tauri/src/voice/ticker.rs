@@ -68,7 +68,7 @@ pub(super) fn tick(
 }
 
 fn fail_recording(manager: &VoiceManager, generation: u64, error: VoiceError) {
-    let recording = {
+    let mut recording = {
         let mut inner = manager.lock_inner();
         let ours = matches!(&inner.phase, Phase::Recording(recording) if recording.generation == generation);
         if !ours {
@@ -79,10 +79,10 @@ fn fail_recording(manager: &VoiceManager, generation: u64, error: VoiceError) {
             _ => return,
         }
     };
-    let mut recording = recording;
     let session_id = recording.session_id.clone();
     let elapsed_ms = recording.elapsed_ms();
-    recording.release();
+    recording.stop_capture();
+    let _emit = manager.lock_emit();
     manager.emit(VoiceStateEvent::idle(
         Some(session_id),
         elapsed_ms,

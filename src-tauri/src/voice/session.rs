@@ -60,12 +60,19 @@ impl ActiveRecording {
     // Must never run while holding `VoiceManager::inner`: joining a worker while it waits on that
     // lock would deadlock. Drops the stream first so the audio callback stops touching the buffer
     // before the samples are drained.
-    pub(super) fn release(&mut self) -> Vec<f32> {
+    pub(super) fn stop_capture(&mut self) {
+        let Some(stream) = self.stream.take() else {
+            return;
+        };
         self.worker_stop.store(true, Ordering::SeqCst);
         for worker in &self.workers {
             worker.thread().unpark();
         }
-        drop(self.stream.take());
+        drop(stream);
+    }
+
+    pub(super) fn release(&mut self) -> Vec<f32> {
+        self.stop_capture();
         let current = std::thread::current().id();
         for worker in self.workers.drain(..) {
             if worker.thread().id() != current {

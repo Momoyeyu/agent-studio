@@ -17,6 +17,30 @@ fn wait_for_idle_event(events: &Arc<Mutex<Vec<VoiceStateEvent>>>) -> bool {
 }
 
 #[test]
+fn device_failure_reaches_the_editor_before_a_slow_partial_finishes() {
+    let capture = FakeCapture::ok();
+    let (engine, entered, release) = FakeEngine::gated();
+    let (manager, events, _dir) = harness(Arc::clone(&capture), engine);
+    let started = manager.start().expect("start");
+    capture.push_audio(16_000);
+    entered
+        .recv_timeout(Duration::from_secs(3))
+        .expect("partial started");
+    capture.push_error(VoiceErrorCode::NoInputDevice);
+    let notified = wait_for_idle_event(&events);
+    let released = capture.is_released();
+    release.send(()).expect("release partial");
+    assert!(notified && released);
+    let events = events.lock().expect("events");
+    let last = events.last().expect("idle");
+    assert_eq!(last.session_id.as_ref(), Some(&started.session_id));
+    assert_eq!(
+        last.error.as_ref().map(|e| e.code),
+        Some(VoiceErrorCode::NoInputDevice)
+    );
+}
+
+#[test]
 fn stream_error_during_recording_releases_stream_and_emits_idle() {
     let capture = FakeCapture::ok();
     let (manager, events, _dir) = harness(Arc::clone(&capture), FakeEngine::ok("x"));
@@ -85,7 +109,18 @@ fn stop_after_cap_transcribes_captured_audio_instead_of_discarding_it() {
     let (manager, events, _dir) = harness(Arc::clone(&capture), Arc::clone(&engine));
     let started = manager.start().expect("start");
     capture.fill_to_cap();
-    assert!(wait_for_cap_event(&events), "cap tick must arrive");
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            events
+                .lock()
+                .expect("events")
+                .iter()
+                .filter(|e| e.cap_reached)
+                .count()
+                >= 4
+        }),
+        "a delayed renderer should still be able to stop at the cap"
+    );
 
     let transcript = manager.stop(&started.session_id).expect("stop at cap");
     assert!(transcript.cap_reached);

@@ -307,6 +307,26 @@ fn tenth_transient_error_within_two_seconds_latches_engine_failed() {
 }
 
 #[test]
+fn starvation_counts_the_last_ten_errors_across_window_boundaries() {
+    let offsets = [
+        0, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400,
+    ];
+    let buffer = feed_runtime_errors(&[ErrorKind::Xrun; 11], &offsets);
+    assert_eq!(
+        buffer.failure().map(|e| e.code),
+        Some(VoiceErrorCode::EngineFailed)
+    );
+}
+
+#[test]
+fn transient_window_excludes_an_error_exactly_two_seconds_old() {
+    let offsets = [0, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000];
+    assert!(feed_runtime_errors(&[ErrorKind::Xrun; 10], &offsets)
+        .failure()
+        .is_none());
+}
+
+#[test]
 fn transient_errors_spread_beyond_two_seconds_never_latch() {
     // 10 xruns at 1.9 s spacing: the window always restarts before reaching the limit.
     let offsets: Vec<u64> = (0..10).map(|i| i * 1_900).collect();
