@@ -130,6 +130,7 @@ export const createLiveNode = (
     flushTimer: null,
     flushingDeferred: false,
     deferredPrompts: [],
+    activeDeferred: null,
     lastInteractionKey: null,
     sampledInteractionKey: null,
     activeInteraction: null,

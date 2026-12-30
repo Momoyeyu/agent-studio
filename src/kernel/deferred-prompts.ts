@@ -13,7 +13,7 @@ import { interactionBlockedError } from './rpc-error.ts'
 import { SCREEN_PENDING } from './screen-pending.ts'
 
 type DeliverOutcome =
-  | { status: 'sent' | 'deferred' }
+  | { status: 'sent' | 'deferred' | 'cancelled' }
   | { status: 'failed'; error: unknown }
   | { status: 'partial'; blocker: string }
 
@@ -92,6 +92,26 @@ export class DeferredPromptQueue {
     for (const item of liveNode.deferredPrompts.splice(0)) notifyFailed(item, error)
   }
 
+  /**
+   * Atomically removes a still-queued prompt so a steer promotion can own its delivery.
+   * Runs inside `writer.enqueue`, the same queue `deliver` uses, so a flush that already shifted
+   * the entry either completes first (and this returns false) or sees `claimed` and skips it.
+   */
+  claimByMessageId(nodeId: string, messageId: string): Promise<boolean> {
+    const liveNode = this.live.get(nodeId)
+    if (!liveNode || liveNode.userStopped) return Promise.resolve(false)
+    return liveNode.writer.enqueue(async () => {
+      if (!isActive(this.live, liveNode)) return false
+      const index = liveNode.deferredPrompts.findIndex((item) => item.messageId === messageId)
+      if (index === -1) return false
+      const [claimed] = liveNode.deferredPrompts.splice(index, 1)
+      if (!claimed) return false
+      claimed.claimed = true
+      if (liveNode.deferredPrompts.length === 0) clearTimer(liveNode, 'flushTimer')
+      return true
+    })
+  }
+
   private async flush(nodeId: string): Promise<void> {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped || liveNode.flushingDeferred) return
@@ -108,7 +128,15 @@ export class DeferredPromptQueue {
       ) {
         const next = liveNode.deferredPrompts.shift()
         if (!next) break
-        const outcome = await this.deliver(nodeId, liveNode, next)
+        liveNode.activeDeferred = next
+        let outcome: DeliverOutcome
+        try {
+          outcome = await this.deliver(nodeId, liveNode, next)
+        } finally {
+          if (liveNode.activeDeferred === next) liveNode.activeDeferred = null
+        }
+        // A steer promotion claimed this entry and owns its outcome; never fire its callbacks.
+        if (outcome.status === 'cancelled') continue
         if (outcome.status === 'deferred') {
           if (!isActive(this.live, liveNode)) {
             notifyFailed(next, new Error('Agent is not running'))
@@ -153,6 +181,7 @@ export class DeferredPromptQueue {
   ): Promise<DeliverOutcome> {
     try {
       return await liveNode.writer.enqueue(async (queuedEpoch): Promise<DeliverOutcome> => {
+        if (item.claimed) return { status: 'cancelled' }
         if (!isActive(this.live, liveNode)) throw new Error('Agent is not running')
         if (isTyping(this.live, nodeId)) return { status: 'deferred' }
         if (!item.direct) {

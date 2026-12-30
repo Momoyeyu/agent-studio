@@ -66,6 +66,7 @@ const createHarness = (
     flushingDeferred: false,
     flushTimer: null,
     deferredPrompts: [],
+    activeDeferred: null,
     writer,
     capabilities,
   } as unknown as LiveNode

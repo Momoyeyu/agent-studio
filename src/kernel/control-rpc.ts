@@ -25,7 +25,7 @@ import {
   targetOf,
   whoami,
 } from './rpc-helpers.ts'
-import { resendUserMessage } from './service-messages.ts'
+import { resendUserMessage, steerQueuedUserMessage } from './service-messages.ts'
 import { sessionHistoryRoutes } from './session-history-rpc.ts'
 import { systemRoutes } from './system-routes.ts'
 import { voicePolishRoutes } from './voice-polish/voice-polish-routes.ts'
@@ -249,6 +249,12 @@ const collaborationRoutes: Record<string, RpcHandler> = {
       broadcast({ type: 'messages', task_id: dismissed.task_id, node_id: dismissed.node_id })
     }
     return { ok: true }
+  }),
+  'message.steerQueued': master(async (body, { service, broadcast }) => {
+    const messageId = String(body.messageId ?? body.message_id ?? '')
+    const { task_id, result } = await steerQueuedUserMessage(service, messageId)
+    if (task_id) broadcast({ type: 'messages', task_id, node_id: result.node_id })
+    return result
   }),
   'report.create': (ctx, body, { service, broadcast }) => {
     const nodeId = ctx.node?.id ?? (ctx.isMaster ? String(body.node_id ?? '') : '')

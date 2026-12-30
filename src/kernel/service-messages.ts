@@ -1,3 +1,4 @@
+import type { SteerQueuedResult } from '../shared/interrupt.ts'
 import type {
   AgentNode,
   MessageDeliveryResult,
@@ -5,7 +6,11 @@ import type {
   NodeInterruptResult,
   SendMessageInput,
 } from '../shared/types.ts'
-import { getUserMessage, resetUserMessageForResend } from './db-user-messages.ts'
+import {
+  getUserMessage,
+  resetUserMessageForResend,
+  type UserMessageRow,
+} from './db-user-messages.ts'
 import type { NodeServiceHost } from './node-service-host.ts'
 
 type MessageHost = Pick<
@@ -97,6 +102,77 @@ export const resendUserMessage = async (
     autoStart: true,
   })
   return { task_id: row.task_id, result }
+}
+
+// Steer promotions that already claimed their queued entry and are now delivering it.
+const inflightSteers = new Set<string>()
+
+const unclaimedSteerOutcome = (
+  service: Pick<NodeServiceHost, 'db' | 'pty'>,
+  row: UserMessageRow
+): SteerQueuedResult => {
+  const base = { message_id: row.id, node_id: row.to_node_id }
+  const flushing = service.pty.liveNodes.get(row.to_node_id)?.activeDeferred?.messageId === row.id
+  const fresh = getUserMessage(service.db, row.id)?.delivery
+  if (flushing || inflightSteers.has(row.id) || fresh === 'unconfirmed' || fresh === 'delivered') {
+    return { ...base, status: 'already_delivering' }
+  }
+  return { ...base, status: 'not_queued' }
+}
+
+/**
+ * Atomically promotes a still-queued direct user prompt into an interrupt (steer) delivery.
+ * Claiming runs inside the node's writer queue so a concurrent deferred flush either owns the
+ * prompt outright (`already_delivering`) or never sees it again; `deliverMessage` runs only after
+ * that lock releases, so the two paths can never both write the prompt.
+ */
+export const steerQueuedUserMessage = async (
+  service: Pick<NodeServiceHost, 'assertTaskWritable' | 'db' | 'pty'>,
+  messageId: string
+): Promise<{ task_id: string | null; result: SteerQueuedResult }> => {
+  const row = getUserMessage(service.db, messageId)
+  if (!row) {
+    return { task_id: null, result: { message_id: messageId, node_id: '', status: 'not_queued' } }
+  }
+  const base = { message_id: row.id, node_id: row.to_node_id }
+  if (row.delivery === 'unconfirmed' || row.delivery === 'delivered') {
+    return { task_id: row.task_id, result: { ...base, status: 'already_delivering' } }
+  }
+  // `failed` rows belong to the unconfirmed card's explicit resend flow, never to steer.
+  if (row.delivery !== 'pending') {
+    return { task_id: row.task_id, result: { ...base, status: 'not_queued' } }
+  }
+  service.assertTaskWritable(row.task_id)
+  const target = service.db.getNode(row.to_node_id)
+  if (!target) return { task_id: row.task_id, result: { ...base, status: 'not_queued' } }
+  if (service.pty.isLive(target.id)) {
+    const claimed = await service.pty.claimDeferredPrompt(target.id, row.id)
+    if (!claimed) return { task_id: row.task_id, result: unclaimedSteerOutcome(service, row) }
+  }
+  inflightSteers.add(row.id)
+  try {
+    const delivered = await service.pty.wakes.deliverMessage({
+      target,
+      messageId: row.id,
+      payload: row.body,
+      fromNode: null,
+      kind: 'user',
+      interrupt: true,
+      autoStart: true,
+    })
+    return {
+      task_id: row.task_id,
+      result: {
+        ...base,
+        status: 'steered',
+        delivery: delivered.delivery,
+        ...(delivered.reason ? { reason: delivered.reason } : {}),
+        ...(delivered.interrupt ? { interrupt: delivered.interrupt } : {}),
+      },
+    }
+  } finally {
+    inflightSteers.delete(row.id)
+  }
 }
 
 export const interruptNodes = async (

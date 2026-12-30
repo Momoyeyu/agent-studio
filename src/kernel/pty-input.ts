@@ -55,6 +55,8 @@ export interface SubmitPromptOptions {
   // Human Chat sends write immediately so the CLI can queue/steer mid-turn; agent sends wait for ready.
   direct?: boolean
   interrupt?: boolean
+  // `messages.id` of a direct user prompt, carried into the deferred queue for steer promotion.
+  messageId?: string
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number
@@ -193,6 +195,10 @@ export class PtyInputController {
 
   getDeferredPromptCount(nodeId: string): number {
     return this.live.get(nodeId)?.deferredPrompts.length ?? 0
+  }
+
+  claimDeferredPrompt(nodeId: string, messageId: string): Promise<boolean> {
+    return this.deferred.claimByMessageId(nodeId, messageId)
   }
 
   setUserComposing(nodeId: string, composing: boolean): void {

@@ -34,6 +34,18 @@ export interface MessageDeliveryResult {
   delivery: 'delivered' | 'queued' | 'failed'
   reason?: string
   interrupt?: InterruptOutcome
+  message_id?: string
+}
+
+export type SteerQueuedStatus = 'steered' | 'already_delivering' | 'not_queued'
+
+export interface SteerQueuedResult {
+  message_id: string
+  node_id: string
+  status: SteerQueuedStatus
+  delivery?: MessageDeliveryResult['delivery']
+  reason?: string
+  interrupt?: InterruptOutcome
 }
 
 export const DEFAULT_STOP_KEY_DELAY_MS = 250

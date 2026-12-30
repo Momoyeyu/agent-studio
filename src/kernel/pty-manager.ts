@@ -228,6 +228,10 @@ export class PtyManager {
     return this.input.submitPrompt(nodeId, text, options)
   }
 
+  claimDeferredPrompt(nodeId: string, messageId: string): Promise<boolean> {
+    return this.input.claimDeferredPrompt(nodeId, messageId)
+  }
+
   interrupt(nodeId: string): ReturnType<PtyInputController['interrupt']> {
     return this.input.interrupt(nodeId)
   }

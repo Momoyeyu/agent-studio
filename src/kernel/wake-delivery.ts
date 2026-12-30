@@ -210,6 +210,7 @@ export class WakeDelivery {
       node_id: target.id,
       name: target.name,
       delivery,
+      message_id: messageId,
       ...(reason ? { reason } : {}),
       ...(interruptOutcome ? { interrupt: interruptOutcome } : {}),
     })
@@ -241,6 +242,7 @@ export class WakeDelivery {
       const direct = fromNode === null && kind !== 'system'
       const delivery = await pty.submitPrompt(target.id, payload, {
         direct,
+        messageId,
         // A TUI digesting a long agent paste can swallow the first Enter; retry only on proof.
         verifySubmit: direct || interrupt ? undefined : 'owned',
         interrupt: interrupt === true,
@@ -268,11 +270,10 @@ export class WakeDelivery {
         return result('failed', reason, interrupt ? 'blocked' : undefined)
       }
       const stillBusy = outcome?.written === true && outcome.reason === 'still_busy'
-      if (isUserPrompt && (delivery === 'delivered' || stillBusy)) {
-        db.setMessageDelivery(messageId, 'unconfirmed', stillBusy ? 'still_busy' : null)
-      } else if (delivery === 'delivered' || stillBusy) {
+      if (delivery === 'delivered' || stillBusy) {
         // Agent sends passed owned-submit verification or, on still_busy, reached the CLI's queue.
-        db.setMessageDelivery(messageId, 'delivered')
+        const reason = isUserPrompt && stillBusy ? 'still_busy' : null
+        db.setMessageDelivery(messageId, isUserPrompt ? 'unconfirmed' : 'delivered', reason)
       }
       const interruptOutcome = interrupt ? toInterruptOutcome(delivery, outcome) : undefined
       if (delivery === 'delivered') return result('delivered', undefined, interruptOutcome)
