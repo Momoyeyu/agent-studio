@@ -1,7 +1,13 @@
-import { Loader2, Mic, SkipForward, Sparkles, X } from 'lucide-react'
-import { memo, type RefObject } from 'react'
+import { Loader2, Mic, SkipForward, Sparkles, Undo2, X } from 'lucide-react'
+import { memo, type RefObject, useSyncExternalStore } from 'react'
 import { cn, IconButton } from '@/ui'
 import { api } from '../../api.ts'
+import { getNodeChatState, subscribeChatStore } from '../../chat-store-state.ts'
+import {
+  clearVoicePolishRevert,
+  getVoicePolishRevert,
+  subscribeVoicePolishRevert,
+} from '../../voice-polish-revert.ts'
 import { voiceInputShortcutLabel } from '../workspace-shortcuts.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { useVoiceInput } from './use-voice-input.ts'
@@ -62,10 +68,30 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
     disabled,
     composerRef,
   })
+  const retained = useSyncExternalStore(
+    subscribeVoicePolishRevert,
+    () => getVoicePolishRevert(nodeId),
+    () => null
+  )
+  // Boolean selector: streaming timeline deltas and ordinary typing never re-render this control.
+  const hasPolishedInDraft = useSyncExternalStore(
+    subscribeChatStore,
+    () =>
+      Boolean(retained) &&
+      getNodeChatState(nodeId).composer.draft.text.includes(retained?.polished ?? ''),
+    () => false
+  )
   const isRecording = phase === 'recording'
   const isPolishing = phase === 'polishing'
   const isPending = phase === 'transcribing' || isPolishing
+  const canRevert = phase === 'idle' && hasPolishedInDraft
   const tooltip = voiceTooltip(phase, voiceInputShortcutLabel(api.platform))
+
+  const handleRevert = () => {
+    if (!retained) return
+    composerRef.current?.revertVoicePolish(retained.polished, retained.raw)
+    clearVoicePolishRevert(nodeId)
+  }
 
   return (
     <div
@@ -104,6 +130,19 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
           onClick={skipPolish}
         >
           <SkipForward />
+        </IconButton>
+      ) : null}
+      {canRevert && retained ? (
+        <IconButton
+          size="xs"
+          data-testid="composer-voice-revert"
+          tooltip="恢复原文"
+          aria-label="恢复原文"
+          disabled={disabled}
+          onMouseDown={keepComposerFocus}
+          onClick={handleRevert}
+        >
+          <Undo2 />
         </IconButton>
       ) : null}
       <IconButton

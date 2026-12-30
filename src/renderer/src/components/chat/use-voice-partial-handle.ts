@@ -1,6 +1,8 @@
 import { type RefObject, useCallback, useMemo, useRef, useState } from 'react'
 import type { ComposerSegment } from './composer-doc.ts'
+import { findHostTextRange, spliceTextRange } from './composer-dom.ts'
 import { insertTextAtSavedCaret, isLiveHostRange } from './composer-insert-text.ts'
+import { runExecCommand } from './rich-composer-handlers.ts'
 import { createVoicePartialController } from './voice-provisional-span.ts'
 
 type InsertSegments = (host: HTMLElement, segments: ComposerSegment[]) => void
@@ -12,12 +14,31 @@ export interface VoicePartialHandleOptions {
   nodeId?: string
   /** Fired when the user removed the provisional span from the composer (not a host re-render). */
   onUserRemove?: () => void
+  /** Fired after a revert rewrote committed draft text, so the composer republishes its wire value. */
+  onReplaced?: () => void
 }
 
 type PendingVoiceWrite =
   | { kind: 'partial'; text: string; caret: Range | null }
   | { kind: 'commit'; text: string; caret: Range | null }
   | { kind: 'clear' }
+  | { kind: 'revert'; polished: string; raw: string }
+
+/** `execCommand` keeps the revert on the native undo stack; the splice is the fallback. */
+const replacePolishedText = (host: HTMLElement, needle: string, replacement: string): boolean => {
+  const range = findHostTextRange(host, needle)
+  if (!range) return false
+  host.focus({ preventScroll: true })
+  const selection = host.ownerDocument.getSelection()
+  if (selection) {
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
+  if (!runExecCommand(host.ownerDocument, 'insertText', replacement)) {
+    spliceTextRange(range, replacement)
+  }
+  return true
+}
 
 /**
  * Binds the provisional voice span controller to a composer host ref. The span stays live through
@@ -35,7 +56,7 @@ export const useVoicePartialHandle = (
   syncHeight: () => void,
   options: VoicePartialHandleOptions = {}
 ) => {
-  const { composingRef, nodeId, onUserRemove } = options
+  const { composingRef, nodeId, onUserRemove, onReplaced } = options
   const [hasVoicePartial, setHasVoicePartial] = useState(false)
   const pendingRef = useRef<PendingVoiceWrite | null>(null)
   const nodeIdRef = useRef(nodeId)
@@ -43,8 +64,15 @@ export const useVoicePartialHandle = (
     nodeIdRef.current = nodeId
     pendingRef.current = null
   }
-  const latest = useRef({ editable, insertSegments, closePicker, syncHeight, onUserRemove })
-  latest.current = { editable, insertSegments, closePicker, syncHeight, onUserRemove }
+  const latest = useRef({
+    editable,
+    insertSegments,
+    closePicker,
+    syncHeight,
+    onUserRemove,
+    onReplaced,
+  })
+  latest.current = { editable, insertSegments, closePicker, syncHeight, onUserRemove, onReplaced }
   const controller = useMemo(
     () =>
       createVoicePartialController({
@@ -70,6 +98,13 @@ export const useVoicePartialHandle = (
         return
       }
       if (!latest.current.editable) return
+      // A revert only rewrites committed draft text; it never touches a provisional span.
+      if (write.kind === 'revert') {
+        if (!replacePolishedText(host, write.polished, write.raw)) return
+        latest.current.onReplaced?.()
+        latest.current.syncHeight()
+        return
+      }
       // Belt-and-braces: never re-attach or fall back to caret insertion for a span the user deleted.
       if (controller.syncExternalRemoval(host)) return
       if (write.kind === 'partial') {
@@ -121,6 +156,11 @@ export const useVoicePartialHandle = (
 
   const clearVoicePartial = useCallback(() => runOrDefer({ kind: 'clear' }), [runOrDefer])
 
+  const revertVoicePolish = useCallback(
+    (polished: string, raw: string) => runOrDefer({ kind: 'revert', polished, raw }),
+    [runOrDefer]
+  )
+
   const detectExternalRemoval = useCallback(
     (host: HTMLElement | null) => (host ? controller.syncExternalRemoval(host) : false),
     [controller]
@@ -137,6 +177,7 @@ export const useVoicePartialHandle = (
     setVoicePartial,
     commitVoicePartial,
     clearVoicePartial,
+    revertVoicePolish,
     detectExternalRemoval,
     flushVoiceWrites,
   }

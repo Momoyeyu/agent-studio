@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from
 import { useToast } from '@/ui'
 import { api } from '../../api.ts'
 import { ensureLlmSettingsLoaded, getLlmSettingsSnapshot } from '../../llm-settings-store.ts'
+import { clearVoicePolishRevert, retainVoicePolishRevert } from '../../voice-polish-revert.ts'
 import { hasOpenChatOverlay } from './composer-action.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { captureComposerCaret } from './composer-insert-text.ts'
@@ -103,6 +104,10 @@ export const useVoiceInput = ({
           },
           polish: (input, signal) => api.polishVoiceTranscript(input, signal),
           cancelPolish: (requestId) => api.cancelVoicePolish(requestId),
+        },
+        revert: {
+          retain: (raw, polished) => retainVoicePolishRevert(nodeId, raw, polished),
+          clear: () => clearVoicePolishRevert(nodeId),
         },
       }),
     [nodeId]

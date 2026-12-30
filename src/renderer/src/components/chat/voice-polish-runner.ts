@@ -9,10 +9,19 @@ export interface VoicePolishRunnerDeps {
   createRequestId?: () => string
 }
 
+export interface VoicePolishOutcome {
+  /** The exact string to commit. */
+  text: string
+  /** The raw ASR transcript, kept only in memory so the composer can offer a revert. */
+  raw: string
+  /** True only when the provider actually polished the transcript. */
+  polished: boolean
+}
+
 export interface VoicePolishHandle {
-  /** Always resolves (never rejects) with the exact string to commit. */
-  promise: Promise<string>
-  /** Aborts in-flight polish and resolves with the raw text. Idempotent. */
+  /** Always resolves (never rejects) with the text to commit and whether polish produced it. */
+  promise: Promise<VoicePolishOutcome>
+  /** Aborts in-flight polish and resolves with the raw text (`polished: false`). Idempotent. */
   skip: () => void
 }
 
@@ -25,20 +34,23 @@ const nextRequestId = (): string => {
   return `vp-${Date.now().toString(36)}-${requestSeq}`
 }
 
+const rawOutcome = (raw: string): VoicePolishOutcome => ({ text: raw, raw, polished: false })
+
 const passthrough = (text: string): VoicePolishHandle => ({
-  promise: Promise.resolve(text),
+  promise: Promise.resolve(rawOutcome(text)),
   skip: noop,
 })
 
-const polishedOrRaw = (result: VoicePolishResult | null, raw: string): string => {
+const polishedOrRaw = (result: VoicePolishResult | null, raw: string): VoicePolishOutcome => {
   const text = result?.text
-  return typeof text === 'string' && text.trim() ? text : raw
+  if (!result?.polished || typeof text !== 'string' || !text.trim()) return rawOutcome(raw)
+  return { text, raw, polished: true }
 }
 
 /**
  * Runs one optional post-stop polish request. Never rejects and never throws: when polish is
- * inactive, skipped, or fails in any way, `promise` resolves with `raw` so the user's words are
- * always committed without a toast.
+ * inactive, skipped, or fails in any way, `promise` resolves with `raw` and `polished: false` so
+ * the user's words are always committed without a toast.
  */
 export const runVoicePolish = (text: string, deps: VoicePolishRunnerDeps): VoicePolishHandle => {
   if (!text.trim()) return passthrough(text)
@@ -47,34 +59,36 @@ export const runVoicePolish = (text: string, deps: VoicePolishRunnerDeps): Voice
   let requestId: string | null = null
   let skipped = false
   let settled = false
-  let resolveSkip: (raw: string) => void = noop
+  let resolveSkip: (raw: VoicePolishOutcome) => void = noop
   // Raced against `polish` so `skip()` settles immediately even if `polish` ignores its signal.
-  const skipSignal = new Promise<string>((resolve) => {
+  const skipSignal = new Promise<VoicePolishOutcome>((resolve) => {
     resolveSkip = resolve
   })
 
-  const request = async (): Promise<string> => {
+  const request = async (): Promise<VoicePolishOutcome> => {
     // Also raced against `skipSignal` so Escape settles even if the settings read stalls.
     const active = await Promise.race([
       deps.isPolishActive().catch(() => false),
       skipSignal.then(() => false),
     ])
-    if (!active || skipped) return text
+    if (!active || skipped) return rawOutcome(text)
     const id = (deps.createRequestId ?? nextRequestId)()
     requestId = id
-    const polished = deps.polish({ request_id: id, text }, abort.signal).catch(() => null)
-    const outcome = await Promise.race([polished, skipSignal])
-    return typeof outcome === 'string' ? text : polishedOrRaw(outcome, text)
+    const polished = deps
+      .polish({ request_id: id, text }, abort.signal)
+      .then((result) => polishedOrRaw(result, text))
+      .catch(() => rawOutcome(text))
+    return Promise.race([polished, skipSignal])
   }
 
   const promise = request().then(
-    (finalText) => {
+    (outcome) => {
       settled = true
-      return finalText
+      return outcome
     },
     () => {
       settled = true
-      return text
+      return rawOutcome(text)
     }
   )
 
@@ -84,7 +98,7 @@ export const runVoicePolish = (text: string, deps: VoicePolishRunnerDeps): Voice
       if (skipped || settled) return
       skipped = true
       abort.abort()
-      resolveSkip(text)
+      resolveSkip(rawOutcome(text))
       if (requestId === null) return
       try {
         void deps.cancelPolish(requestId).catch(() => undefined)

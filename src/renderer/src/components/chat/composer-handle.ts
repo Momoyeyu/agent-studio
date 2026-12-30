@@ -15,6 +15,8 @@ export interface ComposerEditorHandle {
   clearVoicePartial: () => void
   /** True while a provisional voice span is live in the DOM (including during `transcribing`). */
   hasVoicePartial: () => boolean
+  /** Swaps the last polished dictation back to its raw transcript in place (IME-deferred). */
+  revertVoicePolish: (polished: string, raw: string) => void
 }
 
 export interface HoveredChip {

@@ -272,6 +272,7 @@ const useComposerHandle = (
       commitVoicePartial,
       clearVoicePartial,
       hasVoicePartial: isPartialVisible,
+      revertVoicePolish: voice.revertVoicePolish,
     }),
     [
       hostRef,
@@ -281,6 +282,7 @@ const useComposerHandle = (
       commitVoicePartial,
       clearVoicePartial,
       isPartialVisible,
+      voice.revertVoicePolish,
     ]
   )
 }
@@ -320,11 +322,11 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     setTriggerQuery
   )
   const nodeId = options.node.id
-  const onVoiceUserRemove = useCallback(() => discardVoiceSession(nodeId), [nodeId])
   const voice = useVoicePartialHandle(hostRef, editable, insertSegments, closePicker, syncHeight, {
     composingRef,
     nodeId,
-    onUserRemove: onVoiceUserRemove,
+    onUserRemove: () => discardVoiceSession(nodeId),
+    onReplaced: syncFromDom,
   })
   voiceRef.current = voice
   const handle = useComposerHandle(hostRef, editable, insertSegments, closePicker, voice)

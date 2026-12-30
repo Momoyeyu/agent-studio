@@ -152,6 +152,13 @@ import { resolveComposerAction } from '../../src/renderer/src/components/chat/co
 import { getHostSelectionRange } from '../../src/renderer/src/components/chat/composer-dom.ts'
 import type { ComposerEditorHandle } from '../../src/renderer/src/components/chat/composer-handle.ts'
 import { insertTextAtSavedCaret } from '../../src/renderer/src/components/chat/composer-insert-text.ts'
+import { resetLlmSettingsStoreForTest } from '../../src/renderer/src/llm-settings-store.ts'
+import { setChatDraft } from '../../src/renderer/src/store-chat.ts'
+import {
+  clearVoicePolishRevert,
+  getVoicePolishRevert,
+  retainVoicePolishRevert,
+} from '../../src/renderer/src/voice-polish-revert.ts'
 
 interface FakeNode {
   nodeType: number
@@ -322,6 +329,7 @@ const createComposerHost = () => {
     },
     clearVoicePartial: vi.fn(),
     hasVoicePartial: vi.fn(() => false),
+    revertVoicePolish: vi.fn(),
   }
   return { host, before, chip, after, selection, handle }
 }
@@ -365,6 +373,9 @@ describe('composer voice input UX', () => {
     vi.clearAllMocks()
     harness.mentionOpen = false
     harness.keydownListeners.clear()
+    resetLlmSettingsStoreForTest()
+    clearVoicePolishRevert('n-1')
+    setChatDraft('n-1', '')
     voice = createHostOrderedVoiceBridge({
       transcript: '语音内容',
       durationMs: 1500,
@@ -658,5 +669,107 @@ describe('composer voice input UX', () => {
     expect(html).not.toContain('motion-safe:animate-pulse')
     expect(html).not.toContain('composer-voice-skip-polish')
     expect(harness.clicks.has('composer-voice-skip-polish')).toBe(false)
+  })
+
+  describe('raw/polished revert button', () => {
+    const RAW = '我们明天开个会'
+    const POLISHED = '我们明天开个会。'
+
+    const renderDisabled = () => {
+      harness.clicks.clear()
+      harness.mouseDowns.clear()
+      hookRuntime.beginRender()
+      return renderToStaticMarkup(
+        createElement(ComposerVoiceAction, { nodeId: 'n-1', disabled: true, composerRef })
+      )
+    }
+
+    it('stays hidden when no polished dictation is retained', () => {
+      expect(render()).not.toContain('composer-voice-revert')
+      expect(harness.clicks.has('composer-voice-revert')).toBe(false)
+    })
+
+    it('renders an icon-only focus-safe button and swaps polished text back to raw once', () => {
+      setChatDraft('n-1', `请查收：${POLISHED}`)
+      retainVoicePolishRevert('n-1', RAW, POLISHED)
+
+      const html = render()
+      expect(html).toContain('data-testid="composer-voice-revert"')
+      expect(html).toContain('aria-label="恢复原文"')
+      expect(html).toContain('title="恢复原文"')
+      // A native `<button type="button">` keeps Tab focus and Enter/Space activation intact.
+      expect(html).toMatch(/<button[^>]*type="button"[^>]*data-testid="composer-voice-revert"/)
+
+      const preventDefault = vi.fn()
+      harness.mouseDowns.get('composer-voice-revert')?.({ preventDefault })
+      expect(preventDefault).toHaveBeenCalledTimes(1)
+
+      harness.clicks.get('composer-voice-revert')?.()
+      expect(composer.handle.revertVoicePolish).toHaveBeenCalledTimes(1)
+      expect(composer.handle.revertVoicePolish).toHaveBeenCalledWith(POLISHED, RAW)
+      expect(getVoicePolishRevert('n-1')).toBeNull()
+      expect(render()).not.toContain('composer-voice-revert')
+    })
+
+    it('hides once the user edits the polished text out of the draft', () => {
+      setChatDraft('n-1', '已经改成别的内容')
+      retainVoicePolishRevert('n-1', RAW, POLISHED)
+      expect(render()).not.toContain('composer-voice-revert')
+    })
+
+    it('disables the button when the composer gate is disabled', () => {
+      setChatDraft('n-1', POLISHED)
+      retainVoicePolishRevert('n-1', RAW, POLISHED)
+      const html = renderDisabled()
+      expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="composer-voice-revert"/)
+      expect(harness.clicks.has('composer-voice-revert')).toBe(false)
+    })
+
+    it('hides while recording, transcribing, or polishing', async () => {
+      setChatDraft('n-1', POLISHED)
+      retainVoicePolishRevert('n-1', RAW, POLISHED)
+      expect(render()).toContain('composer-voice-revert')
+
+      render()
+      harness.clicks.get('composer-voice-action')?.()
+      await flush()
+      expect(render()).toContain('data-voice-state="recording"')
+      expect(render()).not.toContain('composer-voice-revert')
+
+      // A new dictation clears retention on start; re-retain to isolate the phase gate.
+      retainVoicePolishRevert('n-1', RAW, POLISHED)
+      expect((await renderStubbedPhase('transcribing')).html).not.toContain('composer-voice-revert')
+      expect((await renderStubbedPhase('polishing')).html).not.toContain('composer-voice-revert')
+    })
+
+    it('surfaces after a real polished dictation commits through useVoiceInput', async () => {
+      harness.api.getVoiceSettings.mockResolvedValue({
+        polish_enabled: true,
+        polish_active: true,
+        llm_configured: true,
+      })
+      harness.api.polishVoiceTranscript.mockImplementation(
+        async (input: { request_id: string; text: string }) => ({
+          request_id: input.request_id,
+          text: POLISHED,
+          polished: true,
+          reason: null,
+          elapsed_ms: 40,
+        })
+      )
+
+      render()
+      harness.clicks.get('composer-voice-action')?.()
+      await flush()
+      render()
+      harness.clicks.get('composer-voice-action')?.()
+      await flush()
+
+      expect(getVoicePolishRevert('n-1')).toEqual({ raw: '语音内容', polished: POLISHED })
+      setChatDraft('n-1', POLISHED)
+      const html = render()
+      expect(html).toContain('data-voice-state="idle"')
+      expect(html).toContain('data-testid="composer-voice-revert"')
+    })
   })
 })

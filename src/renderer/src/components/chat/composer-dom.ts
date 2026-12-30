@@ -266,6 +266,45 @@ export const insertSegmentsAtRange = (
   syncTrailingSentinel(host)
 }
 
+/**
+ * Locates `needle` inside a single text run of `host`, ignoring chip cushions and provisional voice
+ * spans. Staying within one text node guarantees the range can never swallow an `@` chip.
+ */
+export const findHostTextRange = (host: HTMLElement, needle: string): Range | null => {
+  if (!needle) return null
+  const walker = host.ownerDocument.createTreeWalker(host)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType !== Node.TEXT_NODE) continue
+    const text = node as Text
+    if (text.parentNode && isVoicePartialElement(text.parentNode)) continue
+    const index = stripCushions(text.data).indexOf(needle)
+    if (index < 0) continue
+    const range = host.ownerDocument.createRange()
+    range.setStart(text, rawOffsetFor(text.data, index))
+    range.setEnd(text, rawOffsetFor(text.data, index + needle.length))
+    return range
+  }
+  return null
+}
+
+/** Replaces a single-text-node range in place when `execCommand` is unavailable; caret after `text`. */
+export const spliceTextRange = (range: Range, text: string): void => {
+  const node = range.startContainer
+  if (node.nodeType !== Node.TEXT_NODE || node !== range.endContainer) return
+  const textNode = node as Text
+  const caret = range.startOffset + text.length
+  textNode.data =
+    textNode.data.slice(0, range.startOffset) + text + textNode.data.slice(range.endOffset)
+  const doc = textNode.ownerDocument
+  const selection = doc?.getSelection()
+  if (!doc || !selection) return
+  const after = doc.createRange()
+  after.setStart(textNode, caret)
+  after.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(after)
+}
+
 export interface HostTrigger {
   trigger: MentionTrigger
   range: Range
