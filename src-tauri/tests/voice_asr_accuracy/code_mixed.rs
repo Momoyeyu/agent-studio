@@ -271,6 +271,7 @@ fn run_pipeline(
             samples,
             pace: PACE_REALTIME,
             pushed: Arc::clone(&pushed),
+            ..Default::default()
         }),
         Arc::new(TextProbedEngine {
             inner: engine,

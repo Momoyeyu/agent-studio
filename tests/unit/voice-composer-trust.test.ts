@@ -358,7 +358,6 @@ describe('D1b: user span deletion drops dictation; editor re-render keeps it', (
       text: '不该复活',
       durationMs: 800,
       elapsedMs: 50,
-      capReached: false,
     })
     await flush()
     expect(c.wire()).toBe('前后')

@@ -9,7 +9,7 @@ use cpal::ErrorKind;
 use super::{harness_with, FakeCapture, FakeEngine};
 use crate::voice::capture::{
     map_cpal_error, measure_speech_activity, normalize_rms, record_stream_error, rms_dbfs,
-    TransientErrorWindow, MAX_RECORDING_SAMPLES, MIN_SPEECH_DYNAMIC_DB, MIN_SPEECH_FRAME_DBFS,
+    TransientErrorWindow, MIN_SPEECH_DYNAMIC_DB, MIN_SPEECH_FRAME_DBFS,
 };
 use crate::voice::types::resolve_model_dir;
 use crate::voice::{
@@ -33,7 +33,6 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
             "elapsedMs": 1_250,
             "level": 0.0,
             "partialText": "",
-            "capReached": false,
             "error": { "code": "permission-denied", "message": "denied" },
         })
     );
@@ -43,7 +42,6 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
         elapsed_ms: 900,
         level: 0.5,
         partial_text: "你好".into(),
-        cap_reached: true,
         error: None,
     })
     .expect("json");
@@ -55,7 +53,6 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
             "elapsedMs": 900,
             "level": 0.5,
             "partialText": "你好",
-            "capReached": true,
             "error": null,
         })
     );
@@ -69,7 +66,6 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
         text: "你好".into(),
         duration_ms: 2_000,
         elapsed_ms: 310,
-        cap_reached: true,
     })
     .expect("json");
     assert_eq!(
@@ -79,7 +75,6 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
             "text": "你好",
             "durationMs": 2_000,
             "elapsedMs": 310,
-            "capReached": true,
         })
     );
     let codes = [
@@ -112,24 +107,50 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
 }
 
 #[test]
-fn capture_buffer_enforces_120_second_cap_and_normalizes_level() {
+fn capture_buffer_keeps_appending_past_two_minutes_and_normalizes_level() {
+    let ten_minutes = 10 * 60 * 16_000;
     let mut buffer = CaptureBuffer::default();
-    buffer.push_samples(&vec![0.1_f32; MAX_RECORDING_SAMPLES - 10]);
-    assert!(!buffer.is_cap_reached());
-    buffer.push_samples(&vec![0.1_f32; 100]);
-    assert_eq!(buffer.sample_count(), MAX_RECORDING_SAMPLES);
-    assert!(buffer.is_cap_reached());
-    buffer.push_samples(&vec![0.9_f32; 100]);
-    assert_eq!(buffer.sample_count(), MAX_RECORDING_SAMPLES);
-    assert_eq!(samples_to_ms(MAX_RECORDING_SAMPLES), 120_000);
+    let block = vec![0.1_f32; 16_000];
+    for _ in 0..(ten_minutes / block.len()) {
+        buffer.push_samples(&block);
+    }
+    buffer.push_samples(&[]);
+    assert_eq!(buffer.sample_count(), ten_minutes);
+    assert_eq!(buffer.retained_samples(), ten_minutes);
+    assert_eq!(samples_to_ms(buffer.sample_count()), 600_000);
     assert!(buffer.failure().is_none());
-    assert!(!VoiceStateEvent::idle(None, 0, None).cap_reached);
 
     assert_eq!(normalize_rms(&[]), 0.0);
     assert_eq!(normalize_rms(&[0.0; 128]), 0.0);
     assert_eq!(normalize_rms(&[1.0; 128]), 1.0);
     let speech = normalize_rms(&[0.1; 128]);
     assert!((0.6..0.7).contains(&speech), "unexpected level: {speech}");
+}
+
+#[test]
+fn discard_before_bounds_retained_pcm_while_keeping_absolute_offsets() {
+    let mut buffer = CaptureBuffer::default();
+    buffer.push_samples(&[1.0, 2.0, 3.0, 4.0]);
+    buffer.discard_before(2);
+    assert_eq!(buffer.sample_count(), 4);
+    assert_eq!(buffer.retained_samples(), 2);
+
+    buffer.push_samples(&[5.0, 6.0]);
+    let mut copied = Vec::new();
+    buffer.copy_range(&mut copied, 2, 6);
+    assert_eq!(copied, [3.0, 4.0, 5.0, 6.0]);
+
+    // Rewinding below what was already dropped is a no-op; overshooting clamps to the end.
+    buffer.discard_before(1);
+    assert_eq!(buffer.retained_samples(), 4);
+    buffer.discard_before(100);
+    assert_eq!(buffer.sample_count(), 6);
+    assert_eq!(buffer.retained_samples(), 0);
+    buffer.push_samples(&[7.0]);
+    assert_eq!(buffer.sample_count(), 7);
+    assert_eq!(buffer.retained_samples(), 1);
+    assert_eq!(buffer.take_samples(), [7.0]);
+    assert_eq!(buffer.retained_samples(), 0);
 }
 
 #[test]

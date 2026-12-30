@@ -63,79 +63,60 @@ fn stream_error_during_recording_releases_stream_and_emits_idle() {
     );
 }
 
-fn wait_for_cap_event(events: &Arc<Mutex<Vec<VoiceStateEvent>>>) -> bool {
-    wait_until(Duration::from_secs(2), || {
-        events
-            .lock()
-            .expect("events")
-            .iter()
-            .any(|event| event.status == VoiceStatus::Recording && event.cap_reached)
-    })
-}
-
 #[test]
-fn recording_cap_emits_cap_reached_without_failing_the_session() {
+fn recording_continues_past_two_minutes_with_bounded_memory() {
+    const RATE: usize = 16_000;
     let capture = FakeCapture::ok();
-    let (manager, events, _dir) = harness(Arc::clone(&capture), FakeEngine::ok("x"));
-    manager.start().expect("start");
-    capture.fill_to_cap();
-
-    assert!(
-        wait_for_cap_event(&events),
-        "ticker must emit recording with cap_reached=true"
-    );
-    assert!(
-        !capture.is_released(),
-        "cap must not tear down the stream; the renderer drives Stop"
-    );
-    let state = manager.state();
-    assert_eq!(state.status, VoiceStatus::Recording);
-    assert!(state.cap_reached);
-    assert!(
-        events
-            .lock()
-            .expect("events")
-            .iter()
-            .all(|e| e.error.is_none()),
-        "cap must never emit an error"
-    );
-}
-
-#[test]
-fn stop_after_cap_transcribes_captured_audio_instead_of_discarding_it() {
-    let capture = FakeCapture::ok();
-    let engine = FakeEngine::ok("capped transcript");
+    let engine = FakeEngine::ok("长录音转写");
     let (manager, events, _dir) = harness(Arc::clone(&capture), Arc::clone(&engine));
     let started = manager.start().expect("start");
-    capture.fill_to_cap();
+    // Feed in live-like increments so the partial worker keeps seeing new audio between polls.
+    let mut peak_retained = 0;
+    for _ in 0..13 {
+        capture.push_audio(10 * RATE);
+        std::thread::sleep(Duration::from_millis(150));
+        let buffer = capture.active_buffer();
+        peak_retained =
+            peak_retained.max(crate::voice::capture::lock_buffer(&buffer).retained_samples());
+    }
+    // At this accelerated feed rate a 200 ms poll gap adds ~13 s on top of the 20 s force-cut
+    // window, so anything well under half the 130 s fed proves commits keep releasing PCM.
+    assert!(
+        peak_retained <= 60 * RATE,
+        "segment commits must bound retained PCM during a 130 s recording, peaked at {} samples",
+        peak_retained
+    );
+    assert_eq!(
+        crate::voice::capture::lock_buffer(&capture.active_buffer()).sample_count(),
+        130 * RATE
+    );
     assert!(
         wait_until(Duration::from_secs(2), || {
             events
                 .lock()
                 .expect("events")
                 .iter()
-                .filter(|e| e.cap_reached)
+                .filter(|e| e.status == VoiceStatus::Recording)
                 .count()
                 >= 4
         }),
-        "a delayed renderer should still be able to stop at the cap"
+        "ticker must keep emitting recording events past two minutes"
     );
+    assert!(
+        !capture.is_released(),
+        "recording must never auto-stop at two minutes"
+    );
+    assert_eq!(manager.state().status, VoiceStatus::Recording);
 
-    let transcript = manager.stop(&started.session_id).expect("stop at cap");
-    assert!(transcript.cap_reached);
-    assert_eq!(transcript.text, "capped transcript");
-    assert_eq!(transcript.duration_ms, 120_000);
-    assert_eq!(engine.calls.load(Ordering::SeqCst), 1);
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert!(!transcript.text.is_empty());
+    assert_eq!(transcript.duration_ms, 130_000);
     assert!(capture.is_released());
     assert_eq!(manager.state().status, VoiceStatus::Idle);
-    let last = events
-        .lock()
-        .expect("events")
-        .last()
-        .cloned()
-        .expect("idle");
+    let events = events.lock().expect("events");
+    assert!(events.iter().all(|e| e.error.is_none()));
+    let last = events.last().expect("idle");
     assert_eq!(last.status, VoiceStatus::Idle);
-    assert!(!last.cap_reached);
     assert_eq!(last.error, None);
 }
 
@@ -384,6 +365,31 @@ fn digital_silence_skips_engine_and_returns_empty_transcript() {
     assert_eq!(transcript.duration_ms, 3_200);
     assert_eq!(transcript.elapsed_ms, 0);
     assert_eq!(calls, 0);
+}
+
+#[test]
+fn trimmed_pre_speech_silence_still_reports_the_full_recorded_duration() {
+    const RATE: usize = 16_000;
+    let capture = FakeCapture::ok();
+    let engine = FakeEngine::ok("unused");
+    let (manager, _events, _dir) = harness(Arc::clone(&capture), Arc::clone(&engine));
+    let started = manager.start().expect("start");
+    for _ in 0..4 {
+        capture.push_samples(&vec![0.0; 10 * RATE]);
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            crate::voice::capture::lock_buffer(&capture.active_buffer()).retained_samples()
+                <= 30 * RATE
+        }),
+        "pre-speech silence must be trimmed"
+    );
+
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert_eq!(transcript.duration_ms, 40_000);
+    assert_eq!(transcript.text, "");
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 0);
 }
 
 #[test]

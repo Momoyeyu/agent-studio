@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { hasOpenChatOverlay } from '../../src/renderer/src/components/chat/composer-action.ts'
 import {
-  CAP_REACHED_TOAST,
   createVoiceInputController,
   EMPTY_TRANSCRIPT_TOAST,
   formatVoiceElapsed,
@@ -172,7 +171,6 @@ describe('voice input controller', () => {
       text: '   \n ',
       durationMs: 900,
       elapsedMs: 40,
-      capReached: false,
     })
     h.controller.toggle()
     await flush()
@@ -254,7 +252,6 @@ describe('voice input controller', () => {
       text: '迟到文本',
       durationMs: 500,
       elapsedMs: 20,
-      capReached: false,
     })
     await flush()
     expect(h.inserted).toEqual([])
@@ -348,7 +345,6 @@ describe('voice input provisional partialText', () => {
       text: '你好世界',
       durationMs: 1200,
       elapsedMs: 80,
-      capReached: false,
     })
     await flush()
     expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
@@ -382,7 +378,6 @@ describe('voice input provisional partialText', () => {
       text: '  ',
       durationMs: 400,
       elapsedMs: 10,
-      capReached: false,
     })
     silent.controller.mount()
     await startRecording(silent)
@@ -450,7 +445,6 @@ describe('voice input provisional partialText', () => {
       text: '  ',
       durationMs: 400,
       elapsedMs: 10,
-      capReached: false,
     })
     await startRecording(silent)
     silent.emit(recording('没听清'))
@@ -519,10 +513,15 @@ describe('voice input provisional partialText', () => {
 })
 
 describe('voice input helpers', () => {
-  it('formats elapsed milliseconds as compact m:ss', () => {
+  it('formats elapsed milliseconds as unbounded m:ss past two minutes and past an hour', () => {
     expect(formatVoiceElapsed(0)).toBe('0:00')
     expect(formatVoiceElapsed(7_400)).toBe('0:07')
     expect(formatVoiceElapsed(65_000)).toBe('1:05')
+    expect(formatVoiceElapsed(120_000)).toBe('2:00')
+    expect(formatVoiceElapsed(185_900)).toBe('3:05')
+    expect(formatVoiceElapsed(3_599_999)).toBe('59:59')
+    expect(formatVoiceElapsed(3_600_000)).toBe('60:00')
+    expect(formatVoiceElapsed(7_259_000)).toBe('120:59')
     expect(formatVoiceElapsed(-500)).toBe('0:00')
   })
 
@@ -749,7 +748,6 @@ describe('voice polish integration', () => {
       text: '   ',
       durationMs: 900,
       elapsedMs: 60,
-      capReached: false,
     })
     h.controller.mount()
     h.controller.toggle()
@@ -869,7 +867,6 @@ describe('voice polish integration', () => {
       text: '旧会话原文',
       durationMs: 900,
       elapsedMs: 60,
-      capReached: false,
     })
     await flushPolish()
     expect(polish.isPolishActive).not.toHaveBeenCalled()
@@ -974,7 +971,6 @@ describe('voice polish integration', () => {
         text: '不该插入',
         durationMs: 900,
         elapsedMs: 40,
-        capReached: false,
       })
       await flushPolish()
       expect(h.inserted).toEqual([])
@@ -1002,126 +998,49 @@ describe('voice polish integration', () => {
   })
 })
 
-describe('recording cap auto-stop', () => {
-  const capTick = (sessionId: string, elapsedMs = 120_000): VoiceStateEvent =>
-    idleState({ sessionId, status: 'recording', elapsedMs, level: 0.2, capReached: true })
+describe('long continuous dictation', () => {
+  const tick = (sessionId: string, elapsedMs: number): VoiceStateEvent =>
+    idleState({ sessionId, status: 'recording', elapsedMs, level: 0.2 })
 
-  const flushPolish = async () => {
-    for (let tick = 0; tick < 10; tick += 1) await Promise.resolve()
-  }
-
-  const createPolishDeps = (overrides: Partial<VoicePolishRunnerDeps> = {}) => ({
-    isPolishActive: vi.fn(async () => true),
-    polish: vi.fn(
-      async (): Promise<VoicePolishResult> => ({
-        request_id: 'req-cap',
-        text: '润色后的两分钟内容。',
-        polished: true,
-        reason: null,
-        elapsed_ms: 90,
-      })
-    ),
-    cancelPolish: vi.fn(async () => undefined),
-    createRequestId: () => 'req-cap',
-    ...overrides,
-  })
-
-  it('triggers exactly one voiceStop when 5 consecutive capReached ticks arrive before it settles', async () => {
-    const h = createHarness({ voice: { transcript: '两分钟的内容', capReached: true } })
+  it('keeps recording past two minutes until the user stops, then inserts once with no notice', async () => {
+    const h = createHarness({ voice: { transcript: '三分钟的内容', durationMs: 185_000 } })
     h.controller.mount()
     h.controller.toggle()
     await flush()
 
-    for (let tick = 0; tick < 5; tick += 1) h.emit(capTick('vs-1', 120_000 + tick * 100))
-    expect(h.bridge.voiceStop).toHaveBeenCalledTimes(1)
-    expect(h.bridge.voiceStop).toHaveBeenCalledWith('vs-1')
-    expect(h.controller.getSnapshot().phase).toBe('transcribing')
+    for (const elapsedMs of [120_000, 125_000, 3_600_000, 3_725_000]) {
+      h.emit(tick('vs-1', elapsedMs))
+    }
+    expect(h.bridge.voiceStop).not.toHaveBeenCalled()
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: 'recording', elapsedMs: 3_725_000 })
 
+    h.controller.toggle()
     await flush()
     expect(h.bridge.voiceStop).toHaveBeenCalledTimes(1)
-    expect(h.bridge.voiceCancel).not.toHaveBeenCalled()
+    expect(h.bridge.voiceStop).toHaveBeenCalledWith('vs-1')
+    expect(h.inserted).toEqual([{ text: '三分钟的内容', caret: h.caret }])
+    expect(h.toast.info).not.toHaveBeenCalled()
+    expect(h.toast.error).not.toHaveBeenCalled()
     expect(h.controller.getSnapshot().phase).toBe('idle')
   })
 
-  it('inserts the capped transcript into the composer and shows the info notice once', async () => {
-    const h = createHarness({ voice: { transcript: '两分钟的内容', capReached: true } })
-    h.controller.mount()
-    h.controller.toggle()
-    await flush()
-    h.emit(capTick('vs-1'))
-    await flush()
-
-    expect(h.inserted).toEqual([{ text: '两分钟的内容', caret: h.caret }])
-    expect(h.toast.info).toHaveBeenCalledTimes(1)
-    expect(h.toast.info).toHaveBeenCalledWith(CAP_REACHED_TOAST)
-    expect(h.toast.error).not.toHaveBeenCalled()
-    expect(h.send).not.toHaveBeenCalled()
-  })
-
-  it('replaces the empty-transcript toast with the cap notice when a capped transcript is blank', async () => {
-    const h = createHarness({ voice: { transcript: '   ', capReached: true } })
-    h.controller.mount()
-    h.controller.toggle()
-    await flush()
-    h.emit(capTick('vs-1'))
-    await flush()
-
-    expect(h.inserted).toEqual([])
-    expect(h.toast.info).toHaveBeenCalledTimes(1)
-    expect(h.toast.info).toHaveBeenCalledWith(CAP_REACHED_TOAST)
-    expect(h.toast.info).not.toHaveBeenCalledWith(EMPTY_TRANSCRIPT_TOAST)
-    expect(h.toast.error).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    ['cap tick before manual Stop', 'cap-first'],
-    ['manual Stop before cap tick', 'manual-first'],
-  ])('inserts exactly once when %s', async (_label, order) => {
-    const h = createHarness({ voice: { transcript: '两分钟的内容', capReached: true } })
-    h.controller.mount()
-    h.controller.toggle()
-    await flush()
-
-    if (order === 'cap-first') {
-      h.emit(capTick('vs-1'))
-      h.controller.toggle()
-    } else {
-      h.controller.toggle()
-      h.emit(capTick('vs-1'))
-    }
-    await flush()
-
-    expect(h.bridge.voiceStop).toHaveBeenCalledTimes(1)
-    expect(h.inserted).toEqual([{ text: '两分钟的内容', caret: h.caret }])
-    expect(h.toast.info).toHaveBeenCalledTimes(1)
-    expect(h.toast.info).toHaveBeenCalledWith(CAP_REACHED_TOAST)
-  })
-
-  it('ignores capReached events for another sessionId and for another node without an active session', async () => {
-    const { bridge, emit } = createHostOrderedVoiceBridge({
-      transcript: 'A 的两分钟内容',
-      capReached: true,
-    })
+  it('ignores recording events for another sessionId and keeps other nodes idle', async () => {
+    const { bridge, emit } = createHostOrderedVoiceBridge({ transcript: 'A 的长录音' })
     const insertedA: string[] = []
     const insertedB: string[] = []
     const toastA = { info: vi.fn(), error: vi.fn() }
     const toastB = { info: vi.fn(), error: vi.fn() }
-    const nodeA = createVoiceInputController<null>({
-      bridge,
-      isDisabled: () => false,
-      captureCaret: () => null,
-      insertTranscript: (text) => insertedA.push(text),
-      setPartialText: () => undefined,
-      toast: toastA,
-    })
-    const nodeB = createVoiceInputController<null>({
-      bridge,
-      isDisabled: () => false,
-      captureCaret: () => null,
-      insertTranscript: (text) => insertedB.push(text),
-      setPartialText: () => undefined,
-      toast: toastB,
-    })
+    const makeNode = (inserted: string[], toast: typeof toastA) =>
+      createVoiceInputController<null>({
+        bridge,
+        isDisabled: () => false,
+        captureCaret: () => null,
+        insertTranscript: (text) => inserted.push(text),
+        setPartialText: () => undefined,
+        toast,
+      })
+    const nodeA = makeNode(insertedA, toastA)
+    const nodeB = makeNode(insertedB, toastB)
     nodeA.mount()
     nodeB.mount()
     nodeA.toggle()
@@ -1129,60 +1048,23 @@ describe('recording cap auto-stop', () => {
     expect(nodeA.getSnapshot().phase).toBe('recording')
     expect(nodeB.getSnapshot().phase).toBe('idle')
 
-    emit(capTick('vs-other'))
-    expect(bridge.voiceStop).not.toHaveBeenCalled()
-    expect(nodeA.getSnapshot().phase).toBe('recording')
+    emit(tick('vs-other', 150_000))
+    expect(nodeA.getSnapshot().elapsedMs).toBe(0)
+    expect(nodeB.getSnapshot().phase).toBe('idle')
 
-    emit(capTick('vs-1'))
+    emit(tick('vs-1', 150_000))
+    expect(nodeA.getSnapshot()).toMatchObject({ phase: 'recording', elapsedMs: 150_000 })
+    expect(nodeB.getSnapshot().phase).toBe('idle')
+
+    nodeA.toggle()
     await flush()
     expect(bridge.voiceStop).toHaveBeenCalledTimes(1)
     expect(bridge.voiceStop).toHaveBeenCalledWith('vs-1')
-    expect(insertedA).toEqual(['A 的两分钟内容'])
-    expect(toastA.info).toHaveBeenCalledWith(CAP_REACHED_TOAST)
+    expect(insertedA).toEqual(['A 的长录音'])
     expect(insertedB).toEqual([])
+    expect(toastA.info).not.toHaveBeenCalled()
     expect(toastB.info).not.toHaveBeenCalled()
     expect(toastB.error).not.toHaveBeenCalled()
     expect(nodeB.getSnapshot().phase).toBe('idle')
-  })
-
-  it('shows no cap notice on a normal Stop', async () => {
-    const h = createHarness({ voice: { transcript: '正常停止', capReached: false } })
-    h.controller.mount()
-    h.controller.toggle()
-    await flush()
-    h.emit(idleState({ sessionId: 'vs-1', status: 'recording', elapsedMs: 4_000, level: 0.4 }))
-    h.controller.toggle()
-    await flush()
-
-    expect(h.bridge.voiceStop).toHaveBeenCalledTimes(1)
-    expect(h.inserted).toEqual([{ text: '正常停止', caret: h.caret }])
-    expect(h.toast.info).not.toHaveBeenCalled()
-    expect(h.toast.error).not.toHaveBeenCalled()
-  })
-
-  it('polishes a capped transcript before committing, then shows the cap notice', async () => {
-    const polish = createPolishDeps()
-    const h = createHarness({ polish, voice: { transcript: '两分钟的原文', capReached: true } })
-    h.controller.mount()
-    h.controller.toggle()
-    await flush()
-
-    h.emit(capTick('vs-1'))
-    expect(h.controller.getSnapshot().phase).toBe('transcribing')
-    await flush()
-    expect(h.controller.getSnapshot().phase).toBe('polishing')
-    expect(h.toast.info).not.toHaveBeenCalled()
-    expect(h.inserted).toEqual([])
-
-    await flushPolish()
-    expect(polish.polish).toHaveBeenCalledWith(
-      { request_id: 'req-cap', text: '两分钟的原文' },
-      expect.any(AbortSignal)
-    )
-    expect(h.phases).toEqual(['starting', 'recording', 'transcribing', 'polishing', 'idle'])
-    expect(h.inserted).toEqual([{ text: '润色后的两分钟内容。', caret: h.caret }])
-    expect(h.toast.info).toHaveBeenCalledTimes(1)
-    expect(h.toast.info).toHaveBeenCalledWith(CAP_REACHED_TOAST)
-    expect(h.toast.error).not.toHaveBeenCalled()
   })
 })

@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::capture::{lock_buffer, MAX_RECORDING_SAMPLES};
+use super::capture::lock_buffer;
 use super::*;
 
 mod cleanup;
@@ -103,10 +103,6 @@ impl FakeCapture {
 
     fn push_samples(&self, samples: &[f32]) {
         lock_buffer(&self.active_buffer()).push_samples(samples);
-    }
-
-    fn fill_to_cap(&self) {
-        self.push_audio(MAX_RECORDING_SAMPLES);
     }
 
     fn push_error(&self, code: VoiceErrorCode) {

@@ -1,15 +1,13 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use agent_studio_lib::voice::capture::{
-    measure_speech_activity, MAX_RECORDING_SAMPLES, MAX_RECORDING_SECONDS,
-};
+use agent_studio_lib::voice::capture::measure_speech_activity;
 use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
 use agent_studio_lib::voice::{
-    AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine, VoiceError,
-    VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
+    samples_to_ms, AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine,
+    VoiceError, VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
 };
 
 use super::live_loop::RecordingEngine;
@@ -19,10 +17,12 @@ use super::{normalize_for_compare, resolve_harness_env, EN_EXPECTED, ZH_EXPECTED
 
 const CHUNK_SAMPLES: usize = DEFAULT_SAMPLE_RATE as usize / 10;
 
+#[derive(Default)]
 pub(super) struct ChunkedCapture {
     pub(super) samples: Vec<f32>,
     pub(super) pace: Duration,
     pub(super) pushed: Arc<AtomicUsize>,
+    pub(super) active: Arc<OnceLock<Arc<Mutex<CaptureBuffer>>>>,
 }
 
 #[derive(Default, Clone)]
@@ -135,6 +135,7 @@ impl AudioCapture for ChunkedCapture {
         let pushed = Arc::clone(&self.pushed);
         let samples = self.samples.clone();
         let pace = self.pace;
+        let _ = self.active.set(Arc::clone(&buffer));
         let feeder = std::thread::spawn(move || {
             for chunk in samples.chunks(CHUNK_SAMPLES) {
                 if feeder_stop.load(Ordering::SeqCst) {
@@ -170,6 +171,7 @@ fn run_live(engine: Arc<SenseVoiceEngine>, samples: Vec<f32>, pace: Duration) ->
             samples,
             pace,
             pushed: Arc::clone(&pushed),
+            ..Default::default()
         }),
         engine,
     ));
@@ -354,6 +356,7 @@ fn partial_decode_latency_scales_with_buffer_length() {
                 samples: clip,
                 pace: Duration::from_millis(10), // 10x real time
                 pushed: Arc::clone(&pushed),
+                ..Default::default()
             }),
             engine,
         ));
@@ -396,55 +399,87 @@ fn partial_decode_latency_scales_with_buffer_length() {
 }
 
 #[test]
-fn recording_past_the_120s_cap_still_transcribes_the_captured_buffer() {
+fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_memory() {
+    const TWO_MINUTES_MS: u64 = 120_000;
     let Some((_config, fixture_dir)) = resolve_harness_env() else {
         return;
     };
     let rate = DEFAULT_SAMPLE_RATE as usize;
-    let target_samples = MAX_RECORDING_SAMPLES + 10 * rate;
     let zh = load_fixture_16k(&fixture_dir, "zh.wav");
     let en = load_fixture_16k(&fixture_dir, "en.wav");
     let pause = vec![0.0_f32; rate * 3 / 10];
-    let mut pcm = Vec::with_capacity(target_samples + zh.len() + en.len() + pause.len() * 2);
-    let mut take_en = false;
-    while pcm.len() < target_samples {
-        let clip = if take_en { &en } else { &zh };
-        take_en = !take_en;
-        pcm.extend_from_slice(clip);
-        pcm.extend_from_slice(&pause);
+    // Ten zh+en pairs (~133 s) with a 1 s closing pause so the final phrase ends cleanly.
+    let mut pcm = Vec::new();
+    for _ in 0..10 {
+        for clip in [&zh, &en] {
+            pcm.extend_from_slice(clip);
+            pcm.extend_from_slice(&pause);
+        }
     }
+    pcm.resize(pcm.len() + rate * 7 / 10, 0.0);
+    let target_samples = pcm.len();
+    assert!(
+        samples_to_ms(target_samples) > TWO_MINUTES_MS,
+        "fixture stream must exceed two minutes"
+    );
 
     let pushed = Arc::new(AtomicUsize::new(0));
     let capture = Arc::new(ChunkedCapture {
         samples: pcm,
-        pace: Duration::from_millis(1),
+        pace: Duration::from_millis(10), // 10x real time
         pushed: Arc::clone(&pushed),
+        ..Default::default()
     });
+    let active = Arc::clone(&capture.active);
     let (engine, stats) = RecordingEngine::new(Arc::new(SenseVoiceEngine::default()));
     let manager = Arc::new(VoiceManager::new(capture, engine));
-    type SeenEvent = (VoiceStatus, bool, Option<VoiceError>);
+    type SeenEvent = (VoiceStatus, Option<VoiceError>);
     let events: Arc<Mutex<Vec<SeenEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sink_events = Arc::clone(&events);
     manager.set_event_sink(Arc::new(move |event: VoiceStateEvent| {
         sink_events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push((event.status, event.cap_reached, event.error));
+            .push((event.status, event.error));
     }));
 
+    let retained = || {
+        active.get().map(|buffer| {
+            buffer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .retained_samples()
+        })
+    };
     let started = manager.start().expect("start");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while pushed.load(Ordering::SeqCst) < target_samples && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
+    let mut peak_retained = 0;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut fed_at: Option<Instant> = None;
+    while Instant::now() < deadline {
+        if let Some(current) = retained() {
+            peak_retained = peak_retained.max(current);
+        }
+        if pushed.load(Ordering::SeqCst) >= target_samples {
+            let since = *fed_at.get_or_insert_with(Instant::now);
+            // Give the partial worker a couple of polls to observe the final pause boundary.
+            if since.elapsed() >= Duration::from_millis(600) {
+                break;
+            }
+        }
+        assert_eq!(
+            manager.state().status,
+            VoiceStatus::Recording,
+            "recording must not auto-stop past two minutes"
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
     let fed = pushed.load(Ordering::SeqCst);
-    assert!(fed >= target_samples, "feeder stalled at {fed} samples");
-    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(fed, target_samples, "feeder stalled at {fed} samples");
+    let retained_before_stop = retained().unwrap_or(0);
+    assert_eq!(manager.state().status, VoiceStatus::Recording);
 
     let t_stop = Instant::now();
-    let transcript = manager
-        .stop(&started.session_id)
-        .expect("stop after cap must transcribe, not fail");
+    let transcript = manager.stop(&started.session_id).expect("stop");
     let stop_wall_ms = t_stop.elapsed().as_millis() as u64;
     let commits = manager.last_commit_count();
     let seen = events
@@ -456,42 +491,74 @@ fn recording_past_the_120s_cap_still_transcribes_the_captured_buffer() {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
 
-    let saw_cap_event = seen
-        .iter()
-        .any(|(status, cap, _)| *status == VoiceStatus::Recording && *cap);
-    let errors: Vec<&VoiceError> = seen.iter().filter_map(|(_, _, e)| e.as_ref()).collect();
+    let errors: Vec<&VoiceError> = seen.iter().filter_map(|(_, e)| e.as_ref()).collect();
+    let normalized = normalize_for_compare(&transcript.text);
     println!(
-        "[cap>120s] fed_s={} duration_ms={} cap_event={saw_cap_event} transcript.cap_reached={} commits={commits} chars={} partial_completed={} final_calls={} stop_wall_ms={stop_wall_ms} stop_decode_ms={} join_ms={}",
-        fed / rate,
+        "[continuous>120s] fed_s={} duration_ms={} commits={commits} peak_retained_s={:.1} retained_before_stop_s={:.1} chars={} partial_completed={} final_calls={} stop_wall_ms={stop_wall_ms} stop_decode_ms={}",
+        target_samples / rate,
         transcript.duration_ms,
-        transcript.cap_reached,
+        peak_retained as f64 / rate as f64,
+        retained_before_stop as f64 / rate as f64,
         transcript.text.chars().count(),
         stats.partial_completed,
         stats.final_calls,
         transcript.elapsed_ms,
-        stop_wall_ms.saturating_sub(transcript.elapsed_ms),
     );
 
     assert!(
-        saw_cap_event,
-        "recording events must report cap_reached=true"
-    );
-    assert!(
         errors.is_empty(),
-        "cap must not surface an error: {errors:?}"
+        "continuous recording must not surface an error: {errors:?}"
+    );
+    assert_eq!(transcript.duration_ms, samples_to_ms(target_samples));
+    assert!(transcript.duration_ms > TWO_MINUTES_MS);
+    assert!(
+        commits >= 1,
+        "a >2 min dictation must commit segments while recording"
     );
     assert!(
-        transcript.cap_reached,
-        "VoiceTranscript must report cap_reached=true"
+        peak_retained <= 45 * rate,
+        "capture buffer must stay O(tail), peaked at {:.1}s of {}s",
+        peak_retained as f64 / rate as f64,
+        target_samples / rate
+    );
+    assert!(
+        retained_before_stop <= 25 * rate,
+        "committed PCM must be discarded before Stop, retained {:.1}s",
+        retained_before_stop as f64 / rate as f64
+    );
+    // Homophone-tolerant cores (`开饭`/`开放`, `code`/`gold` vary across decodes): every one of the
+    // 20 clips must survive all commit seams, and the closing tail must reach the end of the clip.
+    let zh_core = normalize_for_compare("早上9点至下午5点");
+    let en_core = normalize_for_compare(
+        EN_EXPECTED
+            .strip_suffix("code.")
+            .expect("EN_EXPECTED ends with code."),
     );
     assert_eq!(
-        transcript.duration_ms,
-        (MAX_RECORDING_SECONDS * 1_000) as u64,
-        "captured duration must be capped at {MAX_RECORDING_SECONDS}s"
+        normalized.matches(&zh_core).count(),
+        10,
+        "zh clips lost across commit seams: {}",
+        transcript.text
+    );
+    assert_eq!(
+        normalized.matches(&en_core).count(),
+        10,
+        "en clips lost across commit seams: {}",
+        transcript.text
     );
     assert!(
-        !normalize_for_compare(&transcript.text).is_empty(),
-        "captured audio must be transcribed, not discarded"
+        normalized.starts_with(&normalize_for_compare(ZH_EXPECTED)),
+        "opening phrase lost: {}",
+        transcript.text
     );
-    assert_eq!(stats.final_calls, 1, "Stop must decode the buffer once");
+    let tail = normalized
+        .rsplit_once(&en_core)
+        .map(|(_, rest)| rest)
+        .expect("closing en clip present");
+    assert!(
+        tail.len() >= 4,
+        "closing tail truncated after `{en_core}`: {}",
+        transcript.text
+    );
+    assert_eq!(stats.final_calls, 1, "Stop must decode the tail once");
 }

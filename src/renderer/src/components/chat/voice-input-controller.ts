@@ -54,8 +54,6 @@ const IDLE_SNAPSHOT: VoiceInputSnapshot = { phase: 'idle', elapsedMs: 0, level: 
 
 export const EMPTY_TRANSCRIPT_TOAST = '没有识别到语音内容'
 
-export const CAP_REACHED_TOAST = '已达 2 分钟录音上限，已转写当前内容，点击麦克风继续'
-
 export const formatVoiceElapsed = (elapsedMs: number): string => {
   const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
   const minutes = Math.floor(totalSeconds / 60)
@@ -188,7 +186,6 @@ const applyHostState = <TRange>(
     level: event.level,
     partialText: event.partialText,
   })
-  if (event.capReached) requestVoiceStop(deps, store, session)
 }
 
 const runVoiceStop = async <TRange>(
@@ -205,7 +202,7 @@ const runVoiceStop = async <TRange>(
     const transcript = await deps.bridge.voiceStop(activeId)
     if (session.disposed || session.revision !== revision) return
     if (!transcript.text.trim()) {
-      deps.toast.info(transcript.capReached ? CAP_REACHED_TOAST : EMPTY_TRANSCRIPT_TOAST)
+      deps.toast.info(EMPTY_TRANSCRIPT_TOAST)
       return
     }
     let outcome: VoicePolishOutcome = {
@@ -223,7 +220,6 @@ const runVoiceStop = async <TRange>(
     }
     if (outcome.polished) deps.insertTranscript(outcome.text, session.caret, outcome.raw)
     else deps.insertTranscript(outcome.text, session.caret)
-    if (transcript.capReached) deps.toast.info(CAP_REACHED_TOAST)
   } catch (err) {
     if (session.disposed || session.revision !== revision) return
     reportVoiceError(deps.toast, parseVoiceError(err))

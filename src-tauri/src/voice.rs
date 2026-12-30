@@ -107,21 +107,16 @@ impl VoiceManager {
                 elapsed_ms: 0,
                 level: 0.0,
                 partial_text: String::new(),
-                cap_reached: false,
                 error: None,
             },
             Phase::Recording(recording) => {
-                let (level, cap_reached) = {
-                    let guard = lock_buffer(&recording.buffer);
-                    (guard.level(), guard.is_cap_reached())
-                };
+                let level = lock_buffer(&recording.buffer).level();
                 VoiceStateEvent {
                     session_id: Some(recording.session_id.clone()),
                     status: VoiceStatus::Recording,
                     elapsed_ms: recording.elapsed_ms(),
                     level,
                     partial_text: recording.partial_text.clone(),
-                    cap_reached,
                     error: None,
                 }
             }
@@ -131,7 +126,6 @@ impl VoiceManager {
                 elapsed_ms: 0,
                 level: 0.0,
                 partial_text: String::new(),
-                cap_reached: false,
                 error: None,
             },
         }
@@ -161,7 +155,6 @@ impl VoiceManager {
             elapsed_ms: 0,
             level: 0.0,
             partial_text: String::new(),
-            cap_reached: false,
             error: None,
         });
         let buffer = Arc::new(Mutex::new(CaptureBuffer::default()));
@@ -174,27 +167,20 @@ impl VoiceManager {
     pub fn stop(self: &Arc<Self>, session_id: &str) -> Result<VoiceTranscript, VoiceError> {
         let (mut recording, model_config) = self.begin_stop(session_id)?;
         let generation = recording.generation;
-        let (samples, committed) = recording.release();
+        let (tail, committed) = recording.release();
         self.last_commit_count
             .store(committed.count, Ordering::Release);
-        let duration_ms = samples_to_ms(samples.len());
+        // `tail` holds `[committed.end .. total_samples)`; earlier PCM was discarded as segments
+        // committed (or as leading silence was trimmed), so duration comes from the absolute count.
+        let total_samples = committed.end + tail.len();
+        let duration_ms = samples_to_ms(total_samples);
         if !matches!(self.lock_inner().phase, Phase::Transcribing { generation: active, .. } if active == generation)
         {
             return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
         }
-        let (failure, cap_reached) = {
-            let buffer = lock_buffer(&recording.buffer);
-            (buffer.failure(), buffer.is_cap_reached())
-        };
+        let failure = lock_buffer(&recording.buffer).failure();
         if let Some(error) = failure {
-            return self.finish_transcript(
-                session_id,
-                generation,
-                Err(error),
-                duration_ms,
-                0,
-                cap_reached,
-            );
+            return self.finish_transcript(session_id, generation, Err(error), duration_ms, 0);
         }
         self.emit(VoiceStateEvent {
             session_id: Some(session_id.to_string()),
@@ -202,18 +188,17 @@ impl VoiceManager {
             elapsed_ms: duration_ms,
             level: 0.0,
             partial_text: String::new(),
-            cap_reached,
             error: None,
         });
-        let activity = measure_speech_activity(&samples);
+        let activity = measure_speech_activity(&tail);
         let (is_speech, vad_backend, vad_summary) = {
             let mut detector = lock_detector(&recording.detector);
-            detector.accept(0, &samples);
+            detector.accept(committed.end, &tail);
             (detector.finish(), detector.backend(), detector.summary())
         };
         eprintln!(
-            "[voice] stop samples={} duration_ms={duration_ms} rms_dbfs={:.1} frame_p50_dbfs={:.1} frame_p95_dbfs={:.1} dynamic_db={:.1} speech={}",
-            samples.len(),
+            "[voice] stop samples={total_samples} retained_samples={} duration_ms={duration_ms} rms_dbfs={:.1} frame_p50_dbfs={:.1} frame_p95_dbfs={:.1} dynamic_db={:.1} speech={}",
+            tail.len(),
             activity.rms_dbfs,
             activity.frame_p50_dbfs,
             activity.frame_p95_dbfs,
@@ -221,25 +206,23 @@ impl VoiceManager {
             is_speech,
         );
         eprintln!("[voice] vad backend={vad_backend} {vad_summary}");
-        if samples.len() < MIN_TRANSCRIBE_SAMPLES || !is_speech {
+        if total_samples < MIN_TRANSCRIBE_SAMPLES || !is_speech {
             return self.finish_transcript(
                 session_id,
                 generation,
                 Ok(String::new()),
                 duration_ms,
                 0,
-                cap_reached,
             );
         }
-        // Segment commits froze `[0..committed_end)` during recording, so Stop decodes only the
-        // uncommitted tail. A tail shorter than `MIN_TRANSCRIBE_SAMPLES` implies `committed_end > 0`
-        // (the full buffer already passed the length check above) and is skipped outright.
-        let committed_end = committed.end.min(samples.len());
-        let tail = &samples[committed_end..];
+        // Segment commits froze `[0..committed.end)` during recording, so Stop decodes only the
+        // retained tail. A tail shorter than `MIN_TRANSCRIBE_SAMPLES` implies `committed.end > 0`
+        // (the total length already passed the check above) and is skipped outright.
         if committed.count > 0 {
             eprintln!(
-                "[voice] commits={} committed_samples={committed_end} tail_samples={}",
+                "[voice] commits={} committed_samples={} tail_samples={}",
                 committed.count,
+                committed.end,
                 tail.len()
             );
         }
@@ -250,23 +233,15 @@ impl VoiceManager {
                 Ok(committed.text),
                 duration_ms,
                 0,
-                cap_reached,
             );
         }
         let decode_started = Instant::now();
-        let result = self.engine.transcribe(&model_config, tail);
+        let result = self.engine.transcribe(&model_config, &tail);
         let elapsed_ms = millis(decode_started.elapsed());
         let result = result.map(|text| {
             cleanup::join_segments(&committed.text, &cleanup::postprocess_asr_text(&text))
         });
-        self.finish_transcript(
-            session_id,
-            generation,
-            result,
-            duration_ms,
-            elapsed_ms,
-            cap_reached,
-        )
+        self.finish_transcript(session_id, generation, result, duration_ms, elapsed_ms)
     }
 
     pub fn cancel(&self, session_id: &str) -> Result<(), VoiceError> {
@@ -423,7 +398,6 @@ impl VoiceManager {
         result: Result<String, VoiceError>,
         duration_ms: u64,
         elapsed_ms: u64,
-        cap_reached: bool,
     ) -> Result<VoiceTranscript, VoiceError> {
         if !self.clear_transcribing(generation) {
             return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
@@ -440,7 +414,6 @@ impl VoiceManager {
                     text,
                     duration_ms,
                     elapsed_ms,
-                    cap_reached,
                 })
             }
             Err(error) => {

@@ -481,10 +481,19 @@ describe('composer voice input UX', () => {
       elapsedMs: 7_000,
       level: 0.5,
       partialText: '',
-      capReached: false,
       error: null,
     })
     expect(render()).toContain('0:07')
+
+    voice.emit({
+      sessionId: 'vs-1',
+      status: 'recording',
+      elapsedMs: 185_000,
+      level: 0.5,
+      partialText: '',
+      error: null,
+    })
+    expect(render()).toContain('3:05')
 
     composer.selection.removeAllRanges()
     harness.clicks.get('composer-voice-action')?.()
@@ -564,7 +573,6 @@ describe('composer voice input UX', () => {
       elapsedMs: 900,
       level: 0.4,
       partialText: '实时',
-      capReached: false,
       error: null,
     })
     expect(setPartial).toHaveBeenCalledTimes(1)
@@ -577,7 +585,6 @@ describe('composer voice input UX', () => {
       elapsedMs: 1_000,
       level: 0.4,
       partialText: '实时',
-      capReached: false,
       error: null,
     })
     expect(setPartial).toHaveBeenCalledTimes(1)

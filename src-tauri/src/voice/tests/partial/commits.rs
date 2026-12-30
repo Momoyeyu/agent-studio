@@ -167,3 +167,35 @@ fn energy_fallback_force_cuts_long_dictation_and_transcribes_correctly() {
     assert_eq!(transcript.text, "第二句");
     assert_eq!(engine.final_lengths().last().copied(), Some(3 * RATE));
 }
+
+#[test]
+fn continuous_dictation_past_two_minutes_commits_every_segment_and_keeps_the_tail() {
+    let capture = FakeCapture::ok();
+    let boundaries: Vec<usize> = (1..=6).map(|i| i * 20 * RATE).collect();
+    let engine = ScriptedEngine::with_pause_boundaries(
+        vec![ScriptedEngine::text("句子。")],
+        "尾句。",
+        boundaries,
+    );
+    let (manager, _events, _dir) = harness_with(Arc::clone(&capture), Arc::clone(&engine) as _);
+    let started = manager.start().expect("start");
+
+    for step in 1..=6 {
+        capture.push_audio(20 * RATE);
+        assert!(
+            wait_until(Duration::from_secs(3), || {
+                let buffer = capture.active_buffer();
+                let guard = crate::voice::capture::lock_buffer(&buffer);
+                guard.sample_count() == step * 20 * RATE && guard.retained_samples() == 0
+            }),
+            "segment {step} did not commit and release its PCM"
+        );
+    }
+    capture.push_audio(10 * RATE);
+
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert_eq!(manager.last_commit_count(), 6);
+    assert_eq!(transcript.duration_ms, 130_000);
+    assert_eq!(transcript.text, format!("{}尾句。", "句子。".repeat(6)));
+    assert_eq!(engine.final_lengths(), [10 * RATE]);
+}

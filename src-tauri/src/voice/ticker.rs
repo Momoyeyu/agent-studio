@@ -30,9 +30,9 @@ pub(super) fn tick(
     generation: u64,
     buffer: &Arc<Mutex<CaptureBuffer>>,
 ) -> bool {
-    let (level, cap_reached, failure) = {
+    let (level, failure) = {
         let guard = lock_buffer(buffer);
-        (guard.level(), guard.is_cap_reached(), guard.failure())
+        (guard.level(), guard.failure())
     };
     if let Some(error) = failure {
         fail_recording(manager, generation, error);
@@ -53,7 +53,6 @@ pub(super) fn tick(
             elapsed_ms: recording.elapsed_ms(),
             level,
             partial_text: recording.partial_text.clone(),
-            cap_reached,
             error: None,
         }
     };
