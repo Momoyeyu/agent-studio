@@ -152,7 +152,7 @@ SOFTWARE.
 
 - **Project**: sherpa-onnx (`https://github.com/k2-fsa/sherpa-onnx`)
 - **Authors**: k2-fsa
-- **Bundled form**: prebuilt release archives `v2.0.4` — macOS arm64 static libraries `sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2` (SHA-256 `9ad41dac6b0dec78a6750a494eb596c9eadce91e0f232bfe1b361b1ced7cd25e`) and Windows x64 shared DLLs `sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2` (SHA-256 `895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050`). The macOS static libraries ship with build-machine paths rewritten in a byte-length-preserving manner (`/Users/runner/work/` -> `/build/sherpa-onnx/`).
+- **Bundled form**: prebuilt release archives `v2.0.4` — macOS arm64 static libraries `sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2` (SHA-256 `9ad41dac6b0dec78a6750a494eb596c9eadce91e0f232bfe1b361b1ced7cd25e`) and Windows x64 static libraries `sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2` (SHA-256 `e20324f24f74efd6977b7b17bd21f0304e019c49f57f03fc81b40302c29a2be3`). The macOS static libraries ship with build-machine paths rewritten in a byte-length-preserving manner (`/Users/runner/work/` -> `/build/sherpa-onnx/`).
 - **License**: Apache License 2.0
 
 ### License text

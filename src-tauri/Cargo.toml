@@ -25,6 +25,7 @@ getrandom = "0.4"
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sherpa-onnx = "2.0.4"
 tauri = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
@@ -44,14 +45,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Real UNUserNotificationCenter permission state: tauri-plugin-notification's desktop
 # permission_state()/request_permission() are hardcoded Granted stubs.
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "UNUserNotificationCenter", "UNNotificationSettings", "bitflags", "block2"] }
-
-[target.'cfg(not(target_os = "windows"))'.dependencies]
-sherpa-onnx = "2.0.4"
-
-# Shared DLLs keep the ~944 MB static /MT onnxruntime.lib out of the Windows binary; CI bundles
-# onnxruntime*.dll + sherpa-onnx-c-api.dll next to agent-studio.exe.
-[target.'cfg(target_os = "windows")'.dependencies]
-sherpa-onnx = { version = "2.0.4", default-features = false, features = ["shared"] }
 
 [profile.release]
 lto = "thin"

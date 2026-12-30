@@ -59,14 +59,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .voice-model
-          key: voice-model-${{ hashFiles('scripts/fetch-voice-model.mjs') }}
+          key: voice-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-voice-model.mjs') }}
 
       - name: Fetch voice model + sherpa-onnx archives (pinned SHA-256)
-        run: node scripts/fetch-voice-model.mjs --all
+        run: node scripts/fetch-voice-model.mjs
 
       - name: Point cargo at patched sherpa-onnx archives
         shell: bash
-        run: node scripts/fetch-voice-model.mjs --print-env --all >> "$GITHUB_ENV"
+        run: node scripts/fetch-voice-model.mjs --print-env >> "$GITHUB_ENV"
 
       - name: Lint & format (Biome)
         run: pnpm check

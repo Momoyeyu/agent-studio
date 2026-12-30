@@ -50,7 +50,6 @@ interface FetchVoiceModule {
   archivesForTargets: (all: boolean) => SherpaArchive[]
   SENSEVOICE_FILES: SenseVoiceFile[]
   SHERPA_ARCHIVES: SherpaArchive[]
-  WINDOWS_VOICE_DLLS: PinnedFile[]
   PATCH_FROM: string
   PATCH_TO: string
 }
@@ -58,13 +57,6 @@ interface FetchVoiceModule {
 interface PackageTauriModule {
   PACKAGE_SIZE_CAP_BYTES: number
   assertPackageSizeWithinCap: (bytes: number, label: string, cap?: number) => void
-  buildTauriArgs: (input: {
-    channel: string
-    bundles?: string
-    version: string
-    platform?: NodeJS.Platform
-    voiceDlls?: boolean
-  }) => string[]
   requiredAppResources: (
     platform?: NodeJS.Platform,
     opts?: { requireNode?: boolean; voice?: boolean }
@@ -192,20 +184,12 @@ describe('pinned cache validation', () => {
     ])
     expect(fetchMod.SHERPA_ARCHIVES.map((archive) => archive.name)).toEqual([
       'sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2',
-      'sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2',
+      'sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2',
     ])
     for (const archive of fetchMod.SHERPA_ARCHIVES) {
       expect(archive.sha256).toMatch(shaRe)
       expect(archive.bytes).toBeGreaterThan(0)
     }
-    expect(fetchMod.WINDOWS_VOICE_DLLS.map((file) => file.name)).toEqual([
-      'onnxruntime.dll',
-      'sherpa-onnx-c-api.dll',
-      'onnxruntime_providers_shared.dll',
-    ])
-    expect(fetchMod.WINDOWS_VOICE_DLLS.map((file) => file.name)).not.toContain(
-      'sherpa-onnx-cxx-api.dll'
-    )
   })
 
   it('resolves upstream remoteName in the pinned URL and caches under the local name', async () => {
@@ -329,34 +313,5 @@ describe('voice packaging wiring', () => {
     for (const rel of voiceResources) expect(plain).not.toContain(rel)
     expect(voiced).toEqual(expect.arrayContaining(voiceResources))
     expect(voiced.length).toBe(plain.length + 5)
-  })
-
-  it('maps staged voice DLLs beside the exe on Windows via an extra config layer', () => {
-    const base = {
-      channel: 'stable',
-      bundles: 'nsis',
-      version: '0.10.0',
-      platform: 'win32' as NodeJS.Platform,
-    }
-    const without = pkgMod.buildTauriArgs(base)
-    const withDlls = pkgMod.buildTauriArgs({ ...base, voiceDlls: true })
-    expect(without.length).toBeLessThan(withDlls.length)
-    const inline = withDlls.filter((arg) => arg.includes('voice-dlls'))
-    expect(inline.length).toBe(1)
-    const layer = JSON.parse(inline[0]!) as { bundle: { resources: Record<string, string> } }
-    expect(layer.bundle.resources).toEqual({
-      '../.tauri-staging/voice-dlls/onnxruntime.dll': 'onnxruntime.dll',
-      '../.tauri-staging/voice-dlls/sherpa-onnx-c-api.dll': 'sherpa-onnx-c-api.dll',
-      '../.tauri-staging/voice-dlls/onnxruntime_providers_shared.dll':
-        'onnxruntime_providers_shared.dll',
-    })
-    const darwin = pkgMod.buildTauriArgs({
-      channel: 'stable',
-      bundles: 'dmg',
-      version: '0.10.0',
-      platform: 'darwin',
-      voiceDlls: true,
-    })
-    expect(darwin.some((arg) => arg.includes('voice-dlls'))).toBe(false)
   })
 })

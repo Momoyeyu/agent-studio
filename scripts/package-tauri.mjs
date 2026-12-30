@@ -20,7 +20,6 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildInstallerApp, planDmgLayout } from './build-mac-installer.mjs'
-import { cachedFileState, WINDOWS_VOICE_DLLS } from './fetch-voice-model.mjs'
 import { buildDsStore } from './mac-installer/dsstore.mjs'
 import { renderDmgBackgroundTiff } from './mac-installer/generate-assets.mjs'
 
@@ -96,10 +95,6 @@ export const assertPackageSizeWithinCap = (bytes, label, cap = PACKAGE_SIZE_CAP_
 export const voiceModelStaged = (repoRoot = REPO_ROOT) =>
   existsSync(join(repoRoot, '.tauri-staging', 'runtime', 'voice', 'sensevoice', 'model.int8.onnx'))
 
-export const voiceDllsStaged = (repoRoot = REPO_ROOT) =>
-  WINDOWS_VOICE_DLLS.every((file) =>
-    existsSync(join(repoRoot, '.tauri-staging', 'voice-dlls', file.name))
-  )
 export const FORBIDDEN_BINARY_NEEDLES = [
   '/Users/',
   'C:\\Users\\',
@@ -108,6 +103,8 @@ export const FORBIDDEN_BINARY_NEEDLES = [
   '\\.agent-studio\\tasks\\',
   'worktrees/',
   '--kernel-smoke',
+  'sherpa-onnx-c-api.dll',
+  'onnxruntime.dll',
 ]
 
 export const parseArgs = (argv, platform = process.platform) => {
@@ -205,7 +202,6 @@ export const buildTauriArgs = ({
   bundles = 'dmg',
   version,
   platform = process.platform,
-  voiceDlls = false,
 }) => [
   'tauri',
   'build',
@@ -215,21 +211,6 @@ export const buildTauriArgs = ({
   '--config',
   BUNDLE_CONFIG,
   ...(channel === 'beta' ? ['--config', BETA_CONFIG, '--config', JSON.stringify({ version })] : []),
-  ...(platform === 'win32' && voiceDlls
-    ? [
-        '--config',
-        JSON.stringify({
-          bundle: {
-            resources: Object.fromEntries(
-              WINDOWS_VOICE_DLLS.map((file) => [
-                `../.tauri-staging/voice-dlls/${file.name}`,
-                file.name,
-              ])
-            ),
-          },
-        }),
-      ]
-    : []),
 ]
 
 const realpathIfExists = (path) => {
@@ -479,7 +460,7 @@ const packageWindows = (options, version, outDir) => {
   const release = join(REPO_ROOT, 'src-tauri', 'target', 'release')
   const exe = 'agent-studio.exe'
   const hits = findForbiddenBinaryStrings(readFileSync(join(release, exe)))
-  if (hits.length) throw new Error(`Unexpected paths or smoke flags in ${exe}: ${hits.join(', ')}`)
+  if (hits.length) throw new Error(`Forbidden strings in ${exe}: ${hits.join(', ')}`)
   const names = windowsArtifactNames(options.channel, version)
   const installer = join(outDir, names.installer)
   const portable = join(outDir, names.portable)
@@ -488,19 +469,6 @@ const packageWindows = (options, version, outDir) => {
   for (const item of requiredAppResources('win32', { requireNode: !options.noNode, voice })) {
     const root = item.startsWith('runtime/') ? staging : REPO_ROOT
     if (!existsSync(join(root, item))) throw new Error(`Missing Windows resource: ${item}`)
-  }
-  const voiceDllDir = join(staging, 'voice-dlls')
-  const dllNames = []
-  if (voice) {
-    for (const file of WINDOWS_VOICE_DLLS) {
-      const { state } = cachedFileState(voiceDllDir, file)
-      if (state !== 'ok') {
-        throw new Error(
-          `Staged voice DLL ${file.name} failed pin verification (${state}); re-run scripts/stage-tauri-runtime.mjs`
-        )
-      }
-      dllNames.push(file.name)
-    }
   }
   mkdirSync(outDir, { recursive: true })
   copyFileSync(join(release, 'bundle', 'nsis', names.bundled), installer)
@@ -514,7 +482,6 @@ const packageWindows = (options, version, outDir) => {
     '-C',
     release,
     ...binaries,
-    ...(dllNames.length > 0 ? ['-C', voiceDllDir, ...dllNames] : []),
     '-C',
     staging,
     'runtime',
@@ -543,7 +510,6 @@ const main = () => {
     channel: options.channel,
     bundles: options.bundles,
     version,
-    voiceDlls: process.platform === 'win32' && voiceDllsStaged(REPO_ROOT),
   })
   if (options.dryRun) {
     const plan = {

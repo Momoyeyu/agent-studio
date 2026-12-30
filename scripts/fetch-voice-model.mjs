@@ -45,7 +45,6 @@ export const SENSEVOICE_DIR = join(VOICE_MODEL_DIR, 'sensevoice')
 export const SHERPA_DIR = join(VOICE_MODEL_DIR, 'sherpa-onnx')
 export const SHERPA_PRISTINE_DIR = join(SHERPA_DIR, 'pristine')
 export const SHERPA_PATCHED_DIR = join(SHERPA_DIR, 'patched')
-export const WINDOWS_DLL_DIR = join(SHERPA_DIR, 'win-x64-dll')
 
 export const SENSEVOICE_FILES = [
   {
@@ -92,28 +91,10 @@ export const SHERPA_ARCHIVES = [
   },
   {
     target: 'win32-x64',
-    name: 'sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2',
-    bytes: 8720908,
-    sha256: '895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050',
+    name: 'sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2',
+    bytes: 130405260,
+    sha256: 'e20324f24f74efd6977b7b17bd21f0304e019c49f57f03fc81b40302c29a2be3',
     patchPaths: false,
-  },
-]
-
-export const WINDOWS_VOICE_DLLS = [
-  {
-    name: 'onnxruntime.dll',
-    bytes: 17799168,
-    sha256: '7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25',
-  },
-  {
-    name: 'sherpa-onnx-c-api.dll',
-    bytes: 5864960,
-    sha256: '31e8f5556639c8688dee865499f7684f40751bf4b7ffbc506bfdd5d1181991e4',
-  },
-  {
-    name: 'onnxruntime_providers_shared.dll',
-    bytes: 104960,
-    sha256: '551d0e1fe4c227d8542314ba718d52f4379e0c7bfe729a37c59833a884e27b4d',
   },
 ]
 
@@ -287,29 +268,6 @@ const hostTarget = () => `${process.platform}-${process.arch}`
 export const archivesForTargets = (all) =>
   all ? SHERPA_ARCHIVES : SHERPA_ARCHIVES.filter((archive) => archive.target === hostTarget())
 
-const extractWindowsDlls = (archive, scratchDir) => {
-  const ready = WINDOWS_VOICE_DLLS.every(
-    (file) => cachedFileState(WINDOWS_DLL_DIR, file).state === 'ok'
-  )
-  if (ready) return { state: 'cached', dlls: WINDOWS_VOICE_DLLS.length }
-  rmSync(scratchDir, { recursive: true, force: true })
-  extractArchive(join(SHERPA_PRISTINE_DIR, archive.name), scratchDir)
-  try {
-    const libDir = join(scratchDir, archiveStem(archive.name), 'lib')
-    mkdirSync(WINDOWS_DLL_DIR, { recursive: true })
-    for (const file of WINDOWS_VOICE_DLLS) {
-      copyFileSync(join(libDir, file.name), join(WINDOWS_DLL_DIR, file.name))
-      const state = cachedFileState(WINDOWS_DLL_DIR, file)
-      if (state.state !== 'ok') {
-        throw new Error(`Extracted ${file.name} failed pin verification (${state.state})`)
-      }
-    }
-    return { state: 'extracted', dlls: WINDOWS_VOICE_DLLS.length }
-  } finally {
-    rmSync(scratchDir, { recursive: true, force: true })
-  }
-}
-
 const buildPatchedArchive = (archive, scratchDir) => {
   const patchedPath = join(SHERPA_PATCHED_DIR, archive.name)
   rmSync(scratchDir, { recursive: true, force: true })
@@ -338,9 +296,6 @@ const ensureSherpaArchive = async (archive, { checkOnly }) => {
     return result
   }
   const patchedPath = join(SHERPA_PATCHED_DIR, archive.name)
-  if (archive.target === 'win32-x64') {
-    result.dlls = extractWindowsDlls(archive, join(SHERPA_DIR, '.extract-win'))
-  }
   if (!archive.patchPaths) {
     if (!existsSync(patchedPath) || sha256File(patchedPath) !== archive.sha256) {
       mkdirSync(SHERPA_PATCHED_DIR, { recursive: true })

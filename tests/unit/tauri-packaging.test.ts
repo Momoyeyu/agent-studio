@@ -388,7 +388,7 @@ describe('tauri packaging script contract', () => {
     )
   })
 
-  it('rejects host paths, worktree/task paths, and --kernel-smoke in the release binary', () => {
+  it('rejects local paths, test flags, and voice DLL dependencies in release binaries', () => {
     expect(pkgMod.FORBIDDEN_BINARY_NEEDLES).toEqual(
       expect.arrayContaining([
         '/Users/',
@@ -406,6 +406,8 @@ describe('tauri packaging script contract', () => {
       'C:\\repo\\.agent-studio\\tasks\\abc',
       'worktrees/rel-v080',
       '--kernel-smoke',
+      'sherpa-onnx-c-api.dll',
+      'onnxruntime.dll',
     ]) {
       expect(
         pkgMod.findForbiddenBinaryStrings(Buffer.from(`prefix\0${needle}\0suffix`))
@@ -605,6 +607,18 @@ describe('stage-tauri-runtime staging and self-checks', () => {
     }
   )
 
+  it('rejects a missing model when packaging requires voice', () => {
+    sandboxRoot = createSandboxRepo().root
+    expect(() =>
+      stageMod.stageRuntime({
+        repoRoot: sandboxRoot,
+        target: HOST_TARGET,
+        bundleNode: false,
+        env: { AGENT_STUDIO_REQUIRE_VOICE: '1' },
+      })
+    ).toThrow(/Voice model cache missing/)
+  })
+
   it('requires beta icons on beta, rejects Node < 24, and supports --no-node', () => {
     const sandbox = createSandboxRepo()
     sandboxRoot = sandbox.root
@@ -631,6 +645,7 @@ describe('stage-tauri-runtime staging and self-checks', () => {
       channel: 'stable',
       target: HOST_TARGET,
       bundleNode: false,
+      env: {},
     })
     expect(noNode).toMatchObject({ nodeBundled: false, nodeVersion: null })
     expect(existsSync(join(sandbox.root, '.tauri-staging', 'runtime', 'node'))).toBe(false)
@@ -640,6 +655,7 @@ describe('stage-tauri-runtime staging and self-checks', () => {
       channel: 'beta',
       target: HOST_TARGET,
       bundleNode: false,
+      env: {},
     })
     expect(beta.channel).toBe('beta')
     rmSync(withBeta.root, { recursive: true, force: true })
@@ -653,6 +669,7 @@ describe('stage-tauri-runtime staging and self-checks', () => {
       channel: 'stable',
       target: HOST_TARGET,
       bundleNode: false,
+      env: {},
     })
     const runtime = join(sandbox.root, '.tauri-staging', 'runtime')
     writeFileSync(join(runtime, 'out/main/chunks/bad.js'), 'import "electron"\n')

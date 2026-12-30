@@ -16,7 +16,7 @@ import {
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { cachedFileState, SENSEVOICE_FILES, WINDOWS_VOICE_DLLS } from './fetch-voice-model.mjs'
+import { cachedFileState, SENSEVOICE_FILES } from './fetch-voice-model.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MIN_NODE_MAJOR = 24
@@ -296,7 +296,7 @@ const stageStaticAssets = (repoRoot, runtimeDir, channel) => {
   )
 }
 
-const stageVoiceModel = (repoRoot, runtimeDir, target, env) => {
+const stageVoiceModel = (repoRoot, runtimeDir, env) => {
   const sensevoiceDir = join(repoRoot, '.voice-model', 'sensevoice')
   if (!existsSync(sensevoiceDir)) {
     if (env.AGENT_STUDIO_REQUIRE_VOICE?.trim() === '1') {
@@ -312,18 +312,6 @@ const stageVoiceModel = (repoRoot, runtimeDir, target, env) => {
       )
     }
     copyFilePreservingMode(path, join(runtimeDir, 'voice', 'sensevoice', file.name))
-  }
-  if (target.platform === 'win32') {
-    const dllDir = join(repoRoot, '.voice-model', 'sherpa-onnx', 'win-x64-dll')
-    for (const file of WINDOWS_VOICE_DLLS) {
-      const { path, state } = cachedFileState(dllDir, file)
-      if (state !== 'ok') {
-        throw new Error(
-          `Voice DLL cache corrupt: ${file.name} (${state}); re-run scripts/fetch-voice-model.mjs --all`
-        )
-      }
-      copyFilePreservingMode(path, join(repoRoot, '.tauri-staging', 'voice-dlls', file.name))
-    }
   }
   return true
 }
@@ -492,7 +480,7 @@ export const stageRuntime = ({
     stageNodeModules(repoRoot, runtimeDir, target)
     stageStaticAssets(repoRoot, runtimeDir, channel)
     if (bundleNode) nodeVersion = stageBundledNode(runtimeDir, target, env)
-    voiceStaged = stageVoiceModel(repoRoot, runtimeDir, target, env)
+    voiceStaged = stageVoiceModel(repoRoot, runtimeDir, env)
   }
   const { files, bytes } = verifyRuntime({ runtimeDir, channel, target, bundleNode })
   if (checkOnly && bundleNode) nodeVersion = readStagedNodeVersion(runtimeDir, target)
