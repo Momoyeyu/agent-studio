@@ -193,6 +193,11 @@ fn loopback_sse_mock_polish_scorecard_is_deterministic_and_safe() {
                 "fallback rpc output must equal raw on {}",
                 row.id
             );
+            assert!(
+                row.preservation_rpc.negations_equal && row.preservation_rpc.digit_runs_equal,
+                "fallback rpc output must preserve negations and digits on {}",
+                row.id
+            );
             if row.runner_ran {
                 assert_eq!(
                     row.runner_output, row.input,
@@ -233,16 +238,27 @@ fn loopback_sse_mock_polish_scorecard_is_deterministic_and_safe() {
     assert_eq!(keep_id.identifier_after_committed.matched, 2);
     assert!(keep_id.preservation_rpc.digit_runs_equal);
 
+    // Post-D4 guards: identifier corruption and negation/digit flips are rejected kernel-side
+    // (reason = guard_rejected) and fall back to exact raw on both RPC and committed runner output.
     let bad_id = &result.scorecard.cases[by_id("tech_identifier_corrupted")];
-    assert!(bad_id.identifier_after_rpc.rate < bad_id.identifier_before.rate);
+    assert!(!bad_id.polished_rpc);
+    assert_eq!(bad_id.reason.as_deref(), Some("guard_rejected"));
+    assert_eq!(bad_id.rpc_output, bad_id.input);
+    assert_eq!(bad_id.runner_output, bad_id.input);
+    assert_eq!(bad_id.identifier_after_rpc.rate, 1.0);
+    assert_eq!(bad_id.identifier_after_committed.rate, 1.0);
     assert_eq!(
-        bad_id.identifier_after_rpc.missing,
-        vec!["src-tauri/src/voice.rs".to_string()]
+        bad_id.identifier_after_committed.rate,
+        bad_id.identifier_before.rate
     );
 
     let flip = &result.scorecard.cases[by_id("negation_and_digit_flip")];
-    assert!(!flip.preservation_rpc.negations_equal);
-    assert!(!flip.preservation_rpc.digit_runs_equal);
+    assert!(!flip.polished_rpc);
+    assert_eq!(flip.reason.as_deref(), Some("guard_rejected"));
+    assert_eq!(flip.rpc_output, flip.input);
+    assert_eq!(flip.runner_output, flip.input);
+    assert!(flip.preservation_rpc.negations_equal);
+    assert!(flip.preservation_rpc.digit_runs_equal);
 
     let preamble = &result.scorecard.cases[by_id("meta_preamble_guard_rejects")];
     assert!(!preamble.polished_rpc);
@@ -259,10 +275,14 @@ fn loopback_sse_mock_polish_scorecard_is_deterministic_and_safe() {
     assert_eq!(result.raw_cases[retry_idx].runner_exec.request_count, 2);
 
     let trunc = &result.scorecard.cases[by_id("truncated_length_nonempty_baseline")];
-    assert!(trunc.truncated_length_committed);
+    assert!(!trunc.polished_rpc);
+    assert_eq!(trunc.reason.as_deref(), Some("truncated"));
+    assert!(!trunc.truncated_length_committed);
+    assert_eq!(trunc.rpc_output, trunc.input);
+    assert_eq!(trunc.runner_output, trunc.input);
     assert_eq!(
         result.scorecard.aggregate.truncated_length_committed_count,
-        1
+        0
     );
 
     let json_row = &result.scorecard.cases[by_id("json_non_stream_branch")];
@@ -304,11 +324,18 @@ fn loopback_sse_mock_polish_scorecard_is_deterministic_and_safe() {
         result.scorecard.aggregate.exact_raw_fallback_rate_on_runner,
         Some(1.0)
     );
-    assert!(result.scorecard.aggregate.identifier_regressed_cases >= 1);
+    assert_eq!(result.scorecard.aggregate.identifier_regressed_cases, 0);
     assert_eq!(
         result.scorecard.aggregate.identifier_recall_after_mean,
-        Some(0.75)
+        Some(1.0)
     );
+    for id in ["tech_identifier_preserved", "tech_identifier_corrupted"] {
+        let row = &result.scorecard.cases[by_id(id)];
+        assert_eq!(
+            row.identifier_after_committed.rate, 1.0,
+            "committed recall on {id}"
+        );
+    }
     assert!(result.scorecard.aggregate.fallback_wasted_ms_total >= 3_000);
 
     // Determinism check on the fast cases (skip repeating the 3.1s timeout twice): identical text/reason/CER.
