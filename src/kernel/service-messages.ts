@@ -104,7 +104,7 @@ export const resendUserMessage = async (
   return { task_id: row.task_id, result }
 }
 
-// Steer promotions that already claimed their queued entry and are now delivering it.
+// Steer promotions currently delivering a prompt; guards stopped nodes where no queue claim runs.
 const inflightSteers = new Set<string>()
 
 const unclaimedSteerOutcome = (
@@ -114,7 +114,7 @@ const unclaimedSteerOutcome = (
   const base = { message_id: row.id, node_id: row.to_node_id }
   const flushing = service.pty.liveNodes.get(row.to_node_id)?.activeDeferred?.messageId === row.id
   const fresh = getUserMessage(service.db, row.id)?.delivery
-  if (flushing || inflightSteers.has(row.id) || fresh === 'unconfirmed' || fresh === 'delivered') {
+  if (flushing || fresh === 'unconfirmed' || fresh === 'delivered') {
     return { ...base, status: 'already_delivering' }
   }
   return { ...base, status: 'not_queued' }
@@ -122,9 +122,11 @@ const unclaimedSteerOutcome = (
 
 /**
  * Atomically promotes a still-queued direct user prompt into an interrupt (steer) delivery.
- * Claiming runs inside the node's writer queue so a concurrent deferred flush either owns the
- * prompt outright (`already_delivering`) or never sees it again; `deliverMessage` runs only after
- * that lock releases, so the two paths can never both write the prompt.
+ * `inflightSteers` is claimed synchronously before any await so concurrent promotions of the same
+ * row never both deliver (including on a stopped node, which has no queue to claim from).
+ * Queue claiming runs inside the node's writer queue so a concurrent deferred flush either owns
+ * the prompt outright (`already_delivering`) or never sees it again; `deliverMessage` runs only
+ * after that lock releases.
  */
 export const steerQueuedUserMessage = async (
   service: Pick<NodeServiceHost, 'assertTaskWritable' | 'db' | 'pty'>,
@@ -142,15 +144,18 @@ export const steerQueuedUserMessage = async (
   if (row.delivery !== 'pending') {
     return { task_id: row.task_id, result: { ...base, status: 'not_queued' } }
   }
-  service.assertTaskWritable(row.task_id)
-  const target = service.db.getNode(row.to_node_id)
-  if (!target) return { task_id: row.task_id, result: { ...base, status: 'not_queued' } }
-  if (service.pty.isLive(target.id)) {
-    const claimed = await service.pty.claimDeferredPrompt(target.id, row.id)
-    if (!claimed) return { task_id: row.task_id, result: unclaimedSteerOutcome(service, row) }
+  if (inflightSteers.has(row.id)) {
+    return { task_id: row.task_id, result: { ...base, status: 'already_delivering' } }
   }
   inflightSteers.add(row.id)
   try {
+    service.assertTaskWritable(row.task_id)
+    const target = service.db.getNode(row.to_node_id)
+    if (!target) return { task_id: row.task_id, result: { ...base, status: 'not_queued' } }
+    if (service.pty.isLive(target.id)) {
+      const claimed = await service.pty.claimDeferredPrompt(target.id, row.id)
+      if (!claimed) return { task_id: row.task_id, result: unclaimedSteerOutcome(service, row) }
+    }
     const delivered = await service.pty.wakes.deliverMessage({
       target,
       messageId: row.id,

@@ -384,4 +384,39 @@ describe('message.steerQueued — atomic promote-to-steer (#12)', () => {
     expect(countBody(h.written, 'wake and steer')).toBe(1)
     expect(getUserMessage(h.db, row.id)?.delivery).toBe('unconfirmed')
   })
+
+  it('concurrent steer calls on a stopped node deliver the pending prompt only once', async () => {
+    const h = await createHarness()
+    const sleeper = await h.service.recruit(
+      {
+        task_id: h.task.id,
+        parent_id: h.root.id,
+        name: 'sleeper',
+        preset_id: 'claude',
+        start: false,
+      },
+      h.root.id
+    )
+    const row = h.db.insertMessage({
+      task_id: h.task.id,
+      from_node_id: null,
+      to_node_id: sleeper.id,
+      kind: 'user',
+      body: 'double zap while stopped',
+    })
+    expect(h.pty.isLive(sleeper.id)).toBe(false)
+
+    // A stopped node has no deferred queue to claim from, so only the synchronous in-flight
+    // guard keeps the second call from auto-starting and writing the same prompt again.
+    const first = h.steer({ messageId: row.id })
+    const second = h.steer({ message_id: row.id })
+    await vi.advanceTimersByTimeAsync(100)
+    h.paintScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 1000)
+    const results = await Promise.all([first, second])
+
+    expect(results.map((r) => r.status).sort()).toEqual(['already_delivering', 'steered'])
+    expect(countBody(h.written, 'double zap while stopped')).toBe(1)
+    expect(getUserMessage(h.db, row.id)?.delivery).toBe('unconfirmed')
+  })
 })
