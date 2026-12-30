@@ -27,8 +27,6 @@ const tempDirs: string[] = []
 const kernels: Kernel[] = []
 const savedEnv = new Map<string, string | undefined>()
 
-// A Studio node or CLI session running this suite exports its own endpoints and homes; none of
-// them may reach the kernel under test or the fake CLIs it launches.
 const SCRUBBED_ENV = [
   'AGENT_STUDIO_URL',
   'AGENT_STUDIO_TOKEN',
@@ -77,7 +75,6 @@ const makeDir = (prefix: string): string => {
   return dir
 }
 
-/** Registers the per-test teardown: kernels, environment, then every temp directory. */
 export const installNativeE2eHooks = () => {
   afterEach(async () => {
     for (const kernel of kernels.splice(0)) await kernel.shutdown().catch(() => undefined)
@@ -91,15 +88,12 @@ export const installNativeE2eHooks = () => {
 }
 
 export interface Sandbox {
-  /** Studio's own home (database, logs, shims); never a CLI or user home. */
   studioHome: string
-  /** The temp HOME/USERPROFILE every process sees. */
   home: string
   claudeDir: string
   codexDir: string
   kimiDir: string
   project: string
-  /** Fixture events, including one `exec` record (argv + selected env) per wrapper launch. */
   logFile: string
   wrapper: string
   dbPath: string
@@ -152,7 +146,6 @@ export const createSandbox = (env: Record<string, string> = {}): Sandbox => {
   return sandbox
 }
 
-/** Wrapper presets resolving to the public CLI brands (`base_preset_id`), plus any variants. */
 export const nativePresets = (
   sandbox: Sandbox,
   variants: Array<Partial<CommandPresetInput> & { id: string; brand: string }> = []
@@ -211,7 +204,6 @@ export class RpcFailure extends Error {
   }
 }
 
-/** One HTTP RPC through the real control server: desktop (master) or agent (node) token. */
 export const rpc = async <T>(
   kernel: Kernel,
   method: string,
@@ -235,7 +227,6 @@ export const codeOf = (promise: Promise<unknown>): Promise<string> =>
     (error: { code?: string; message?: string }) => error.code ?? `uncoded: ${error.message}`
   )
 
-/** The real `studio` CLI, run with a node's own token like an agent inside its PTY. */
 export const runStudio = (kernel: Kernel, nodeId: string, args: string[]) =>
   execFileAsync(process.execPath, [STUDIO_CLI, ...args], {
     env: {
@@ -276,11 +267,9 @@ export const readEvents = (sandbox: Sandbox): FixtureEvent[] =>
 export const eventsOf = (sandbox: Sandbox, nodeId: string, event?: string) =>
   readEvents(sandbox).filter((e) => e.node === nodeId && (!event || e.event === event))
 
-/** Lines the fixture received and submitted, oldest first. */
 export const linesOf = (sandbox: Sandbox, nodeId: string) =>
   eventsOf(sandbox, nodeId, 'line').map((e) => e.text ?? '')
 
-/** Wrapper launches of a node (argv + selected env), oldest first. */
 export const launchesOf = (sandbox: Sandbox, nodeId: string) => eventsOf(sandbox, nodeId, 'exec')
 
 export const lastLaunch = (sandbox: Sandbox, nodeId: string) => {
@@ -289,7 +278,6 @@ export const lastLaunch = (sandbox: Sandbox, nodeId: string) => {
   return { argv: launch.argv ?? [], env: launch.env ?? {} }
 }
 
-/** Live, idle, ready on screen, with no queued writer work. */
 export const isIdle = (kernel: Kernel, nodeId: string) => {
   const live = kernel.pty.liveNodes.get(nodeId)
   return Boolean(
@@ -305,7 +293,6 @@ export const isIdle = (kernel: Kernel, nodeId: string) => {
 export const waitIdle = (kernel: Kernel, nodeId: string, label = nodeId, timeoutMs = 20_000) =>
   waitFor(() => isIdle(kernel, nodeId), `${label} idle`, timeoutMs)
 
-/** The next launch of a node after `count` launches, once the CLI is idle. */
 export const nextLaunch = async (
   kernel: Kernel,
   sandbox: Sandbox,
@@ -317,7 +304,6 @@ export const nextLaunch = async (
   return lastLaunch(sandbox, nodeId)
 }
 
-/** Waits until the kernel bound the session the fixture reported for its latest process. */
 export const boundSession = async (kernel: Kernel, sandbox: Sandbox, nodeId: string) => {
   let session = ''
   await waitFor(() => {
@@ -333,7 +319,6 @@ export const livePid = (kernel: Kernel, nodeId: string) =>
 export interface Team {
   task: Task
   rootId: string
-  /** Desktop `node.nativeCommand` on a target (desktop may command any node in the task). */
   command: (
     target: string,
     line: string,
@@ -374,11 +359,9 @@ export const createTeam = async (
   }
 }
 
-/** Desktop send without an envelope (plain body), e.g. `BUSY 3000` for the fixture. */
 export const desktopSend = (kernel: Kernel, team: Team, target: string, body: string) =>
   rpc(kernel, 'message.send', { task_id: team.task.id, targets: [target], body })
 
-/** Absence needs a window: polls for `ms` and fails as soon as the condition shows up. */
 export const expectNeverDuring = async (predicate: () => boolean, ms: number, label: string) => {
   const deadline = Date.now() + ms
   while (Date.now() < deadline) {

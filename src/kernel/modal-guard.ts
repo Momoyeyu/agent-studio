@@ -28,8 +28,6 @@ const isContent = (line: string) =>
   !HORIZONTAL_RULE_RE.test(line) &&
   !HORIZONTAL_BOX_BORDER_RE.test(line)
 
-// Footer hints from a previous command stop applying at the next input row.
-// ❯ and › are also selection cursors, so only an empty one is a boundary.
 export const hasPromptBelowFooter = (lines: string[], footer: number): boolean =>
   lines
     .slice(footer + 1)
@@ -40,8 +38,6 @@ export const hasPromptBelowFooter = (lines: string[], footer: number): boolean =
         /^\s*(?:✨\s*)?>\s+\S/.test(line)
     )
 
-// Use the same normalized viewport as the readiness decision. A CLI's prompt_ready
-// regex alone cannot distinguish a plain ❯ option from the active composer.
 export const unrecognizedModalBlocker = (
   lines: string[],
   region: BottomRegion,
@@ -56,8 +52,6 @@ export const unrecognizedModalBlocker = (
   )
   if (hasPromptRegion && !menuCursor) return null
 
-  // Inspect consecutive physical lines together for wrapped key hints. Never
-  // join assistant prose or bridge a panel divider to invent a footer.
   for (let i = tail.length - 1; i >= 0; i--) {
     const line = tail[i] ?? ''
     const next = tail[i + 1]

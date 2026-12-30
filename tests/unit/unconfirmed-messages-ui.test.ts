@@ -247,7 +247,6 @@ describe('ComposerUnconfirmedNotice explicit-click actions', () => {
     })
     const view = await mountNotice([makeRow({ message_id: 'm-42' })])
     expect(view.html).toContain(NOTICE_TESTID)
-    // After a successful resend the row is no longer delivery='failed', so the re-query is empty.
     harness.api.listUnconfirmedMessages.mockResolvedValue([])
 
     harness.clicks.get(RESEND_ID)?.()

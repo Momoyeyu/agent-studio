@@ -131,7 +131,6 @@ describe('workspace-shortcuts', () => {
     expect(
       resolveWorkspaceShortcut(keyEvent('M', { ctrlKey: true, shiftKey: true }), linuxChat)
     ).toBe('toggle-voice-input')
-    // Non-US layouts can report `Unidentified` while holding Shift; `code` still identifies the key.
     expect(
       resolveWorkspaceShortcut(
         keyEvent('Unidentified', { code: 'KeyM', metaKey: true, shiftKey: true }),
@@ -139,7 +138,6 @@ describe('workspace-shortcuts', () => {
       )
     ).toBe('toggle-voice-input')
 
-    // Global listeners omit `chatActive`, so the chord never leaks into sidebar search or menus.
     expect(
       resolveWorkspaceShortcut(keyEvent('M', { metaKey: true, shiftKey: true }), {
         platform: 'darwin',
@@ -167,7 +165,6 @@ describe('workspace-shortcuts', () => {
     ).toBeNull()
     expect(resolveWorkspaceShortcut({ ...chord, type: 'keyup' }, macChat)).toBeNull()
 
-    // Bare Cmd+M is macOS native minimize; bare Ctrl+M is terminal CR. Neither may be intercepted.
     expect(resolveWorkspaceShortcut(keyEvent('m', { metaKey: true }), macChat)).toBeNull()
     expect(
       resolveWorkspaceShortcut(keyEvent('m', { ctrlKey: true }), {

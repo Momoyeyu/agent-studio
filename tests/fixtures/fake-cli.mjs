@@ -39,8 +39,6 @@ const BRAILLE_FRAMES = ['⢿', '⣻', '⣽', '⣾', '⣷', '⣯', '⣟', '⡿']
 const MOON_FRAMES = ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘']
 const KIMI_BOX_WIDTH = 76
 
-// Mirrors real Kimi Code fullscreen: busy chrome (moon/braille spinner, or the queued-message
-// panel that replaces it) directly above a rounded composer box, status bar, and context line.
 const kimiScreen = (busyChrome, draftLine = '') => {
   const inner = `> ${draftLine}`.slice(0, KIMI_BOX_WIDTH - 2).padEnd(KIMI_BOX_WIDTH - 2)
   return [
@@ -201,7 +199,6 @@ const handleFamilyBusyEsc = () => {
 
 const handleFamilyBusyData = (text) => {
   if (text === '\u001b\u001b') {
-    // OpenTUI parses coalesced double-Esc in one read as alt+escape and drops it.
     busyLog.push(`ALT_ESC_IGNORED[${name}]`)
     renderFamilyBusy()
     return
@@ -534,7 +531,6 @@ const renderBackgroundScreen = (spec) => {
     prompt()
     return
   }
-  // Dim marker stays invisible to draft/background probes while letting tests await each frame.
   process.stdout.write(
     `\u001b[2J\u001b[H${lines.join('\r\n')}\r\n\u001b[2mBG_RENDERED:${spec}\u001b[22m\r\n`
   )

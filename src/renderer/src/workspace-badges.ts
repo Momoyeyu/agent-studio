@@ -46,7 +46,6 @@ export type NodePresence = 'starting' | 'running' | 'online' | 'fault' | 'offlin
 export const isAbnormalNodeExit = (node: NodeExitState): boolean =>
   isAbnormalExitStatus(node.status, node.exit_code)
 
-// Any non-resident, non-fault PTY (dormant or user-stopped) reads as offline gray.
 export const resolveNodePresence = (node: NodePresenceInput): NodePresence => {
   if (node.session_issue || isAbnormalNodeExit(node)) return 'fault'
   if (node.user_stopped === 1) return 'offline'
@@ -97,7 +96,6 @@ const COMPACT_NODE_STATUS_LABELS: Record<NodeStatus, string> = {
   stopped: '已停止',
 }
 
-/** Short label for dense surfaces (`@` picker, chip hover card) that share the sidebar dot. */
 export const formatCompactNodeStatusLabel = (node: NodePresenceInput): string =>
   COMPACT_NODE_STATUS_LABELS[resolveNodeDotStatus(node)]
 

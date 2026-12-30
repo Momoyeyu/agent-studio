@@ -114,8 +114,6 @@ const handleHttpRequest = async (
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const fields = readRpcErrorFields(error)
-    // Structured RPC errors (e.g. cli_not_installed) stay 400 even if their text mentions
-    // "token" or "permissions" (e.g. a `--dangerously-skip-permissions` wrapper command).
     const isAuthError = fields.code === undefined && /token|permissions/i.test(message)
     sendJson(res, isAuthError ? 401 : 400, { ok: false, error: message, ...fields })
   }
@@ -174,9 +172,7 @@ const handleWsMessage = (
       if (!nodeId) return
       service.setTerminalComposing(nodeId, msg.composing === true, client.ctx.node?.id ?? null)
     }
-  } catch {
-    // Ignore malformed or out-of-scope control frames.
-  }
+  } catch {}
 }
 
 const shouldDeliverEvent = (

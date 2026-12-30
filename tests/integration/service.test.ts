@@ -312,18 +312,15 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(db.getNode(alpha.id)?.role).toBe('leader')
       expect(db.getNode(beta.id)?.role).toBe('worker')
 
-      // Move leaf from alpha -> beta: promotes beta to leader and demotes alpha back to worker.
       const move1 = service.moveNode(task.id, leaf.id, beta.id, root.id)
       expect(move1.promoted_root).toBe(false)
       expect(move1.node.parent_id).toBe(beta.id)
       expect(db.getNode(beta.id)?.role).toBe('leader')
       expect(db.getNode(alpha.id)?.role).toBe('worker')
 
-      // Guard against cycles & self-moves.
       expect(() => service.moveNode(task.id, beta.id, leaf.id, root.id)).toThrow(/descendant/i)
       expect(() => service.moveNode(task.id, beta.id, beta.id, root.id)).toThrow(/itself/i)
 
-      // Move subtree (beta + leaf) under alpha: alpha becomes leader again, leaf stays under beta.
       const move2 = service.moveNode(task.id, '@beta', '@alpha', root.id)
       expect(move2.promoted_root).toBe(false)
       expect(db.getNode(beta.id)?.parent_id).toBe(alpha.id)
@@ -375,11 +372,9 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(peerRoot.parent_id).toBeNull()
       expect(peerRoot.role).toBe('worker')
 
-      // Moving any node under its own descendant is a cycle and must be rejected.
       expect(() => service.moveNode(task.id, root.id, beta.id, root.id)).toThrow(/descendant/i)
       expect(() => service.moveNode(task.id, alpha.id, leaf.id, root.id)).toThrow(/descendant/i)
 
-      // Move the first top-level tree (root + alpha + beta + leaf) under the peer top-level node.
       const moved = service.moveNode(task.id, root.id, peerRoot.id, root.id)
       expect(moved.promoted_root).toBe(false)
       expect(moved.task.root_node_id).toBe(peerRoot.id)
@@ -391,7 +386,6 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(db.getNode(beta.id)).toMatchObject({ parent_id: alpha.id, role: 'leader' })
       expect(db.getNode(leaf.id)).toMatchObject({ parent_id: beta.id, role: 'worker' })
 
-      // Verify zero cycles: every node reaches peerRoot (the sole remaining top-level node).
       const all = db.listNodes(task.id)
       const byId = new Map(all.map((n) => [n.id, n]))
       for (const n of all) {
@@ -447,7 +441,6 @@ describe('StudioService hierarchy & workspace isolation', () => {
       })
       primary.updateNode(root.id, { status: 'running' })
 
-      // Secondary DB reader (default options) must preserve active statuses.
       const reader = new StudioDb(dbFile)
       try {
         expect(reader.getNode(root.id)?.status).toBe('running')
@@ -456,7 +449,6 @@ describe('StudioService hierarchy & workspace isolation', () => {
       }
       expect(primary.getNode(root.id)?.status).toBe('running')
 
-      // Explicit kernel boot with resetActiveStatuses resets stale active statuses.
       const rebooted = new StudioDb(dbFile, { resetActiveStatuses: true })
       try {
         expect(rebooted.getNode(root.id)?.status).toBe('stopped')
@@ -504,7 +496,6 @@ describe('StudioService hierarchy & workspace isolation', () => {
       await service.renameNode(task.id, 'worker-10', 'Beta')
       expect(childNames(root.id)).toEqual(['alpha', 'Beta', 'Worker-2'])
 
-      // Reparent alpha under Worker-2; reparenting onto the same parent is a no-op.
       const moved = service.moveNode(task.id, alpha.id, w2.id, root.id)
       expect(moved.promoted_root).toBe(false)
       expect(childNames(w2.id)).toEqual(['alpha'])
@@ -513,11 +504,9 @@ describe('StudioService hierarchy & workspace isolation', () => {
       service.moveNode(task.id, alpha.id, w2.id, root.id)
       expect(childNames(w2.id)).toEqual(['alpha'])
 
-      // Cycle and self-move guards.
       expect(() => service.moveNode(task.id, w2.id, alpha.id, root.id)).toThrow(/descendant/i)
       expect(() => service.moveNode(task.id, w2.id, w2.id, root.id)).toThrow(/itself/i)
 
-      // Promote alpha to the top-level forest.
       const promoted = service.moveNode(task.id, alpha.id, null, root.id)
       expect(promoted.promoted_root).toBe(true)
       expect(db.getNode(w2.id)?.role).toBe('worker')
@@ -803,8 +792,6 @@ describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
         autoRestore: false,
       })
       const activeKernel = kernel
-      // Per-preset HOME/USERPROFILE redirects session-capture root discovery for fake presets into
-      // the temp dir without mutating this process's HOME.
       const fakeCliHome = {
         HOME: join(home, 'cli-home'),
         USERPROFILE: join(home, 'cli-home'),
@@ -950,8 +937,6 @@ describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
   it('steers a busy Kimi node showing the queued-message panel (no spinner) instead of downgrading to Enter', async () => {
     await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
       const { taskId, worker, rootId } = await startBusyWorker('fake-kimi')
-      // A human Chat direct send writes immediately while busy, so fake-cli queues it via Enter
-      // and replaces its moon/braille spinner with the queue panel (real Kimi 2.10.1 behavior).
       const direct = await kernel.service.send({
         task_id: taskId,
         from_node_id: null,
@@ -1013,7 +998,6 @@ describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
         await runCli(rootId, ['send', worker.id, '--interrupt', 'CLI_SEND_URGENT'])
       ) as Array<{ delivery: string; interrupt?: string }>
       expect(cliOut[0]).toMatchObject({ delivery: 'delivered', interrupt: 'steered' })
-      // The 2nd steer deterministically ends the fake turn (FAKE_CLI_END_AFTER_STEERS=2).
       await waitFor(() => peekWorker(worker.id).includes('TURN_DONE[worker]'))
       expect(peekWorker(worker.id)).toContain('CLI_SEND_URGENT')
 

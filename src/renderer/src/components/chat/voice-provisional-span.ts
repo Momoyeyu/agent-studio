@@ -3,8 +3,6 @@ import type { ComposerSegment } from './composer-doc.ts'
 
 export const VOICE_PARTIAL_ATTR = 'data-as-voice-partial'
 
-// Secondary label token (`--as-label-secondary`, themed for light + dark) marks uncommitted speech;
-// finalize swaps the span for plain text in the composer's normal `text-ink` color.
 const VOICE_PARTIAL_CLASS = 'text-muted'
 
 export const isVoicePartialElement = (node: Node): boolean =>
@@ -15,21 +13,13 @@ export interface VoicePartialDomDeps {
   isLiveCaret: (host: HTMLElement, range: Range) => boolean
   syncHeight: () => void
   onVisibilityChange: (visible: boolean) => void
-  /** Fired when an attached span was removed from its host outside `clear`/`commit` (a user edit). */
   onUserRemove?: () => void
 }
 
 export interface VoicePartialController {
-  /** Shows or replaces the provisional text in place, anchoring at `caret` on first non-empty text. */
   update: (host: HTMLElement, text: string, caret: Range | null) => void
-  /** Replaces a live provisional span with final draft text and leaves the caret right after it. */
   commit: (host: HTMLElement, text: string) => boolean
-  /** Removes the provisional span, leaving the rest of the draft untouched. */
   clear: () => void
-  /**
-   * Reconciles the tracked span after a host edit: returns true (and fires `onUserRemove` once)
-   * when a span this controller attached is no longer inside `host`.
-   */
   syncExternalRemoval: (host: HTMLElement) => boolean
   hasVisiblePartial: (host: HTMLElement) => boolean
 }
@@ -111,11 +101,6 @@ const insertPartialSpan = (
   return preview
 }
 
-/**
- * Collapses the selection onto `span`'s position and removes it so the caller's `insertSegments`
- * (`execCommand('insertText')` when available) drops the final transcript there with the caret
- * right after it. Anchoring inside the preceding text node avoids a host child-index boundary.
- */
 const collapseSelectionOntoSpan = (host: HTMLElement, preview: Preview): boolean => {
   const { span } = preview
   const selection = host.ownerDocument.getSelection()
@@ -137,16 +122,6 @@ const collapseSelectionOntoSpan = (host: HTMLElement, preview: Preview): boolean
   return true
 }
 
-/**
- * Owns the single live provisional voice `<span>` inside a composer host. The span is a
- * `contenteditable="false"` DOM marker rather than a character offset, so typing elsewhere cannot
- * shift or corrupt it, and `readHostSegments` skips it so partial text never enters the draft.
- *
- * Detach reason: `span` is non-null only between this controller attaching it and `clear`/`commit`
- * releasing it (both null the reference before removing the node). Callers that rebuild the host
- * (`renderSegmentsToHost`) call `clear()` first, so a still-tracked span missing from `host` in
- * `syncExternalRemoval` can only be a user edit (Backspace/Delete/cut/selection replace).
- */
 export const createVoicePartialController = (deps: VoicePartialDomDeps): VoicePartialController => {
   let preview: Preview | null = null
   let visible = false

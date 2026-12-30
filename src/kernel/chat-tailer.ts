@@ -23,8 +23,6 @@ const TAIL_ANCHOR_BYTES = 4096
 const ALIGN_SCAN_BYTES = 4096
 const EMPTY_BUFFER = Buffer.alloc(0)
 
-// Holding a read-only descriptor across polls blocks MoveFileExW atomic compact renames on
-// Windows (EPERM), so every read only copies bytes inside the open and decodes/parses after close.
 const withReadOnlyFd = <T>(realPath: string, read: (fd: number) => T): T | null => {
   let fd: number | null = null
   try {
@@ -36,9 +34,7 @@ const withReadOnlyFd = <T>(realPath: string, read: (fd: number) => T): T | null 
     if (fd !== null) {
       try {
         closeSync(fd)
-      } catch {
-        // Ignore close errors on read-only descriptors.
-      }
+      } catch {}
     }
   }
 }
@@ -116,8 +112,6 @@ export const readJsonlWindowBackwards = (
     return { items, windowStart: 0, nextOffset: 0, reachedStart: true }
   }
   const firstNewline = buffer.indexOf(10)
-  // A single oversized record can occupy the whole window, including its
-  // trailing delimiter. Returning endOffset here would repeat this page forever.
   if (firstNewline === -1 || firstNewline === buffer.length - 1) {
     return { items: [], windowStart: start, nextOffset: start, reachedStart: false }
   }
@@ -163,10 +157,6 @@ interface JsonlChunk {
   reset?: 'compact' | 'truncated'
 }
 
-// ino === 0 (some SMB/FAT drivers) means identity is unknown, never "same file"; callers then
-// fall back to size + tail anchor checks. dev === 0 (Windows volumes without a serial) is ignored.
-// Because descriptors are not pinned between polls, inode reuse after replace is reported as
-// 'truncated' (content rewritten) rather than 'compact'.
 const isSameIdentity = (tracked: FileIdentity, st: BigIntStats): boolean => {
   if (tracked.ino === 0n || st.ino === 0n) return true
   if (tracked.ino !== st.ino) return false
@@ -221,8 +211,6 @@ export class TranscriptTailer {
     return withReadOnlyFd(this.file.realPath, (fd) => fstatSync(fd).size) ?? this.offset
   }
 
-  // file.stat rounds unsigned 64-bit ids (Windows NTFS ino > 2^53) to float64 while BigIntStats
-  // stores them signed; compare the first stat as unsigned float64 so the same inode matches.
   private matchesTrackedIdentity(st: BigIntStats): boolean {
     if (this.identity) return isSameIdentity(this.identity, st)
     if (this.initialIno === 0 || st.ino === 0n) return true
@@ -245,9 +233,6 @@ export class TranscriptTailer {
     return chunk.reset ? { items, reset: chunk.reset } : { items }
   }
 
-  // On Windows, name-based statSync (GetFileInformationByName on Win11 24H2+, or the directory
-  // query fallback) can report stale NTFS directory-entry size/mtime while a writer keeps its
-  // handle open, so always fstat a short-lived descriptor there.
   private readJsonlChunk(): JsonlChunk | null {
     if (process.platform !== 'win32') {
       const preOpenStat = statBig(this.file.realPath)
@@ -306,9 +291,6 @@ export class TranscriptTailer {
     return current.equals(this.anchor)
   }
 
-  // Re-reads the tail window from the already-open descriptor and commits state only when the
-  // window is complete. When start > 0 the window is >= READ_WINDOW_BYTES - ALIGN_SCAN_BYTES,
-  // so the anchor always comes from the buffer itself (start === 0 whenever buffer < 4 KiB).
   private resetFromFd(fd: number, reason: 'compact' | 'truncated'): JsonlChunk | null {
     const st = fstatSync(fd, { bigint: true })
     const size = Number(st.size)
@@ -374,7 +356,5 @@ export class TranscriptTailer {
     return fresh
   }
 
-  close(): void {
-    // Descriptors are opened and closed within each read; state is kept so polling can resume.
-  }
+  close(): void {}
 }

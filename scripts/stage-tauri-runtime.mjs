@@ -146,7 +146,7 @@ const cleanRuntimeDir = (repoRoot) => {
         else if (entry.isDirectory()) stack.push(child)
       }
     }
-    rmSync(runtimeReal, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }) // qa-lint-allow: RAW_RECURSIVE_DELETE -- guarded clean of <repo>/.tauri-staging/runtime only (uid!=0, no symlink ancestors, realpath strictly inside .tauri-staging, nested symlinks pre-unlinked)
+    rmSync(runtimeReal, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
   }
   mkdirSync(runtimeReal, { recursive: true })
   return runtimeReal
@@ -208,10 +208,7 @@ const resolvePtyPlatformDir = (repoRoot, target) => {
   const req = createRequire(ptyPkgJson)
   try {
     return dirname(realpathSync(req.resolve(`${name}/package.json`)))
-  } catch {
-    // @lydell/node-pty-<platform>-<arch> exports only "./lib/index.js", so resolving
-    // <name>/package.json throws ERR_PACKAGE_PATH_NOT_EXPORTED; scan the pnpm store instead.
-  }
+  } catch {}
   const wantedVersion = req('./package.json').optionalDependencies?.[name]
   const prefix = `@lydell+node-pty-${target.id}@`
   const shortName = `node-pty-${target.id}`
@@ -299,12 +296,6 @@ const stageStaticAssets = (repoRoot, runtimeDir, channel) => {
   )
 }
 
-// Voice model files land in `runtime/voice/sensevoice/` (pinned, SHA-256-verified; see
-// scripts/fetch-voice-model.mjs). On Windows the linked sherpa-onnx/onnxruntime DLLs are
-// staged flat into `.tauri-staging/voice-dlls/`; package-tauri.mjs maps them beside
-// agent-studio.exe for NSIS and the portable zip (Windows resolves DLLs from the exe
-// directory). Staging is skipped unless the cache exists; AGENT_STUDIO_REQUIRE_VOICE=1
-// turns a missing cache into a hard packaging error.
 const stageVoiceModel = (repoRoot, runtimeDir, target, env) => {
   const sensevoiceDir = join(repoRoot, '.voice-model', 'sensevoice')
   if (!existsSync(sensevoiceDir)) {
@@ -341,7 +332,6 @@ const stageBundledNode = (runtimeDir, target, env) => {
   const configured = env.AGENT_STUDIO_BUNDLE_NODE_BIN?.trim()
   const sourceBin = realpathSync(configured || process.execPath)
   const nodeVersion = probeNodeVersion(sourceBin)
-  // Official Windows archives put LICENSE next to node.exe, Unix archives use bin/node.
   const licenseSrc =
     target.platform === 'win32'
       ? join(dirname(sourceBin), 'LICENSE')

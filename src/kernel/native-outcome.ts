@@ -8,18 +8,12 @@ export interface NativeOutcome {
 }
 
 interface BrandOutcomes {
-  /** Explicit refusals, whatever the command. */
   rejected: RegExp[]
-  /** Explicit confirmations, by command name. */
   applied?: Record<string, RegExp>
-  /** Brand-specific picker cues, in addition to the generic picker screen. */
   pickers?: Record<string, RegExp>
-  /** Persistence the CLI reported, with a stable description. */
   side_effects?: Array<{ pattern: RegExp; effect: string }>
 }
 
-// Strings observed in the 0.9.0 study (v090-native/native-observations.md). Unknown CLIs only
-// report pickers or `sent`: matching another CLI's wording could invent an outcome.
 const OUTCOMES: Record<string, BrandOutcomes> = {
   claude: {
     rejected: [
@@ -55,22 +49,11 @@ const firstMatch = (lines: readonly string[], pattern: RegExp): string | null =>
 
 const SELECT_TITLE_RE = /^\s*(?:[│┃]\s*)?(?:Select|Choose)\b/i
 
-/**
- * A picker on screen, such as Codex's "Select Model and Effort" menu. The input analyzer treats
- * these as a local menu without raising an interaction, so the new lines are checked with the
- * same patterns: a confirm footer, or numbered cursor rows under a cancel hint or a title.
- */
 const isPickerScreen = (lines: readonly string[]): boolean =>
   lines.some((line) => PICKER_BLOCKER_RE.test(line)) ||
   (lines.some((line) => NUMBERED_CURSOR_RE.test(line)) &&
     lines.some((line) => ESC_TO_CANCEL_RE.test(line) || SELECT_TITLE_RE.test(line)))
 
-/**
- * Classifies a submitted command from explicit evidence only: lines that appeared after the
- * submission, and an interaction (picker or dialog) the kernel detected. An explicit refusal wins,
- * then a pending choice, then an explicit confirmation; without any of them the command is only
- * `sent`. Side effects are reported only when the CLI itself said so.
- */
 export const classifyNativeOutcome = (
   brand: string,
   command: string,

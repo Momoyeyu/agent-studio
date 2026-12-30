@@ -94,7 +94,6 @@ export const RecruitDialog = ({
   parentName: string | null
   presets: CommandPreset[]
   defaultPresetId: string
-  /** An existing node whose cached catalog may list verified effort values for the same CLI. */
   catalogNode?: Pick<AgentNode, 'task_id' | 'id'> | null
   onClose: () => void
   onSubmit: (input: RecruitSubmitInput) => Promise<void>

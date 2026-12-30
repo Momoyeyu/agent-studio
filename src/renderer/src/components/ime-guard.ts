@@ -10,11 +10,6 @@ export {
   isWithinImeCompositionGrace,
 } from '../../../ui/ime-guard.ts'
 
-/**
- * Capture-phase composition listeners on `target` (fires before bubble keydown handlers after
- * `compositionend`). Caller owns the lifetime: attach only while the overlay/editor is active and
- * invoke the returned cleanup on teardown.
- */
 export const attachCompositionEndListener = (
   target: EventTarget,
   tracker: ImeCompositionTracker

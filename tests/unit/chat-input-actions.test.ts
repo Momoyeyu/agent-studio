@@ -72,8 +72,6 @@ const harness = vi.hoisted(() => ({
 }))
 
 vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
-// Enter/Escape key routing lives in rich-composer-handlers (covered by chat-mention-keyboard.test.ts);
-// this harness only needs the composer's send callback.
 vi.mock('../../src/renderer/src/components/chat/ChatComposerEditor.tsx', () => ({
   ChatComposerEditor: ({ onSend }: { onSend: () => void }) => {
     harness.composerSend.mockImplementation(onSend)

@@ -1,12 +1,6 @@
-// Safe escape sequence that clears leaked interactive TUI modes (synchronized output,
-// alternate screen, mouse tracking, focus reporting, bracketed paste, cursor keys/origin,
-// hidden cursor, scroll margins, Kitty keyboard protocol, modifyOtherKeys, Win32 input mode,
-// and SGR attributes) without erasing scrollback.
 export const TERMINAL_MODE_RESET =
   '\u001b[?2026l\u001b[?1049l\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?1016l\u001b[?1004l\u001b[?2004l\u001b[?1l\u001b[?6l\u001b[?7h\u001b[?25h\u001b[r\u001b[<u\u001b[=0;1u\u001b[>4m\u001b[?9001l\u001b[0m'
 
-// Full clean-screen reset emitted whenever a fresh PTY session starts on a node (e.g. CLI switch
-// or restart), aligning the live renderer viewport with the brand-new headless terminal at (1, 1).
 export const TERMINAL_SESSION_RESET = `${TERMINAL_MODE_RESET}\u001b[2J\u001b[3J\u001b[H`
 
 const ESC = '\u001b'
@@ -17,8 +11,6 @@ const BS = '\u0008'
 const DEL = '\u007f'
 const ST_PATTERN = `${ESC}\\\\`
 
-// Full ECMA-48 CSI sequence, including ':' sub-parameters (Kitty CSI u alternate keys / event
-// types such as `\x1b[98:66;6u` and `\x1b[13;1:3u`) that `[0-9;?]*` patterns fail to match.
 export const TERMINAL_CSI_SEQ_RE = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, 'gu')
 
 const OSC_SEQ_RE = new RegExp(`${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ST_PATTERN})`, 'gu')
@@ -31,34 +23,30 @@ const MODIFIED_NEWLINE_LEGACY_RE = new RegExp(`^(?:${LF}|${ESC}${CR}|${ESC}${LF}
 const BACKSPACE_LEGACY_RE = new RegExp(`^[${BS}${DEL}]+$`, 'u')
 
 const PROTOCOL_REPLY_TOKEN = [
-  `${ESC}\\[[IO]`, // Focus in/out
-  `${ESC}\\[\\d+;\\d+(?:;\\d+)?R`, // Cursor position report (CPR)
-  `${ESC}\\[[?>=][\\d;]*c`, // Primary / secondary / tertiary device attributes (DA1/DA2/DA3)
-  `${ESC}\\[\\??\\d+;\\d+\\$y`, // DECRPM / mode report
-  `${ESC}\\[\\?\\d*u`, // Kitty keyboard protocol query reply
-  `${ESC}P>\\|[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`, // XTVERSION
-  `${ESC}P\\d\\$r[^${ESC}]*${ST_PATTERN}`, // DECRQSS reply
-  `${ESC}\\]\\d+;[^${BEL}${ESC}]*(?:${BEL}|${ST_PATTERN})`, // OSC color / palette / clipboard replies
-  `${ESC}\\[(?:4|8|9|10|11|14|15|16|18|19|20|21);[\\d;]*t`, // XTWINOPS reports
-  `${ESC}_G[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`, // Kitty graphics APC reply
-  `${ESC}\\[<\\d+;\\d+;\\d+[Mm]`, // SGR mouse
-  `${ESC}\\[M[\\s\\S]{3}`, // X10 mouse
+  `${ESC}\\[[IO]`,
+  `${ESC}\\[\\d+;\\d+(?:;\\d+)?R`,
+  `${ESC}\\[[?>=][\\d;]*c`,
+  `${ESC}\\[\\??\\d+;\\d+\\$y`,
+  `${ESC}\\[\\?\\d*u`,
+  `${ESC}P>\\|[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`,
+  `${ESC}P\\d\\$r[^${ESC}]*${ST_PATTERN}`,
+  `${ESC}\\]\\d+;[^${BEL}${ESC}]*(?:${BEL}|${ST_PATTERN})`,
+  `${ESC}\\[(?:4|8|9|10|11|14|15|16|18|19|20|21);[\\d;]*t`,
+  `${ESC}_G[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`,
+  `${ESC}\\[<\\d+;\\d+;\\d+[Mm]`,
+  `${ESC}\\[M[\\s\\S]{3}`,
 ].join('|')
 const PROTOCOL_REPLY_RE = new RegExp(`^(?:${PROTOCOL_REPLY_TOKEN})+$`, 'u')
 
 export const isTerminalProtocolReply = (data: string): boolean =>
   data.length > 0 && PROTOCOL_REPLY_RE.test(data)
 
-// Identity / keyboard / cursor-position queries answered authoritatively by the kernel's
-// per-PTY headless terminal (even for background or mid-hydration nodes). Renderer xterm
-// instances must NOT forward duplicate replies for these; OSC color/palette queries stay
-// with the renderer so CLIs see the live UI theme.
 const KERNEL_REPLY_TOKEN = [
-  `${ESC}\\[[?>=][\\d;]*c`, // DA1 / DA2 / DA3
-  `${ESC}\\[\\?\\d+u`, // Kitty keyboard flags query reply
-  `${ESC}P>\\|[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`, // XTVERSION
-  `${ESC}\\[\\d+;\\d+R`, // CPR (legacy modified-F3 excluded below)
-  `${ESC}\\[\\?\\d+;\\d+(?:;\\d+)?R`, // DECXCPR (row;col[;page])
+  `${ESC}\\[[?>=][\\d;]*c`,
+  `${ESC}\\[\\?\\d+u`,
+  `${ESC}P>\\|[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`,
+  `${ESC}\\[\\d+;\\d+R`,
+  `${ESC}\\[\\?\\d+;\\d+(?:;\\d+)?R`,
 ].join('|')
 const KERNEL_REPLY_RE = new RegExp(`^(?:${KERNEL_REPLY_TOKEN})+$`, 'u')
 const CPR_ONLY_RE = new RegExp(`^(?:${ESC}\\[\\d+;\\d+R)+$`, 'u')
@@ -145,7 +133,6 @@ const parseKeySeqList = (data: string): ParsedKeySeq[] | null => {
   return parsed.length > 0 ? parsed : null
 }
 
-// Kitty modifier param is 1 + bitmask; ignore CapsLock (64) and NumLock (128).
 const effectiveMods = (mods: number): number => (mods - 1) & ~(64 | 128)
 
 export const isKittyKeyReleaseSeq = (data: string): boolean => {
@@ -169,10 +156,8 @@ export const isCtrlNSeq = (data: string): boolean => matchesCtrlKey(data, '\u000
 
 export const isCtrlSSeq = (data: string): boolean => matchesCtrlKey(data, '\u0013', 115)
 
-// Matches Kitty CSI-u (`\x1b[13;5u`) and modifyOtherKeys (`\x1b[27;5;13~`) Ctrl+Enter.
 export const isCtrlEnterSeq = (data: string): boolean => matchesCtrlKey(data, '', 13)
 
-// Rapid Ctrl+X Ctrl+S / Ctrl+X Enter may arrive coalesced in one chunk (e.g. `\x18\x13`).
 export const isCtrlXSubmitSeq = (data: string): boolean => {
   if (!data) return false
   if (!data.startsWith(ESC)) {
@@ -277,8 +262,6 @@ export const isForwardDeleteSeq = (data: string): boolean => {
 
 const META_BACKSPACE_RE = new RegExp(`^(?:${ESC}[${BS}${DEL}])+$`, 'u')
 
-// Word/line deletes (macOS Option+Backspace sends ESC DEL; Kitty adds a modifier param) remove an
-// unknown span, so draft tracking must re-sync against the rendered composer rather than counting.
 export const isWordDeleteSeq = (data: string): boolean => {
   if (!data) return false
   if (META_BACKSPACE_RE.test(data)) return true

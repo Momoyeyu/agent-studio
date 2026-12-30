@@ -138,8 +138,6 @@ export class WakeDelivery {
     return this.liveOwner(nodeId) === target.owner ? { ok: true } : STOPPED
   }
 
-  // A live node still `starting` can fail the recovery readiness wait for reasons `submitPrompt`
-  // owns: the user typed in the PTY, or an unsent draft hides the CLI's prompt_ready rule.
   private shouldDeferToSubmit(nodeId: string, reason: string): boolean {
     if (!this.liveOwner(nodeId)) return false
     if (reason === 'user_input') return true
@@ -195,8 +193,6 @@ export class WakeDelivery {
   async deliverMessage(input: DeliverMessageInput): Promise<MessageDeliveryResult> {
     const { target, messageId, payload, fromNode, kind, interrupt, autoStart } = input
     const { db, pty } = this.deps
-    // Direct human prompts lack owned-submit proof at write time; they stay `unconfirmed` until the
-    // harness session log shows the turn (see user-message-reconcile.ts).
     const isUserPrompt = fromNode === null && kind === 'user'
     const fail = (reason: string): void => {
       db.setMessageDelivery(messageId, 'failed', reason)
@@ -217,16 +213,12 @@ export class WakeDelivery {
     const owner = this.liveOwner(target.id)
     if (waking || !owner || owner.status === 'starting') {
       if (!waking && !owner && autoStart === false) {
-        // `studio interrupt -m` never auto-starts a stopped/sleeping node; a pending row would
-        // linger undelivered in the inbox and block auto-sleep after a manual start.
         if (interrupt) {
           fail('node_not_running')
           return result('failed', 'node_not_running', 'not_running')
         }
         return result('queued', 'node_not_running')
       }
-      // Terminal typing and chat messages (human or agent) must never start a session_issue node
-      // or clear its issue; only explicit recovery actions (startNode / restartNode / fresh session) may.
       const receipt = await this.acquireTarget(target.id, { allowSessionIssue: false })
       const woke = this.checkTarget(target.id, receipt)
       if (!woke.ok && !this.shouldDeferToSubmit(target.id, woke.reason)) {
@@ -241,7 +233,6 @@ export class WakeDelivery {
       const direct = fromNode === null && kind !== 'system'
       const delivery = await pty.submitPrompt(target.id, payload, {
         direct,
-        // A TUI digesting a long agent paste can swallow the first Enter; retry only on proof.
         verifySubmit: direct || interrupt ? undefined : 'owned',
         interrupt: interrupt === true,
         onDelivered: () => {
@@ -271,7 +262,6 @@ export class WakeDelivery {
       if (isUserPrompt && (delivery === 'delivered' || stillBusy)) {
         db.setMessageDelivery(messageId, 'unconfirmed', stillBusy ? 'still_busy' : null)
       } else if (delivery === 'delivered' || stillBusy) {
-        // Agent sends passed owned-submit verification or, on still_busy, reached the CLI's queue.
         db.setMessageDelivery(messageId, 'delivered')
       }
       const interruptOutcome = interrupt ? toInterruptOutcome(delivery, outcome) : undefined
@@ -373,7 +363,6 @@ export class WakeDelivery {
     try {
       await pty.start(node.id)
     } catch (error) {
-      // Pre-spawn rejections (e.g. cli_not_installed) leave no live process; don't strand `starting`.
       if (!pty.isLive(node.id) && db.getNode(node.id)?.status === 'starting') {
         db.updateNode(node.id, { status: previousStatus })
         this.deps.emitNodes(node.task_id)

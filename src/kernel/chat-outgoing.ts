@@ -14,8 +14,6 @@ interface SentMessageRow {
 const MAX_OUTGOING_LOOKUP_ATTEMPTS = 16
 const NODE_ID = /^n-[a-f0-9]+$/i
 
-// Transcript tool_use is written right before `studio send/report` hits the kernel,
-// so match against the messages table on subsequent polls for exact body and delivery state.
 export class OutgoingDeliveryTracker {
   private readonly claimedMessageIds = new Set<string>()
   private readonly unresolved = new Map<

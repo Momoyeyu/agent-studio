@@ -149,7 +149,6 @@ describe('Codex session capture', () => {
       expect(handle.boundFile).toBe(latest)
       expect(emitted).toEqual([])
 
-      // Subagent rollout spawned by the same process must never steal session_id.
       writeRollout(
         subagentThread,
         subagentThread,
@@ -159,7 +158,6 @@ describe('Codex session capture', () => {
       expect(handle.flushNow()).toBe(threadA)
       expect(emitted).toEqual([])
 
-      // Partial first line (still being written) waits rather than guessing a rollout UUID.
       const partialFile = join(
         sessionsDir,
         `rollout-2026-12-10T10-01-00-${forkThread}_${clearRollout}.jsonl`
@@ -180,7 +178,6 @@ describe('Codex session capture', () => {
       touchAt(partialFile, startedAt + 700)
       expect(handle.flushNow()).toBe(forkThread)
 
-      // /clear creates a new thread with a different rollout UUID.
       writeRollout(clearThread, clearRollout, {}, startedAt + 2000)
       expect(handle.flushNow()).toBe(clearThread)
       expect(emitted).toEqual([forkThread, clearThread])
@@ -259,7 +256,6 @@ describe('Codex session capture', () => {
 
     const header = buildHeader(threadId, workspace)
     expect(Buffer.byteLength(header)).toBeGreaterThan(21_000)
-    // id and cwd sit past the old 8 KiB window.
     expect(header.slice(0, 8192)).not.toContain(threadId)
     expect(header.slice(0, 8192)).not.toContain(workspace)
 
@@ -286,7 +282,6 @@ describe('Codex session capture', () => {
       writeFileSync(targetFile, header.slice(0, splitAt))
       touchAt(targetFile, startedAt + 200)
 
-      // Mid-write without a trailing newline: report pending and keep polling.
       const partial = readFirstJsonLine(targetFile)
       expect(partial.pending).toBe(true)
       expect(partial.value).toBeNull()
@@ -384,7 +379,6 @@ describe('Gemini session capture', () => {
         `${JSON.stringify({ sessionId: subagentId, kind: 'subagent', projectHash })}\n`
       )
       touchAt(subFile, startedAt + 200)
-      // A chat file from a different project/worktree hash (without cwd) must never be adopted.
       const foreignDir = join(geminiHome, 'tmp', 'f'.repeat(64), 'chats')
       mkdirSync(foreignDir, { recursive: true })
       const foreignFile = join(foreignDir, 'session-1765000075000-99999999.jsonl')
@@ -509,7 +503,6 @@ describe('Qwen session capture', () => {
       expect(handle.flushNow()).toBe(idA)
       expect(emitted).toEqual([])
 
-      // Another cwd's registry + a ledger sidecar must be ignored.
       const foreignRegistry = join(registryDir, '55555.json')
       writeFileSync(
         foreignRegistry,
@@ -521,7 +514,6 @@ describe('Qwen session capture', () => {
       expect(handle.flushNow()).toBe(idA)
       expect(emitted).toEqual([])
 
-      // /clear patches sessions/<pid>.json in place and creates projects/<id>/chats/<uuid>.jsonl.
       writeFileSync(
         ownRegistry,
         JSON.stringify({ schemaVersion: 1, pid: 43210, sessionId: idClear, cwd: workspace })
@@ -683,7 +675,6 @@ describe('Kimi session capture', () => {
 
     try {
       expect(handle.flushNow()).toBe(idA)
-      // /clear writes a new state.json and appends to session_index.jsonl
       const newDir = join(kimiHome, 'sessions', 'ws-hash', idNew)
       mkdirSync(join(newDir, 'agents', 'main'), { recursive: true })
       writeFileSync(join(newDir, 'state.json'), JSON.stringify({ id: idNew, cwd: workspace }))
@@ -777,7 +768,6 @@ describe('OpenCode session capture', () => {
       handle.stop()
     }
 
-    // Explicit OPENCODE_DB override (custom filename)
     const customDbPath = join(fakeHome, 'custom-oc.sqlite')
     const customDb = createOpenCodeDb(customDbPath)
     customDb
@@ -818,12 +808,10 @@ describe('agy stdout banners vs chat quotes', () => {
     })
 
     try {
-      // Model chat output quoting another node's resume command mid-line must NOT hijack session_id.
       stdout = `I saw another agent run agy --conversation=${quotedId} in the logs.\n> `
       expect(handle.flushNow()).toBe(boundId)
       expect(emitted).toEqual([])
 
-      // Official agy 1.5.18 exit banner.
       stdout += `\nResume with -c (or command below):\nagy --conversation=${exitId}\n`
       expect(handle.flushNow()).toBe(exitId)
       expect(emitted).toEqual([exitId])
@@ -855,11 +843,9 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
       writeFileSync(dbFile, `conv-${id}`)
       touchAt(dbFile, startedAt - 60_000)
     }
-    // Only the most recent conversation for this cwd is recorded in the cache.
     writeFileSync(lastConvFile, JSON.stringify({ [workspace]: uuid3d }))
     touchAt(lastConvFile, startedAt - 60_000)
 
-    // Simulate both long-running nodes AND freshly restarted nodes (hasCapturedSessionSinceStart=false).
     const peers: Record<'pdf' | 'ppt' | '3d', SessionPeerState> = {
       pdf: {
         nodeId: 'n-pdf',
@@ -929,12 +915,10 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
     })
 
     try {
-      // pdf actively writes to its own DB (normal turn) -> nobody changes session.
       touchAt(join(agyRoot, 'conversations', `${uuidPdf}.db`), startedAt + 500)
       for (const h of handles) h.flushNow()
       expect(emitted).toEqual({ pdf: [], ppt: [], '3d': [] })
 
-      // pdf runs /clear: agy updates last_conversations.json[cwd] and creates conversations/<uuidPdfNew>.db
       peers.pdf!.lastSessionSignalAt = Date.now()
       const switchAt = Date.now()
       writeFileSync(lastConvFile, JSON.stringify({ [workspace]: uuidPdfNew }))
@@ -943,7 +927,6 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
       writeFileSync(newDb, `conv-${uuidPdfNew}`)
       touchAt(newDb, switchAt + 100)
 
-      // Poll in adversarial order: ppt and 3d see the shared cache/new DB BEFORE pdf does.
       handles[1]!.flushNow()
       handles[2]!.flushNow()
       expect(peers.ppt!.boundSessionId).toBe(uuidPpt)
@@ -955,7 +938,6 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
       expect(peers.pdf!.boundSessionId).toBe(uuidPdfNew)
       expect(emitted.pdf).toEqual([uuidPdfNew])
 
-      // Subsequent writes to pdf's new conversation DB still don't disturb ppt or 3d.
       touchAt(newDb, switchAt + 2000)
       handles[1]!.flushNow()
       handles[2]!.flushNow()

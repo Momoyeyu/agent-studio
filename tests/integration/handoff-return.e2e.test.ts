@@ -73,7 +73,6 @@ const makeDir = (prefix: string): string => {
   return dir
 }
 
-// A Studio node running this suite exports its own live endpoint; never let a test reach it.
 const INHERITED_NODE_ENV = [
   'AGENT_STUDIO_URL',
   'AGENT_STUDIO_TOKEN',
@@ -98,10 +97,6 @@ interface Sandbox {
 
 let sandbox: Sandbox
 
-/**
- * Real presets must be returnable: interpreter commands never pin a session id, so the fake Claude
- * runs behind an executable wrapper that forwards the kernel's `--session-id`/`--resume` args.
- */
 const createSandbox = (): Sandbox => {
   const home = makeDir('studio-return-home-')
   const configDir = makeDir('studio-return-claude-')
@@ -137,7 +132,6 @@ const bootKernel = async (options: { autoRestore?: boolean } = {}): Promise<Kern
     args: [],
     env: presetEnv(),
   })
-  // A successor that is still starting keeps its handoff prompt queued.
   kernel.service.upsertPreset({
     id: 'fake-claude-slow',
     base_preset_id: 'claude',
@@ -178,7 +172,6 @@ class RpcFailure extends Error {
   }
 }
 
-/** Desktop calls go through the real control server with the master token. */
 const rpc = async <T>(kernel: Kernel, method: string, body: Record<string, unknown>) => {
   const res = await fetch(`${kernel.server.url}/rpc/${method}`, {
     method: 'POST',
@@ -190,7 +183,6 @@ const rpc = async <T>(kernel: Kernel, method: string, body: Record<string, unkno
   return payload.data as T
 }
 
-/** Resolves to the return error reason, `resolved`, or the raw message of a foreign error. */
 const outcomeOf = async (promise: Promise<unknown>): Promise<string> => {
   try {
     await promise
@@ -201,7 +193,6 @@ const outcomeOf = async (promise: Promise<unknown>): Promise<string> => {
   }
 }
 
-/** Agent-side commands run the real `studio` CLI with the node's own bearer token. */
 const runStudio = async (kernel: Kernel, nodeId: string, args: string[]) => {
   const token = kernel.db.getNodeAuthToken(nodeId) ?? 'missing-token'
   return execFileAsync(process.execPath, [studioCliPath, ...args], {
@@ -243,7 +234,6 @@ const waitIdle = (kernel: Kernel, nodeId: string, label: string) =>
     return node?.status === 'idle' && kernel.pty.isLive(nodeId)
   }, `${label} idle`)
 
-/** Waits until the live CLI reports a session and the kernel bound the same id. */
 const waitSession = async (kernel: Kernel, node: AgentNode, label: string): Promise<string> => {
   let session = ''
   await waitFor(() => {
@@ -285,7 +275,6 @@ const createTeam = async (kernel: Kernel, name = 'return-e2e'): Promise<Team> =>
   return { task, root }
 }
 
-/** Desktop "switch with handoff" to a new model: a linked destination with a fresh session. */
 const desktopHandoff = async (
   kernel: Kernel,
   team: Team,
@@ -303,13 +292,10 @@ const desktopHandoff = async (
 
 interface Chain {
   team: Team
-  /** Session ids by step, oldest first. */
   sessions: string[]
-  /** Segment ids by step, oldest first. */
   segmentIds: string[]
 }
 
-/** Launch on model-a, then hand off once per extra model; every step binds its own session. */
 const seedChain = async (kernel: Kernel, models: string[]): Promise<Chain> => {
   const team = await createTeam(kernel)
   const sessions = [await waitSession(kernel, team.root, 'launch')]
@@ -340,7 +326,6 @@ const history = (kernel: Kernel, team: Team, body: Record<string, unknown> = {})
     ...body,
   })
 
-/** Snapshot of everything a failed or rejected return must leave untouched. */
 const stateOf = (kernel: Kernel, nodeId: string) => {
   const node = nodeOf(kernel, nodeId)
   const segments = segmentsOf(kernel, nodeId)
@@ -392,7 +377,6 @@ const anyTranscriptMentions = (needle: string) => {
   )
 }
 
-/** Absence needs a window: polls for `ms` and fails as soon as the condition shows up. */
 const expectNeverDuring = async (predicate: () => boolean, ms: number, label: string) => {
   const deadline = Date.now() + ms
   while (Date.now() < deadline) {
@@ -401,7 +385,6 @@ const expectNeverDuring = async (predicate: () => boolean, ms: number, label: st
   }
 }
 
-/** Agent-side RPC with the node's own bearer token (the `studio` CLI transport). */
 const agentRpc = async <T>(
   kernel: Kernel,
   nodeId: string,
@@ -421,7 +404,6 @@ const agentRpc = async <T>(
   return payload.data as T
 }
 
-/** Follows `chat.history` cursors from a first page back to the start of the timeline. */
 const pageBack = async (kernel: Kernel, nodeId: string, first: ChatHistoryPage) => {
   const items = [...first.items]
   let { oldest_seq: oldest, has_more: more } = first
@@ -444,7 +426,6 @@ const subscribedTimeline = async (kernel: Kernel, nodeId: string) => {
   return { segments: result.segments, items: await pageBack(kernel, nodeId, result.page) }
 }
 
-/** The subscribed (in-memory) timeline, newest page first, without re-subscribing. */
 const liveTimeline = async (kernel: Kernel, nodeId: string) =>
   pageBack(
     kernel,
@@ -452,7 +433,6 @@ const liveTimeline = async (kernel: Kernel, nodeId: string) =>
     await rpc<ChatHistoryPage>(kernel, 'chat.history', { node_id: nodeId, limit: 200 })
   )
 
-// The fake CLI wrapper is a POSIX shell script; Windows covers these paths through tests/unit.
 describe.skipIf(process.platform === 'win32')(
   'handoff history and one-step return on real SQLite, PTYs and the studio CLI',
   () => {
@@ -515,7 +495,6 @@ describe.skipIf(process.platform === 'win32')(
         expect(second.next_before_seq).toBeNull()
         expect(second).not.toHaveProperty('return_eligibility')
 
-        // Agents page their own history with their own token and can never return.
         const own = await agentRpc<SessionHistoryPage>(
           kernel,
           team.root.id,
@@ -528,7 +507,6 @@ describe.skipIf(process.platform === 'win32')(
           await outcomeOf(agentRpc(kernel, team.root.id, 'node.returnHandoff', { segment_id: d }))
         ).toContain('desktop/master permissions')
 
-        // The node is stopped after the restart; the return still resumes C for real.
         const result = await returnHandoff(kernel, team, d)
         expect(result.node.session_id).toBe(sessions[2])
         await waitFor(
@@ -583,7 +561,6 @@ describe.skipIf(process.platform === 'win32')(
           return_status: 'returned',
           returned_segment_id: result.segment.id,
         })
-        // The resumed session keeps writing to C's own transcript; D's stays as it was.
         await say(kernel, root, 'c-after-return')
         expect(transcriptRecords(cSession ?? '').some((r) => r.event === 'resumed-in-place')).toBe(
           true
@@ -650,7 +627,6 @@ describe.skipIf(process.platform === 'win32')(
         expect(isPidAlive(cPid)).toBe(false)
         const output = kernel.pty.getHistory(nodeOf(kernel, rootId))
         expect(countOf(output, `RESUME_ARG[root]=${sessions[1]}`)).toBe(1)
-        // Neither the older destination nor the return segment can be returned from.
         expect(await outcomeOf(returnHandoff(kernel, team, b))).toBe('not_latest')
         expect(await outcomeOf(returnHandoff(kernel, team, c))).toBe('already_returned')
       },
@@ -710,7 +686,6 @@ describe.skipIf(process.platform === 'win32')(
           restart: false,
         })
 
-        // With every blocker cleared, the same click returns.
         const result = await returnHandoff(kernel, team, dSegment)
         expect(result.node.session_id).toBe(pSession)
         expect(kernel.pty.isLive(peer.id)).toBe(false)
@@ -725,7 +700,6 @@ describe.skipIf(process.platform === 'win32')(
         const { team, sessions, segmentIds } = await seedChain(kernel, ['model-b', 'model-c'])
         const [a, b, c] = segmentIds as [string, string, string]
         await shutdownKernel(kernel)
-        // 0.8.12 wrote the same segment rows without a link table.
         const legacy = new DatabaseSync(sandbox.dbPath)
         legacy.exec('DROP TABLE node_handoff_links')
         legacy.close()
@@ -772,7 +746,6 @@ describe.skipIf(process.platform === 'win32')(
         expect(sources.transcripts).toEqual([realpathSync(transcriptOf(sessions[2] ?? '') ?? '')])
         expect(linkCount()).toBe(0)
 
-        // The first handoff after the upgrade links to the legacy predecessor and can return.
         await desktopHandoff(kernel, team, 'model-d')
         await waitFor(
           () => (kernel.db.getNode(team.root.id)?.session_id ?? '') !== sessions[2],
@@ -799,7 +772,6 @@ describe.skipIf(process.platform === 'win32')(
         const team = await createTeam(kernel)
         const rootId = team.root.id
         const pSession = await waitSession(kernel, team.root, 'launch')
-        // The successor keeps starting, so its handoff prompt is still queued at the return.
         const handoff = await desktopHandoff(kernel, team, 'model-d', {
           preset_id: 'fake-claude-slow',
         })
@@ -823,7 +795,6 @@ describe.skipIf(process.platform === 'win32')(
 
         await shutdownKernel(kernel)
         kernel = await bootKernel({ autoRestore: true })
-        // A queued prompt would force a restore and redelivery; without one the idle node sleeps.
         await waitFor(
           () => kernel.db.getRecoveryEntry(rootId)?.state === 'dormant',
           'dormant recovery',
@@ -854,8 +825,6 @@ describe.skipIf(process.platform === 'win32')(
         const [, dSegment] = segmentIds as [string, string]
         const rootId = team.root.id
 
-        // Make D take about a second to stop, so the agent's handoff deterministically holds the
-        // switch lock while the desktop return arrives (an instant exit lets either one finish first).
         const slowStop = join(sandbox.home, 'slow-stop.cjs')
         writeFileSync(
           slowStop,
@@ -880,7 +849,6 @@ describe.skipIf(process.platform === 'win32')(
         expect(nodeOf(kernel, rootId).session_id).toBe(dSession)
         expect(segmentsOf(kernel, rootId).at(-1)?.id).toBe(dSegment)
 
-        // The agent's handoff holds the switch lock: the desktop return is refused untouched.
         const agentHandoff = runStudio(kernel, rootId, [
           'handoff',
           '--model',
@@ -911,7 +879,6 @@ describe.skipIf(process.platform === 'win32')(
           return_status: null,
         })
 
-        // The desktop return holds the lock: the agent's next handoff is refused cleanly.
         const resumesBefore = countOf(
           kernel.pty.getHistory(nodeOf(kernel, rootId)),
           `RESUME_ARG[root]=${dSession}`

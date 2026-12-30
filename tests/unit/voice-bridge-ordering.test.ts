@@ -38,9 +38,6 @@ const mountController = (options: HostOrderedVoiceOptions = {}) => {
   return { ...fake, controller, inserted, partials, phases, toast }
 }
 
-// Retro 3151ea05 (voice-rust): the host emits state events BEFORE its command promise settles.
-// These probes snapshot controller state at the exact moment each command settles, so a
-// promise-first (or event-free) bridge fake fails them immediately.
 describe('host emit-then-settle ordering contract (src-tauri/src/voice.rs)', () => {
   it('voiceStart() resolves only after the controller has processed Recording', async () => {
     const h = mountController()
@@ -140,7 +137,6 @@ describe('host emit-then-settle ordering contract (src-tauri/src/voice.rs)', () 
 
     expect(statuses(eventsAtReject)).toEqual(['recording', 'recording', 'transcribing', 'idle'])
     expect(eventsAtReject.at(-1)?.error).toEqual(deviceError)
-    // The controller still owns the stop error: the earlier Idle{error} did not reset or toast.
     expect(phaseAtReject).toBe('transcribing')
     expect(h.toast.error).toHaveBeenCalledTimes(1)
     expect(h.toast.error).toHaveBeenCalledWith('未检测到可用的麦克风')

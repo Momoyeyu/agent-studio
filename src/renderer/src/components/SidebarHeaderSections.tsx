@@ -11,7 +11,6 @@ import { TaskSwitcher, type TaskSwitcherProps } from './TaskSwitcher.tsx'
 
 const IS_MAC = api.platform === 'darwin'
 
-// Renders nothing on stable builds so the titlebar DOM and layout stay identical.
 export const HeaderBetaBadge = () => {
   if (!shouldShowBetaBadge()) return null
   return (

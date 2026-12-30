@@ -42,7 +42,6 @@ const CATEGORY_ICONS: Record<ChatToolCategory, ChatToolIconName> = {
 }
 
 const CATEGORY_BY_NAME = new Map<string, ChatToolCategory>([
-  // Shell / command execution across Claude, Codex, Gemini, Kimi, Agy, OpenCode.
   ['bash', 'command'],
   ['bash_output', 'command'],
   ['shell', 'command'],
@@ -56,14 +55,12 @@ const CATEGORY_BY_NAME = new Map<string, ChatToolCategory>([
   ['run_terminal_cmd', 'command'],
   ['kill_shell', 'command'],
   ['killshell', 'command'],
-  // File reads.
   ['read', 'read'],
   ['read_file', 'read'],
   ['read_many_files', 'read'],
   ['view_file', 'read'],
   ['open_file', 'read'],
   ['notebookread', 'read'],
-  // Search.
   ['grep', 'search'],
   ['glob', 'search'],
   ['grep_search', 'search'],
@@ -73,13 +70,11 @@ const CATEGORY_BY_NAME = new Map<string, ChatToolCategory>([
   ['search_file_content', 'search'],
   ['codebase_search', 'search'],
   ['find', 'search'],
-  // Directory listing.
   ['ls', 'list'],
   ['list', 'list'],
   ['list_dir', 'list'],
   ['list_directory', 'list'],
   ['list_files', 'list'],
-  // File edits & writes.
   ['edit', 'edit'],
   ['multiedit', 'edit'],
   ['write', 'edit'],
@@ -97,7 +92,6 @@ const CATEGORY_BY_NAME = new Map<string, ChatToolCategory>([
   ['patch', 'edit'],
   ['diff', 'edit'],
   ['notebookedit', 'edit'],
-  // Web.
   ['webfetch', 'web'],
   ['web_fetch', 'web'],
   ['websearch', 'web'],
@@ -106,12 +100,10 @@ const CATEGORY_BY_NAME = new Map<string, ChatToolCategory>([
   ['google_web_search', 'web'],
   ['search_web', 'web'],
   ['read_url_content', 'web'],
-  // Sub-agents.
   ['task', 'agent'],
   ['agent', 'agent'],
   ['subagent', 'agent'],
   ['spawn_agent', 'agent'],
-  // Plans / todos.
   ['todowrite', 'todo'],
   ['todo_write', 'todo'],
   ['todoread', 'todo'],
@@ -133,7 +125,6 @@ export const classifyChatTool = (name: string | null | undefined): ChatToolCateg
 export const chatToolIcon = (name: string | null | undefined): ChatToolIconName =>
   CATEGORY_ICONS[classifyChatTool(name)]
 
-/** Shared category glyph when every call agrees; generic wrench for mixed or empty runs. */
 export const chatToolRunIcon = (tools: readonly ChatToolCallInfo[]): ChatToolIconName => {
   let shared: ChatToolCategory | null = null
   for (const tool of tools) {
@@ -160,7 +151,6 @@ const VERBS: Record<ChatToolCategory, string> = {
 export const chatToolVerb = (name: string | null | undefined): string =>
   VERBS[classifyChatTool(name)]
 
-/** Kernel summaries read `"<name> <target>"`; strip the echoed tool name for display. */
 export const chatToolTarget = (tool: ChatToolCallInfo): string => {
   const summary = tool.summary.trim()
   const name = tool.name.trim()
@@ -191,7 +181,6 @@ export interface ChatToolRunClause {
   count: number
 }
 
-/** Count categories in first-use order so the header follows the work, not count ranking. */
 export const chatToolRunClauses = (tools: readonly ChatToolCallInfo[]): ChatToolRunClause[] => {
   const counts = new Map<ChatToolCategory, number>()
   for (const tool of tools) {
@@ -206,7 +195,6 @@ const singleToolSentence = (tool: ChatToolCallInfo, live: boolean): string => {
   const target = chatToolTarget(tool)
   const lead = live ? '正在' : ''
   if (!target) return `${lead}${CLAUSE_COPY[category](1)}`
-  // Settled lone shell commands read best as the command itself (Codex / Orca convention).
   if (category === 'command' && !live) return target
   return `${lead}${VERBS[category]} ${target}`
 }
@@ -248,7 +236,6 @@ export const summarizeToolRun = (
     if (item.tool.status === 'running') runningTool = item.tool
     if (item.tool.status === 'error') failedTool = item.tool
   }
-  // A `running` tool in a settled turn was interrupted before its result landed: never spin forever.
   const running = options.live === true && runningTool !== undefined
   const live = options.live === true && tools.length > 0
   const failed = Boolean(failedTool)

@@ -20,7 +20,6 @@ const CodeCopyButton = ({ code }: { code: string }) => {
 interface InlineContentProps {
   nodes: MarkdownInline[]
   onOpenLink: (url: string) => void
-  /** Image paths extracted from the same message body, used for chip bounds and thumbnails. */
   images?: readonly string[]
 }
 

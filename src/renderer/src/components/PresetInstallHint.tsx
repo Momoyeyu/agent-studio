@@ -7,7 +7,6 @@ import { refreshPresets, usePresetRefresh } from '../store-presets.ts'
 
 export const CLI_INSTALL_TOAST_DURATION_MS = 10000
 
-/** Monospace install command / URL with a one-click copy button; phrasing content only (safe in `<p>`). */
 export const InstallHintCopyRow = ({ hint, className }: { hint: string; className?: string }) => {
   const { copied, copy } = useCopy()
   return (
@@ -30,7 +29,6 @@ export const InstallHintCopyRow = ({ hint, className }: { hint: string; classNam
   )
 }
 
-/** One-line notice under a picker when the current preset is hidden because it is uninstalled. */
 export const PresetUnavailableNotice = ({
   message,
   onOpenPresetSettings,
@@ -61,7 +59,6 @@ export const PresetUnavailableNotice = ({
   </div>
 )
 
-/** Uses `aria-disabled` while probing so keyboard focus is not stranded inside dialogs. */
 export const PresetRefreshButton = ({
   refreshing,
   onRefresh,
@@ -86,7 +83,6 @@ export const PresetRefreshButton = ({
   </IconButton>
 )
 
-/** Manual refresh state + toast feedback when the probe RPC itself fails. */
 export const useForceRefreshPresets = () => {
   const toast = useToast()
   const { refreshing, refreshPresets: runRefresh } = usePresetRefresh()
@@ -97,7 +93,6 @@ export const useForceRefreshPresets = () => {
   return { refreshing, forceRefresh }
 }
 
-/** Dialog inline error: identical to `ErrorAlert` unless the kernel returned an `install_hint`. */
 export const CliInstallErrorAlert = ({
   message,
   installHint = '',
@@ -137,11 +132,9 @@ const EMPTY_LAUNCH_ERROR: LaunchErrorState = { message: '', installHint: '' }
 export const toLaunchErrorState = (err: unknown): LaunchErrorState => {
   const info = parseCliNotInstalledError(err)
   if (info) return info
-  // Launch-option rejections carry English kernel text; show the localized reason instead.
   return { message: formatNativeLaunchError(err) ?? formatErrorMessage(err), installHint: '' }
 }
 
-/** Dialog launch-error state; a `cli_not_installed` rejection also forces a preset re-probe. */
 export const useLaunchError = () => {
   const [state, setState] = useState<LaunchErrorState>(EMPTY_LAUNCH_ERROR)
   const clearError = useCallback(() => setState(EMPTY_LAUNCH_ERROR), [])
@@ -160,7 +153,6 @@ export const useLaunchError = () => {
   )
 }
 
-/** Toast sink for launch/restart actions outside dialogs; non-CLI errors keep the exact prior text. */
 export const reportLaunchError = (toast: ReturnType<typeof useToast>, err: unknown): void => {
   const info = parseCliNotInstalledError(err)
   if (!info) {

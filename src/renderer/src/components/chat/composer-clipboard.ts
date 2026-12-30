@@ -41,7 +41,6 @@ const chipHtml = (target: ReferenceTarget, resolve: ChipDisplayResolver): string
   return `<span${attrs}>${escapeHtml(resolve(target).label)}</span>`
 }
 
-/** One `<div>` per line (empty lines as `<div><br></div>`) so `readContainerSegments` round-trips. */
 export const segmentsToClipboardHtml = (
   segments: readonly ComposerSegment[],
   resolve: ChipDisplayResolver
@@ -80,11 +79,6 @@ export const segmentsToEditorHtml = (
     )
     .join('')
 
-/**
- * Parses clipboard HTML into text + reference chips, discarding every external tag, style and
- * attribute. Returns null when the HTML carries no reference chip, so callers fall back to the
- * lossless `text/plain` flavor (which keeps indentation and blank lines from external editors).
- */
 export const parseClipboardHtml = (html: string, doc: Document): ComposerSegment[] | null => {
   if (!html.includes('data-as-ref')) return null
   const parsed = new DOMParser().parseFromString(html, 'text/html')
@@ -92,7 +86,6 @@ export const parseClipboardHtml = (html: string, doc: Document): ComposerSegment
   return hasReferenceSegment(segments) ? segments : null
 }
 
-/** Canonical wire text, private JSON payload, and chip-carrying HTML. */
 export const writeSegmentsToDataTransfer = (
   dataTransfer: DataTransfer,
   segments: readonly ComposerSegment[],
@@ -103,11 +96,6 @@ export const writeSegmentsToDataTransfer = (
   dataTransfer.setData('text/html', segmentsToClipboardHtml(segments, resolve))
 }
 
-/**
- * Reads pasted content in fidelity order: private payload → chip-carrying HTML → plain text.
- * Plain text still runs through `parseComposerWire`, so pasting copied wire text from a terminal
- * restores chips while ordinary `@worker` / `@src/main.ts` stays plain text.
- */
 export const readClipboardSegments = (
   dataTransfer: DataTransfer,
   doc: Document
@@ -127,7 +115,6 @@ export const readClipboardSegments = (
   return null
 }
 
-/** Segments covered by the current selection inside `container`, or null when nothing is selected. */
 export const readSelectedSegments = (container: HTMLElement): ComposerSegment[] | null => {
   const range = getHostSelectionRange(container)
   if (!range || range.collapsed) return null
@@ -135,10 +122,6 @@ export const readSelectedSegments = (container: HTMLElement): ComposerSegment[] 
   return segments.length > 0 ? segments : null
 }
 
-/**
- * Overrides native copy only when the selection actually contains a chip (or a stray caret
- * cushion), so ordinary text copy keeps native browser behavior (newlines, bidi, shortcuts).
- */
 export const copySelectionWithChips = (
   event: ClipboardEvent,
   container: HTMLElement,
@@ -154,7 +137,6 @@ export const copySelectionWithChips = (
   return true
 }
 
-/** Cut = chip-aware copy, then delete the selection. Returns the remaining wire segments. */
 export const cutSelectionWithChips = (
   event: ClipboardEvent,
   host: HTMLElement,

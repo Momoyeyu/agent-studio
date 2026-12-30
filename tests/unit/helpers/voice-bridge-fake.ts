@@ -19,29 +19,16 @@ export const idleVoiceState = (overrides: Partial<VoiceStateEvent> = {}): VoiceS
 })
 
 export interface HostOrderedVoiceOptions {
-  /** Final transcript returned by a successful `voiceStop()`. */
   transcript?: string
   durationMs?: number
   elapsedMs?: number
-  /** Marks the `voiceStop()` transcript as auto-stopped at the 2-minute recording limit. */
   capReached?: boolean
-  /** When set, `voiceStart()` emits `Recording` then `Idle{error}` and rejects. */
   startError?: VoiceError
-  /** When set, `voiceStop()` emits `Transcribing` then `Idle{error}` and rejects. */
   stopError?: VoiceError
 }
 
-// One microtask hop stands in for the async IPC round-trip, so callers still observe `starting`
-// synchronously after `toggle()` while events always land before the command promise settles.
 const ipcHop = () => Promise.resolve()
 
-/**
- * `VoiceBridge` fake that enforces the host's emit-then-return ordering (`src-tauri/src/voice.rs`):
- * `start()` emits `Recording` before returning (and `Idle{error}` before failing), `stop()` emits
- * `Transcribing` then terminal `Idle` / `Idle{error}` before resolving or rejecting, and `cancel()`
- * emits `Idle` before returning. Tests that deliberately script a custom interleaving override a
- * single call (`mockReturnValueOnce` / `mockRejectedValueOnce`) and drive `emit()` explicitly.
- */
 export const createHostOrderedVoiceBridge = (options: HostOrderedVoiceOptions = {}) => {
   const listeners = new Set<(event: VoiceStateEvent) => void>()
   const events: VoiceStateEvent[] = []

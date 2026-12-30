@@ -132,7 +132,6 @@ const polishedResult = (text: string, polished = true): VoicePolishResult => ({
   elapsed_ms: 40,
 })
 
-/** Mounts `useVoicePartialHandle` against the fake composer DOM so revert runs its real DOM replacement. */
 const mountRevertComposer = (
   nodeId: string,
   segments: ComposerSegment[],

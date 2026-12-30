@@ -49,7 +49,6 @@ const expandPatternForRoot = (pattern: string, cwd: string, root: string): strin
   return expanded
 }
 
-// Simple leaf globs like "*.jsonl" or "*<uuid>*.jsonl" -> substring + suffix matcher.
 const simpleLeafMatcher = (leaf: string): ((name: string) => boolean) | null => {
   if (!leaf.startsWith('*') || /[?[\]{}]/.test(leaf)) return null
   const suffixIdx = leaf.lastIndexOf('*')
@@ -72,7 +71,6 @@ const collectLeafMatches = (
   matchLeaf: (name: string) => boolean,
   out: string[]
 ) => {
-  // Avoid constructing an ENOENT Error (with a full stack trace) on every probe of missing roots.
   if (!existsSync(dir)) return
   let entries: Dirent[]
   try {
@@ -95,8 +93,6 @@ const GLOB_CACHE_TTL_MS = 750
 const GLOB_CACHE_MAX = 128
 const globListCache = new Map<string, { at: number; files: string[] }>()
 
-// Nodes sharing a cwd probe the same session directories; a sub-second shared listing avoids
-// N-fold recursive readdirSync storms while explicit flushes/lookups pass fresh=true.
 export const listFilesMatching = (expanded: string, fresh = false): string[] => {
   const now = Date.now()
   const cached = globListCache.get(expanded)
@@ -142,8 +138,6 @@ const scanFilesMatching = (expanded: string): string[] => {
 export const sessionIdFromFile = (file: string): string => {
   if (file.endsWith('.jsonl') || file.endsWith('.json') || file.endsWith('.db')) {
     const stem = basename(file, extname(file))
-    // Codex 0.170+ names active rollouts `rollout-<ts>-<thread_uuid>_<rollout_uuid>.jsonl`;
-    // the thread UUID (used by `codex resume`) is the first one.
     const dual = DUAL_TRAILING_UUID.exec(stem)
     if (dual?.[1]) return dual[1]
     const uuid = TRAILING_UUID.exec(stem)?.[0]
@@ -300,11 +294,8 @@ export const readFirstJsonLine = (
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           return { head, value: parsed as Record<string, unknown>, pending: false }
         }
-      } catch {
-        // Truncated mid-write without a newline yet; retry on the next poll unless capped.
-      }
+      } catch {}
     }
-    // Wait only when EOF was reached before any newline and we are still under the 1 MiB cap.
     const pending = !hasNewline && total < FIRST_LINE_MAX_BYTES
     return { head, value: null, pending }
   } catch {

@@ -124,7 +124,6 @@ describe('TranscriptTailer edge cases', () => {
     const before = fs.statSync(path, { bigint: true })
 
     fs.writeFileSync(path, jsonLine('b', 'BBBB'))
-    // Coarse kernel ctime ticks (e.g. Linux jiffies) may need a nudge to advance.
     const deadline = Date.now() + 500
     do {
       fs.utimesSync(path, fixed, fixed)
@@ -230,7 +229,6 @@ describe('TranscriptTailer edge cases', () => {
     fs.writeFileSync(path, lineA + lineB + lineC)
     const size = fs.statSync(path).size
     const lineCStart = Buffer.byteLength(lineA + lineB)
-    // Byte 41 is the second byte of '中' (0xE4 0xB8 0xAD at 40..42) inside lineB.
     const splitStart = Buffer.byteLength(lineA) + Buffer.byteLength('{"id":"b","text":"') + 1
 
     const win = readJsonlWindowBackwards(path, size, parser, size - splitStart)

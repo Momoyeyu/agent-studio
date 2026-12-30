@@ -275,7 +275,6 @@ describe('Chat composer draft sleep guard', () => {
     const after = db.db
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'node_drafts'")
       .get() as { sql: string }
-    // In-place ALTER TABLE keeps the original CREATE TABLE text and appends the new column.
     expect(after.sql.startsWith(before.sql.slice(0, before.sql.lastIndexOf(')')))).toBe(true)
     const column = (
       db.db.prepare('PRAGMA table_info(node_drafts)').all() as Array<{

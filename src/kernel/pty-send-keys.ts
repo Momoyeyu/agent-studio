@@ -41,7 +41,6 @@ export interface SendKeysHost {
   clearSubmittedDraft: (liveNode: LiveNode) => void
 }
 
-/** Sends guarded key/text steps into a live node and returns the settled screen afterwards. */
 export const sendLiveNodeKeys = async (
   host: SendKeysHost,
   nodeId: string,

@@ -10,9 +10,6 @@ import {
 } from './fs.ts'
 import type { SessionFileMeta, TranscriptSink } from './types.ts'
 
-// Gemini CLI hashes process.cwd() into ~/.gemini/tmp/<sha256>/chats; Qwen Code uses either that
-// hash or a sanitized path slug under ~/.qwen/projects/<slug>/chats. Neither format guarantees a
-// `cwd` field in the file, so the project directory name is the ownership boundary.
 export const projectDirNamesForCwd = (cwd: string): Set<string> => {
   const names = new Set<string>()
   const addPath = (raw: string) => {
@@ -28,9 +25,7 @@ export const projectDirNamesForCwd = (cwd: string): Set<string> => {
   addPath(resolved)
   try {
     addPath(realpathSync(resolved))
-  } catch {
-    // Best-effort realpath variant for symlinked cwds (e.g. macOS /tmp -> /private/tmp).
-  }
+  } catch {}
   const normalized = normalizePathKey(cwd)
   addPath(normalized)
   if (process.platform === 'win32') {
@@ -51,7 +46,6 @@ export const chatFileMatchesProject = (
   return names.has(basename(dirname(dirname(file))))
 }
 
-// Shared by Gemini CLI and Qwen Code chat transcripts (.json documents or .jsonl lines).
 export const readChatSessionMeta = (file: string): SessionFileMeta => {
   let head = ''
   let value: Record<string, unknown> | null = null
@@ -64,7 +58,6 @@ export const readChatSessionMeta = (file: string): SessionFileMeta => {
         value = parsed as Record<string, unknown>
       }
     } catch {
-      // Large legacy Gemini .json chat files put sessionId in the header keys.
       if (head.length < 16384) pending = true
     }
   } else {
@@ -94,7 +87,6 @@ export const readChatSessionMeta = (file: string): SessionFileMeta => {
 }
 
 export const locateGeminiTranscripts = (root: string, sessionId: string, sink: TranscriptSink) => {
-  // Gemini filenames are session-<epochMs>-<id8>.jsonl; the full UUID lives in line 1.
   const shortId = sessionId.slice(0, 8)
   for (const chatsGlob of [
     join(root, '.gemini', 'tmp', '*', 'chats', `*${shortId}*.jsonl`),

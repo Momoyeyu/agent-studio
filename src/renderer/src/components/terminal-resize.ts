@@ -33,9 +33,6 @@ export const STAGE_LAYOUT_SETTLE_MS = 300
 const isStagePanelDragging = () =>
   typeof document !== 'undefined' && document.body?.style.cursor === 'col-resize'
 
-// Sidebar/Reports divider drags set col-resize on body; panel toggles and Suspense swaps emit
-// consecutive ResizeObserver frames. Foreground resizes stay live, while background PTYs only
-// receive a settled width once layout is quiet and no divider drag is active.
 export const createStageLayoutSettleGuard = (
   onSettled: () => void,
   delayMs = STAGE_LAYOUT_SETTLE_MS
@@ -142,8 +139,6 @@ export const createTerminalResizeSync = ({
   const attempt = () => {
     frame = null
     if (disposed || !isActive()) return
-    // Wait for layout (e.g. display:none) to reschedule instead of burning retries or
-    // dropping pendingForce; visibility:hidden containers still have measurable layout.
     if (container.clientWidth <= 0 || container.clientHeight <= 0) return
     const force = pendingForce
     const result = syncTerminalSize({ container, term, fit, force })
@@ -151,8 +146,6 @@ export const createTerminalResizeSync = ({
       retry()
       return
     }
-    // Resize the PTY as soon as xterm's grid matches; renderer paint can lag by an idle
-    // callback after unpausing and must never hold back SIGWINCH.
     if (force || result.cols !== appliedCols || result.rows !== appliedRows) {
       appliedCols = result.cols
       appliedRows = result.rows

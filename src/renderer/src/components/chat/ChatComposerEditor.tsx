@@ -67,10 +67,6 @@ interface ChatComposerEditorProps {
   onVoiceBlocked?: () => void
 }
 
-/**
- * Uncontrolled `contentEditable` host: React renders it with no children so the browser owns text
- * nodes, caret, IME composition and native undo. Chips are `contenteditable="false"` islands.
- */
 export const ChatComposerEditor = ({
   node,
   draft,

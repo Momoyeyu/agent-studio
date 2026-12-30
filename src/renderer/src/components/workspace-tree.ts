@@ -14,7 +14,6 @@ export interface TaskGroup {
 
 export const groupName = (project: Project | null) => project?.name ?? '独立任务'
 
-/** Keep the store's order and the real null project id, including empty drop targets. */
 export const buildTaskGroups = (
   projects: readonly Project[],
   tasks: readonly Task[],

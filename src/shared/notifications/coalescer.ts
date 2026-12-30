@@ -8,10 +8,6 @@ export interface TimerNotificationCoalescer {
   cancel: () => void
 }
 
-/**
- * Coalesces pending notification items over a fixed window using injected timers:
- * a decision supersedes a pending report for the same node, and a report never overrides a pending decision.
- */
 export const createTimerNotificationCoalescer = (
   onFlush: (items: NotificationBatchItem[]) => void,
   timers: NotificationTimers,

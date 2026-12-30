@@ -71,7 +71,6 @@ describe('observeTerminalComposition', () => {
     container.target.dispatchEvent(new Event('compositionstart'))
     container.doc.activeElement = container.outside
     container.target.dispatchEvent(focusOut(container.outside))
-    // Late blur-commit composition events after focus left must not re-arm composing.
     container.target.dispatchEvent(new Event('compositionupdate'))
     container.target.dispatchEvent(new Event('compositionend'))
 

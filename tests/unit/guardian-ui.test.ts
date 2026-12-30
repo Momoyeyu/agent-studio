@@ -219,7 +219,6 @@ describe('host://kernel-error and host://kernel-restarted wiring', () => {
     const emitError = h.listeners.get('host://kernel-error')
     expect(emitError).toBeDefined()
 
-    // Crash loop trips before React mounts: buffered and replayed to the first subscriber.
     emitError?.({ payload: { code: 'kernel_crash_loop', message: '60s 内崩溃 3 次' } })
     const seen: Array<{ code: string; message: string }> = []
     const unsub = runtime.subscribeKernelError((err) => seen.push(err))
@@ -265,7 +264,6 @@ describe('host://kernel-error and host://kernel-restarted wiring', () => {
     firstSocket?.open()
     expect(rehydrate).not.toHaveBeenCalled()
 
-    // Old kernel died; reconnect timer is pending against the dead port.
     firstSocket?.close()
     expect(net.timers.size).toBe(1)
     expect([...net.timers.values()][0]?.ms).toBe(KERNEL_WS_RECONNECT_MS)

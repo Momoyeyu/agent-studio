@@ -22,11 +22,6 @@ export const MAX_SEEN_REPORT_IDS = 256
 export const REPORT_FRESHNESS_MS = 15_000
 const MIN_GRACE_DELAY_MS = 20
 
-/**
- * Host-agnostic decision/report notification rules used by the Renderer notification controller:
- * 15s grace scheduling, 3s coalescing, badge presentation, settings
- * and focus reactions, and batchId-independent click navigation target selection.
- */
 export class DecisionNotificationsCore {
   private readonly tracker = new DecisionAttentionTracker()
   private readonly coalescer: TimerNotificationCoalescer
@@ -165,7 +160,6 @@ export class DecisionNotificationsCore {
   private flushBatch(items: NotificationBatchItem[]): void {
     if (this.disposed || !this.deps.isUnfocused() || !this.settings.desktop_notifications) return
     const content = formatNotificationBatch(items)
-    // Highest-priority item at show time (newest decision, else newest report); live clicks re-pick via onClick.
     const fallbackTarget = this.resolveTarget(items, () => true) ?? undefined
     this.deps.showNotification(content, () => this.navigateFromBatch(items), fallbackTarget)
   }

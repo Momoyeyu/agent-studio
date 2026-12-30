@@ -51,7 +51,6 @@ const killWriterMidLoop = (dbPath: string): Promise<void> =>
     })
     child.on('exit', (code, signal) => {
       clearTimers()
-      // Windows TerminateProcess reports exit code 1 instead of a POSIX signal.
       if (signal === 'SIGKILL' || (process.platform === 'win32' && code === 1)) {
         resolve()
         return

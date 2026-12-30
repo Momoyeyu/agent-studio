@@ -1,22 +1,3 @@
-// Brand-emulating fake CLI for the 0.9.0 native-controls suites (real PTYs, never a real CLI).
-//
-// FAKE_NATIVE_BRAND=claude|codex|kimi picks the screen layout and the slash-command wording, which
-// mirrors the strings the kernel classifies (src/kernel/native-outcome.ts). Raw-mode keys: typed
-// `/` on an empty composer opens a command palette (with a custom `/fixture-hello <word>` row),
-// Esc closes it (the `/` stays), Backspace deletes, bracketed pastes land in the composer and
-// Enter submits. Every submitted line prints `LINE[<name>]=<JSON>`; `BUSY <ms>` shows a busy turn.
-// Pickers: Claude/Codex bare `/model` (↑/↓, Enter, Esc); Kimi `/model [alias]` (↑/↓, ←/→ thinking,
-// Enter "saved", Alt+S "session only", Esc). Unknown Kimi commands become a model prompt.
-//
-// Env switches:
-//   FAKE_NATIVE_BRAND          claude (default) | codex | kimi
-//   FAKE_NATIVE_LOG            JSON-lines event log: start, ready, input (raw bytes), paste, line,
-//                              output, palette_open/close, backspace, idle_esc, double_esc, key,
-//                              picker_open/answer, busy_start/end, busy_input, trust_open/key/answered
-//   FAKE_NATIVE_SESSION_ONLY=1 Claude `/effort` reports "is session-only (nothing saved)"
-//   FAKE_NATIVE_TRUST_DIALOG=1 Kimi starts on "Trust this project?" ("Trust and continue" preselected)
-//   CLAUDE_CONFIG_DIR / CODEX_HOME  Claude transcripts / Codex rollouts, so Studio binds and resumes
-//                              (`--session-id`/`--resume <id>`, `resume <id>`; resumes are in place)
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -68,8 +49,6 @@ const optionValue = (...names) => {
 const positionals = options.filter(
   (arg, i) => !arg.startsWith('-') && !VALUE_FLAGS.has(options[i - 1] ?? '')
 )
-
-// --- Session records the kernel binds (Claude transcript / Codex rollout) ---------------------
 
 const claudeDir = () => {
   if (!process.env.CLAUDE_CONFIG_DIR) return null
@@ -156,8 +135,6 @@ const startSession = () => {
   return { id: optionValue('--session', '-S'), resumed: Boolean(optionValue('--session', '-S')) }
 }
 
-// --- Brand data ------------------------------------------------------------------------------
-
 const PALETTE = {
   claude: [
     ['/model', '<model>', 'Switch the model'],
@@ -204,8 +181,6 @@ const state = {
 const transcript = []
 const draft = () => state.segments.map((s) => s.text).join('')
 const shown = () => state.segments.map((s) => s.shown).join('')
-
-// --- Rendering: transcript on top, the brand's live area at the bottom ------------------------
 
 const rows = () => process.stdout.rows || 32
 const cols = () => process.stdout.columns || 120
@@ -303,7 +278,6 @@ const busyLine = () => {
   return `✶ Thinking… (${seconds}s)`
 }
 
-/** Bottom area lines plus the composer row inside it (null when no composer is shown). */
 const liveArea = () => {
   if (state.mode === 'trust') return { lines: trustLines(), composer: null }
   if (state.mode === 'picker') return { lines: ['', ...pickerLines()], composer: null }
@@ -345,7 +319,6 @@ const repaint = () => {
   process.stdout.write(out)
 }
 
-/** Composer edits rewrite only the composer row, like a real TUI echo. */
 const echoComposer = () => {
   if (composerRow === null || state.palette) return repaint()
   process.stdout.write(
@@ -357,8 +330,6 @@ const say = (...lines) => {
   for (const line of lines) transcript.push(line)
   log('output', { lines })
 }
-
-// --- Commands ---------------------------------------------------------------------------------
 
 const openPicker = (kind, options, index = 0) => {
   state.mode = 'picker'
@@ -427,7 +398,6 @@ const kimiCommand = (command, tail, line) => {
   }
   if (command === '/help') return say(...PALETTE.kimi.map(([name]) => `  ${name}`))
   if (command === '/fixture-hello') return say(`Hello, ${tail || 'world'}!`)
-  // Kimi sends an unknown slash command to the model as a regular prompt.
   return modelReply(line)
 }
 
@@ -473,8 +443,6 @@ const submit = (line) => {
   }
   repaint()
 }
-
-// --- Keys -------------------------------------------------------------------------------------
 
 const TOKEN_RE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: tokenizes PTY key sequences
@@ -625,8 +593,6 @@ const handleToken = (token) => {
   if (state.mode === 'busy') return busyKey(token)
   idleKey(token)
 }
-
-// --- Start ------------------------------------------------------------------------------------
 
 const session = startSession()
 log('start', {

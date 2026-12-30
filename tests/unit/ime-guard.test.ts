@@ -138,7 +138,6 @@ describe('attachTerminalImeContext mirror-only contract (WKWebView)', () => {
       await vi.advanceTimersByTimeAsync(10)
       expect(inputSpy).not.toHaveBeenCalled()
 
-      // Mirror context stays active for NSTextInputClient surrounding text.
       handle.onTerminalData('0.4')
       expect(textarea.value).toBe(' 0.4')
       expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4])

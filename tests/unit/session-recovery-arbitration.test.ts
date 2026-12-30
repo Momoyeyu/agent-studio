@@ -76,7 +76,6 @@ describe('BUG-B: Codex multi-rollout transcript ordering', () => {
       })
     ).toEqual([newer, older])
 
-    // Companion files written milliseconds apart must keep canonical [context, wire] / [compact, full] order.
     const kimiDir = join(home, '.kimi', 'sessions', 'proj', 'kimi-thread')
     mkdirSync(kimiDir, { recursive: true })
     const kimiCtx = join(kimiDir, 'context.jsonl')
@@ -110,10 +109,8 @@ describe('P1-2: auto-recovery continue arbitration & post-window fallback', () =
       userPrompts: ['continue'],
     }
 
-    // One unbound node may claim its own "continue" transcript even while a peer also sent "continue".
     expect(shouldDeferSameCwdSessionCandidate(nodeA, [nodeB], candidate, now)).toBe(false)
 
-    // Once A is bound and captured, a peer's distinct user prompt still wins over B's auto "continue".
     const userNode = makePeer({
       nodeId: 'n-user',
       startedAt: 1_000_500,
@@ -149,11 +146,9 @@ describe('P1-2: auto-recovery continue arbitration & post-window fallback', () =
       mtimeMs: 1_013_000,
       userPrompts: ['continue'],
     }
-    // At +13s (>10s window) the resumed node can still bind its own continuation when no peer competes.
     expect(shouldDeferSameCwdSessionCandidate(resumed, [settledPeer], candidate, 1_013_500)).toBe(
       false
     )
-    // Inside the window, while a peer also waits on its own auto-recovery continue, hold back.
     const competingPeer = makePeer({
       nodeId: 'n-competing',
       brand: 'codex',

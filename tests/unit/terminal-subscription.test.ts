@@ -22,8 +22,6 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../../src/renderer/src/api.ts', () => ({ api }))
 
-// Replace only DOM-dependent fitting. The actual browser xterm parser, onData, paste,
-// hydration and renderer write batching run without a mounted WebView.
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
     private term: Terminal | null = null
@@ -147,7 +145,6 @@ describe('cached terminal subscriptions', () => {
       }
     )
     vi.spyOn(Terminal.prototype, 'open').mockImplementation(function (this: Terminal) {
-      // xterm paste clears the input textarea after emitting onData.
       const core = (this as unknown as { _core: { textarea: unknown } })._core
       core.textarea = Object.assign(new EventTarget(), { value: '', focus: vi.fn() })
     })
@@ -213,7 +210,6 @@ describe('cached terminal subscriptions', () => {
       expect(a.consumedCharOffset).toBe(offset)
       expect(a.queuedEndOffset).toBe(offset)
 
-      // A replayed (already-consumed) chunk is still deduped by offset, new output always lands.
       enqueueTerminalWrite(a, { data: IDLE, endCharOffset: offset })
       push('new')
       h.flushFrames()
@@ -253,14 +249,12 @@ describe('cached terminal subscriptions', () => {
       await h.finishHistory(b, snapshot('B', 1))
       if (order === 'before') await h.finishHistory(a, snapshot('OLD', 3))
 
-      // A produced "-MID" while unsubscribed. The previous history request predates this gap.
       expect(h.select('A')).toBe(a)
       a.pendingChunks.push({ data: 'ID', endCharOffset: 7 })
       if (order === 'after') await h.finishHistory(a, snapshot('OLD', 3))
       expect(h.histories.map((history) => history.nodeId)).toEqual(['A'])
       expect(a.hydrating).toBe(true)
 
-      // Live frames received during the new request overlap the snapshot and each other.
       a.pendingChunks.push({ data: 'ID!', endCharOffset: 8 }, { data: '!', endCharOffset: 8 })
       await h.finishHistory(a, {
         ...snapshot(`OLD-MID${ENABLE_BRACKETED_PASTE}`, 7),
@@ -280,7 +274,6 @@ describe('cached terminal subscriptions', () => {
       expect(firstLine(a.term)).toBe('OLD-MID!')
       expect(a.consumedCharOffset).toBe(8)
 
-      // The renderer's Kitty encoder agrees with the restored state; kernel answered the query.
       const parserReply = vi.fn()
       const stop = a.term.onData(parserReply)
       a.term.write('\u001b[?u')

@@ -298,13 +298,10 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
 
-    // The raw output can precede the readiness transition. Start the drift
-    // scenario only after this process has finished starting.
     await waitFor(() => kernel.db.getNode(root.id)?.status === 'idle', 6000)
     const live = kernel.pty.liveNodes.get(root.id)
     expect(live).toBeDefined()
 
-    // Simulate external DB status drift while PTY process is still alive.
     kernel.db.updateNode(root.id, { status: 'stopped' })
     expect(kernel.db.getNode(root.id)?.status).toBe('stopped')
 
@@ -329,11 +326,9 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     )
     await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-1'))
 
-    // 1. User begins typing a prompt (without hitting Enter yet)
     kernel.pty.writeInput(root.id, 'my half typed ')
     expect(kernel.pty.isUserTyping(root.id)).toBe(true)
 
-    // 2. Worker sends a report -> must queue cleanly instead of injecting into the user's draft!
     const sendRes = JSON.parse(
       await runCli(worker.id, ['report', 'Worker finished report', '--json'])
     ) as Array<{ delivery: string; reason?: string }>
@@ -344,18 +339,15 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     expect(kernel.pty.peek(root, 40)).not.toContain('Worker finished report')
     expect(kernel.pty.getDeferredPromptCount(root.id)).toBe(1)
 
-    // 3. User finishes typing and presses Enter -> user prompt runs intact, THEN queued message flushes!
     kernel.pty.writeInput(root.id, 'human prompt\r')
     await waitFor(() => kernel.pty.peek(root, 40).includes('ECHO[boss] my half typed human prompt'))
     await waitFor(() => kernel.pty.peek(root, 40).includes('Worker finished report'))
     expect(kernel.pty.getDeferredPromptCount(root.id)).toBe(0)
 
-    // Verify user prompt line was NOT polluted by <studio-message>
     const tail = kernel.pty.peek(root, 60)
     expect(tail).toContain('ECHO[boss] my half typed human prompt')
     expect(tail).not.toContain('my half typed human prompt<studio-message')
 
-    // 4. Verify IME composition guard before any characters are committed
     kernel.pty.setUserComposing(root.id, true)
     expect(kernel.pty.isUserTyping(root.id)).toBe(true)
     const imeRes = JSON.parse(
@@ -462,12 +454,10 @@ setInterval(() => {}, 10000);
       root.id
     )
 
-    // Pre-start resize must be remembered when spawning the PTY!
     kernel.pty.resize(worker.id, 134, 38)
     await kernel.service.startNode(task.id, worker.id)
     await waitFor(() => kernel.pty.getHistory(worker).includes('READY_MARKER'), 12000)
 
-    // Fetch snapshot over real control HTTP RPC (same path as desktop renderer)
     const res = await fetch(`${kernel.server.url}/rpc/terminal.history`, {
       method: 'POST',
       headers: {
@@ -492,7 +482,6 @@ setInterval(() => {}, 10000);
     expect(snap.data).toContain('\u001b[?25l')
     expect(snap.data).not.toContain('\ufffd')
 
-    // Replay snapshot into a fresh terminal at (snap.cols, snap.rows) and verify exact screen rows
     const client = new HeadlessTerminal({
       cols: snap.cols ?? 120,
       rows: snap.rows ?? 32,
@@ -511,7 +500,6 @@ setInterval(() => {}, 10000);
       client.dispose()
     }
 
-    // Stop worker and verify disk-log history snapshot strips queries and appends mode reset
     await kernel.pty.stop(worker.id)
     const diskSnap = await kernel.pty.getSnapshotAsync(worker)
     expect(diskSnap.serialized).toBe(false)
@@ -546,10 +534,8 @@ setInterval(() => {}, 10000);
     )
     await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
 
-    // Bind a known session ID onto boss before switching
     await kernel.service.setNodeSession(task.id, root.id, 'prev-session-1111', false)
 
-    // 1. Boundary check: self-handoff to the exact same session ID must fail without stopping boss
     await expect(
       kernel.service.handoffNode({
         task_id: task.id,
@@ -562,7 +548,6 @@ setInterval(() => {}, 10000);
     expect(kernel.pty.isLive(root.id)).toBe(true)
     expect(kernel.db.getNode(root.id)?.preset_id).toBe('fake-cli')
 
-    // 2. Cross-CLI switch WITH handoff on boss -> preserves id/role/root/children and injects handoff prompt
     const res = await kernel.service.handoffNode({
       task_id: task.id,
       target: root.id,
@@ -584,7 +569,6 @@ setInterval(() => {}, 10000);
     expect(kernel.db.getTask(task.id)?.root_node_id).toBe(root.id)
     expect(kernel.db.getNode(worker.id)?.parent_id).toBe(root.id)
 
-    // Inspect bytes received through the PTY. Screen wrapping can split a session ID.
     await waitFor(() => kernel.pty.getHistory(root).includes('prev-session-1111'), 10000)
     const bossTail = kernel.pty.getHistory(root)
     expect(bossTail).toContain('[Agent Studio handoff]')
@@ -602,7 +586,6 @@ setInterval(() => {}, 10000);
         .some((m) => m.id === deliveredMsgs[0]?.id && m.delivery === 'delivered')
     )
 
-    // Verify task.json manifest synced with new CLI config
     const manifest = JSON.parse(
       readFileSync(join(resolveTaskStorageDir(task), 'task.json'), 'utf8')
     ) as { nodes: Array<{ id: string; preset_id: string; model: string | null }> }
@@ -611,7 +594,6 @@ setInterval(() => {}, 10000);
       model: 'relay-model-x',
     })
 
-    // 3. Same-CLI fresh-session handoff (allowed when session_id is cleared!)
     const sameCliRelay = await kernel.service.handoffNode({
       task_id: task.id,
       target: root.id,
@@ -628,7 +610,6 @@ setInterval(() => {}, 10000);
       10000
     )
 
-    // 4. Direct switch WITHOUT handoff on worker -> replaces CLI & session cleanly without injecting prompt
     const direct = await kernel.service.handoffNode({
       task_id: task.id,
       target: worker.id,
@@ -697,26 +678,20 @@ process.stdin.on('data', (buf) => {
       preset_id: 'fake-claude-tui',
     })
 
-    // 1. Startup with placeholder prompt ("❯ Try \"start\"") must settle to idle (never stuck blue).
     await waitFor(() => kernel.db.getNode(root.id)?.status === 'idle', 6000)
 
-    // 2. Typing a character at idle prompt must NOT flicker status to running.
     kernel.pty.writeInput(root.id, '1')
     await new Promise((r) => setTimeout(r, 500))
     expect(kernel.db.getNode(root.id)?.status).toBe('idle')
 
-    // 3. Entering busy screen (with ❯ still visible!) transitions to running and stays running
-    //    even across a >1.4s completely silent wait (never false-green).
     kernel.pty.writeInput(root.id, 'b')
     await waitFor(() => kernel.db.getNode(root.id)?.status === 'running', 3000)
     await new Promise((r) => setTimeout(r, 1450))
     expect(kernel.db.getNode(root.id)?.status).toBe('running')
 
-    // 4. Clearing the busy line via ANSI cursor positioning (without re-emitting ❯) must settle to idle.
     kernel.pty.writeInput(root.id, 'f')
     await waitFor(() => kernel.db.getNode(root.id)?.status === 'idle', 4000)
 
-    // 5. Resuming busy work directly from idle (without pressing Enter) must transition back to running.
     kernel.pty.writeInput(root.id, 'w')
     await waitFor(() => kernel.db.getNode(root.id)?.status === 'running', 3000)
   })
@@ -787,7 +762,6 @@ process.stdin.on('data', (chunk) => {
     })
     await waitFor(() => kernel.pty.getHistory(root).includes('OLD_CLI_ALT_GARBAGE'))
 
-    // Switch with handoff from dirty alt-screen CLI A -> Trust-gated Kimi-like CLI B
     const switched = await kernel.service.handoffNode({
       task_id: task.id,
       target: root.id,
@@ -799,24 +773,20 @@ process.stdin.on('data', (chunk) => {
     expect(switched.handoff_file).toBeTruthy()
     expect(readFileSync(switched.handoff_file ?? '', 'utf8')).toContain('Alt CLI A → Trust Kimi B')
 
-    // 1. Snapshot of switched node must be cleanly reset (zero OLD_CLI_ALT_GARBAGE leak!)
     const snap = await kernel.pty.getSnapshotAsync(switched.node)
     expect(snap.data).not.toContain('OLD_CLI_ALT_GARBAGE')
 
-    // 2. Handoff MUST pause in waiting_user while Trust dialog is shown (must NOT swallow prompt!)
     await waitFor(() => {
       const h = kernel.service.snapshot().handoffs?.find((item) => item.node_id === root.id)
       return h?.status === 'waiting_user' && h.reason === '信任目录确认'
     }, 6000)
 
-    // 3. User confirms Trust dialog with Enter -> handoff automatically delivers & reaches 'delivered'!
     kernel.pty.writeInput(root.id, '\r')
     await waitFor(() => {
       const h = kernel.service.snapshot().handoffs?.find((item) => item.node_id === root.id)
       return h?.status === 'delivered'
     }, 8000)
 
-    // 4. Target CLI actually received the handoff prompt referencing workspace handoff.md
     await waitFor(() => kernel.pty.peek(switched.node, 20).includes('HANDOFF_ACCEPTED'), 4000)
     const received = readFileSync(receivedLog, 'utf8')
     expect(received).toContain('[Agent Studio handoff]')
@@ -838,7 +808,6 @@ process.stdin.on('data', (chunk) => {
       root.id
     )
 
-    // 1. Kernel detects the startup trust dialog without injecting text into the parent PTY.
     await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'trust', 6000)
     const detected = kernel.service.getInteraction(worker.id)
     expect(detected?.label).toBe('信任目录确认')
@@ -849,16 +818,13 @@ process.stdin.on('data', (chunk) => {
         .some((m) => m.kind === 'system' && m.body.includes('[Agent Studio 交互待处理]'))
     ).toBe(false)
 
-    // 2. Parent inspects a clean rendered screen via studio peek (no ANSI escapes).
     const peeked = await runCli(root.id, ['peek', '@trust-worker', '--lines', '20'])
     expect(peeked).toContain('Do you trust the files in this folder?')
     expect(peeked).toContain('❯ No, exit')
     expect(peeked).not.toContain('\u001b[')
 
-    // Self-targeting key injection is rejected.
     await expect(runCli(worker.id, ['keys', 'self', 'enter'])).rejects.toThrow()
 
-    // 3. Parent answers with down + enter via studio keys.
     const keyRes = JSON.parse(
       await runCli(root.id, [
         'keys',
@@ -886,7 +852,6 @@ process.stdin.on('data', (chunk) => {
         )
     ).toBe(true)
 
-    // 4. Normal messaging works after the trust dialog clears.
     await runCli(root.id, ['send', '@trust-worker', 'post-trust hello'])
     await waitFor(() => kernel.pty.peek(worker, 40).includes('post-trust hello'))
     expect(kernel.pty.peek(worker, 40)).toContain('ECHO[trust-worker]')
@@ -912,7 +877,6 @@ process.stdin.on('data', (chunk) => {
       root.id
     )
 
-    // 1. Startup question detected without auto-injecting text into the parent PTY.
     await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'question', 6000)
     expect(kernel.service.getInteraction(worker.id)?.label).toBe('等待回答问题')
     expect(kernel.service.getInteraction(worker.id)?.notified_parent_at).toBeNull()
@@ -922,7 +886,6 @@ process.stdin.on('data', (chunk) => {
         .some((m) => m.body.includes('[Agent Studio 交互待处理]'))
     ).toBe(false)
 
-    // 2. Navigate down + enter to pick the second option.
     const menuRes = JSON.parse(
       await runCli(root.id, [
         'respond',
@@ -941,7 +904,6 @@ process.stdin.on('data', (chunk) => {
     expect(kernel.pty.peek(worker, 30)).toContain('FAKE READY question-worker')
     expect(kernel.service.getInteraction(worker.id)).toBeNull()
 
-    // 3. Trigger a mid-session question and answer with free-form CJK text.
     kernel.pty.writeInput(worker.id, 'QUESTION\r')
     await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'question', 6000)
 
@@ -1001,7 +963,6 @@ process.stdin.on('data', (chunk) => {
     expect(statusJson[0]?.pending_interaction?.label).toBe('Question')
     expect(statusJson[0]?.pending_interaction?.escalation_note).toBe('请确认默认方案')
 
-    // Dismiss via the same master-token RPC used by the desktop IPC handler.
     const dismissRes = await fetch(`${kernel.server.url}/rpc/node.dismissInteraction`, {
       method: 'POST',
       headers: {
@@ -1013,11 +974,9 @@ process.stdin.on('data', (chunk) => {
     expect(dismissRes.status).toBe(200)
     expect(kernel.service.getInteraction(worker.id)).toBeNull()
 
-    // Unchanged screen after dismissal must not resurface the dismissed prompt.
     await new Promise((r) => setTimeout(r, 600))
     expect(kernel.service.getInteraction(worker.id)).toBeNull()
 
-    // Agent tokens cannot dismiss interactions (master-only guard).
     const forbiddenRes = await fetch(`${kernel.server.url}/rpc/node.dismissInteraction`, {
       method: 'POST',
       headers: {

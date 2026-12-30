@@ -449,8 +449,6 @@ describe('useVoicePartialHandle editability gate', () => {
     expect(h.partialSpans()).toHaveLength(1)
     expect(render(true).isPartialVisible()).toBe(true)
 
-    // An approval prompt flips the composer read-only mid-recording: new partial text is ignored,
-    // but clearing must still remove the span so it cannot stick on screen.
     const readOnly = render(false)
     readOnly.setVoicePartial('不应出现', caret)
     expect(h.partialSpans()[0]?.textContent).toBe('临时')
@@ -458,7 +456,6 @@ describe('useVoicePartialHandle editability gate', () => {
     expect(h.partialSpans()).toHaveLength(0)
     expect(h.wire()).toBe('前后')
 
-    // With no live span left, finalize falls back to the saved caret.
     render(true).commitVoicePartial('最终', caret)
     expect(h.wire()).toBe('前最终后')
   })
@@ -487,11 +484,8 @@ describe('useVoicePartialHandle across the transcribing window', () => {
     const tail = span?.nextSibling
     if (!tail) throw new Error('missing trailing text')
 
-    // User keeps typing elsewhere while dictation continues; the span must stay put.
     h.caretAt(tail, 2)
     h.insertSegments(h.asHost, [{ type: 'text', text: '新增' }])
-    // Detach the recording-start caret's container (e.g. draft rebuild): a saved-caret fallback
-    // would now append at end-of-draft instead of where the provisional text was shown.
     textNode.remove()
     expect(isLiveHostRange(h.asHost, startCaret)).toBe(false)
 
@@ -528,7 +522,6 @@ describe('useVoicePartialHandle across the transcribing window', () => {
     } as unknown as RichComposerHandlerDeps)
 
     render().setVoicePartial('还没定稿', startCaret)
-    // Transcribing holds the span (snapshot.partialText is already ''): sending must stay blocked.
     handlers.onKeyDown(keyEvent('Enter', {}).event)
     handlers.onKeyDown(keyEvent('Enter', { metaKey: true }).event)
     expect(onSend).not.toHaveBeenCalled()
@@ -566,13 +559,11 @@ describe('external span removal vs editor re-render', () => {
     controller.update(h.asHost, '临时', null)
     expect(controller.syncExternalRemoval(h.asHost)).toBe(false)
 
-    // Backspace / Delete / cut / selection-replace removes the span out of the mounted host.
     h.partialSpans()[0]?.remove()
     expect(controller.syncExternalRemoval(h.asHost)).toBe(true)
     expect(onUserRemove).toHaveBeenCalledTimes(1)
     expect(controller.hasVisiblePartial(h.asHost)).toBe(false)
 
-    // Idempotent: the reference is already released.
     expect(controller.syncExternalRemoval(h.asHost)).toBe(false)
     expect(onUserRemove).toHaveBeenCalledTimes(1)
   })
@@ -582,7 +573,6 @@ describe('external span removal vs editor re-render', () => {
     h.setDraft([{ type: 'text', text: '旧草稿' }])
     controller.update(h.asHost, '临时', null)
 
-    // `useComposerDocument` calls clear() right before `renderSegmentsToHost` replaces children.
     controller.clear()
     h.setDraft([{ type: 'text', text: '新草稿' }])
     expect(controller.syncExternalRemoval(h.asHost)).toBe(false)
@@ -647,7 +637,6 @@ describe('useVoicePartialHandle IME deferral', () => {
 
     render().setVoicePartial('临时', caret)
     render().commitVoicePartial('最终', caret)
-    // `runVoiceStop`'s `finally: resetVoice` emits this clear immediately after insertTranscript.
     render().clearVoicePartial()
     expect(h.partialSpans()).toHaveLength(0)
     expect(h.wire()).toBe('前后')
@@ -661,7 +650,6 @@ describe('useVoicePartialHandle IME deferral', () => {
     expect(h.liveCaret().offset).toBe(2)
     expect(closePicker).toHaveBeenCalledTimes(1)
 
-    // Flushing again is a no-op.
     render().flushVoiceWrites()
     expect(closePicker).toHaveBeenCalledTimes(1)
   })
@@ -681,8 +669,6 @@ describe('useVoicePartialHandle IME deferral', () => {
 
     composingRef.current = true
     render().commitVoicePartial('不该复活', caret)
-    // User deletes the span while the IME composition is still open; `onCompositionEnd` runs
-    // `syncFromDom` (which detects the removal) before `flushVoiceWrites`.
     h.partialSpans()[0]?.remove()
     expect(render().detectExternalRemoval(h.asHost)).toBe(true)
     expect(onUserRemove).toHaveBeenCalledTimes(1)
@@ -706,15 +692,12 @@ describe('useVoicePartialHandle IME deferral', () => {
     render().setVoicePartial('临时', caret)
     expect(h.partialSpans()).toHaveLength(1)
 
-    // Span removed without a prior `detectExternalRemoval`: the next commit must still honour it
-    // instead of falling back to `insertTextAtSavedCaret` and resurrecting deleted text.
     h.partialSpans()[0]?.remove()
     render().commitVoicePartial('不该复活', caret)
     expect(onUserRemove).toHaveBeenCalledTimes(1)
     expect(h.partialSpans()).toHaveLength(0)
     expect(h.wire()).toBe('前后')
 
-    // A brand-new dictation (after the controller returned to idle) anchors normally again.
     render().setVoicePartial('新一轮', caret)
     expect(h.partialSpans()[0]?.textContent).toBe('新一轮')
   })

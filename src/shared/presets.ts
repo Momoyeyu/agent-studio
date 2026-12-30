@@ -71,7 +71,6 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     paste_style: 'bracketed',
     interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
     native: CODEX_NATIVE,
-    // `-c` is a config override here, unlike Claude's `-c` (--continue).
     value_flags: ['-c', '--config'],
   },
   gemini: {
@@ -111,7 +110,6 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     resume_args: (sessionId) => ['--session', sessionId],
     prompt_ready: /(?:[│┃]\s*>\s*[^│┃\n]*[│┃]|(?:^|\n)\s*(?:✨\s*)?[>❯›]\s*(?:$|\n\s*─{4,}))/,
     paste_style: 'bracketed',
-    // Kimi Code queues Enter while busy by default; Ctrl-S steers into the running turn.
     interrupt: { busy_delivery: 'steer', steer_keys: '\u0013', stop_keys: ['\u001b'] },
     native: KIMI_NATIVE,
   },
@@ -155,7 +153,6 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     resume_args: (sessionId) => ['--session', sessionId],
     prompt_ready: /(?:Ask anything|ctrl\+p\s+commands)/i,
     paste_style: 'bracketed',
-    // OpenCode needs two separated Esc writes (5s window) and allows up to 5s cooperative stop.
     interrupt: {
       busy_delivery: 'interrupt',
       stop_keys: ['\u001b', '\u001b'],
@@ -181,7 +178,6 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     session_capture: { kind: 'glob-newest', pattern: '~/.qwen/projects/*/chats/*.jsonl' },
     prompt_ready: /(?:Type your message|[│┃]\s*[>❯](?:[\s\u00a0]|$))/i,
     paste_style: 'plain',
-    // Qwen Code (>= 0.19.12) steers plain Enter mid-turn; Esc restores the cancelled prompt.
     interrupt: { busy_delivery: 'steer', steer_keys: '\r', stop_keys: ['\u001b'] },
   },
 }
@@ -199,11 +195,6 @@ export const permissionModesForPreset = (
 export const preferredPermissionMode = (modes: PermissionModeOption[]): PermissionModeOption =>
   modes.find((m) => m.id === 'auto') ?? modes[0] ?? FALLBACK_PERMISSION_MODE
 
-/**
- * Format a compact, human-distinguishable session ID badge.
- * Strips common vendor prefixes like `session_` (Kimi 2.9+) and `ses_` (OpenCode)
- * so 8-char pills do not collapse to an identical prefix.
- */
 export const formatShortSessionId = (sessionId: string, length = 8): string => {
   const trimmed = sessionId.trim()
   const stripped = trimmed.replace(/^(?:session[_-]|ses[_-])/i, '')
@@ -273,7 +264,6 @@ export const inferPresetFromTokens = (
     brand,
   })
 
-  // 1. Check longest-prefix match against registered custom presets / aliases first
   const customPresets = [...presets]
     .filter((p) => !p.is_builtin)
     .sort((a, b) => 1 + b.args.length - (1 + a.args.length))
@@ -292,12 +282,10 @@ export const inferPresetFromTokens = (
     }
   }
 
-  // 2. Check executable or package/wrapper tokens against built-in CLIs
   const runners = new Set(['npx', 'npm', 'pnpm', 'yarn', 'bunx', 'uvx', 'node', 'exec'])
   const firstNorm = normalizeExecutableName(effective[0])
   if (firstNorm && PUBLIC_CLI_CAPABILITIES[firstNorm]) return builtinMatch(firstNorm)
 
-  // Scan up to the first few non-flag tokens (handles `npx @anthropic-ai/claude-code`, `wrapper codex ...`)
   const scanLimit = firstNorm && runners.has(firstNorm) ? 5 : 3
   for (let i = 1; i < Math.min(effective.length, scanLimit); i++) {
     const tok = effective[i] ?? ''
@@ -313,7 +301,6 @@ export const inferPresetFromTokens = (
 export type PresetLink = Pick<CommandPreset, 'id' | 'base_preset_id'>
 
 export interface NodeBrandFallback {
-  /** `base_preset_id` recorded on the node's most recent session segment. */
   segmentBasePresetId?: string | null
   startupCommand?: string | null
 }
@@ -333,11 +320,6 @@ const builtinBrandOf = (id: string | null | undefined): string | null => {
   return trimmed && PUBLIC_CLI_CAPABILITIES[trimmed] ? trimmed : null
 }
 
-/**
- * Resolves a node's public CLI brand even after its alias row was deleted from `command_presets`:
- * alias inheritance -> builtin `preset_id` -> latest session segment's `base_preset_id` ->
- * `startup_command` inference. Returns the raw `presetId` when nothing matches.
- */
 export const resolvePresetFallbackBrand = (
   presets: readonly PresetLink[],
   presetId: string,

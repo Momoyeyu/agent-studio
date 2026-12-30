@@ -27,9 +27,6 @@ export const clearAgentSidebarFilter = (taskId?: string) => {
 
 export const orgCollapsedStorageKey = (taskId: string) => `agent-studio-org-collapsed:${taskId}`
 
-// Hooks cache the last-viewed task's filter/collapse state in memory. A cross-task notification
-// reveal updates localStorage for the target task before React switches to it, so drop a matching
-// cached entry to prevent the stale state from reviving (and overwriting localStorage) on switch.
 export const invalidateTaskEntry = <E extends { taskId: string | null | undefined }>(
   entry: E,
   currentTaskId: E['taskId'],
@@ -58,9 +55,7 @@ export const pruneTaskSidebarStorage = (
       target.removeItem(sidebarAttentionStorageKey(taskId))
       target.removeItem(orgCollapsedStorageKey(taskId))
     }
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
+  } catch {}
 }
 
 export const parseCollapsedIds = (

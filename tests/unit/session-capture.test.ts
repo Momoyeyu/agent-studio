@@ -160,7 +160,6 @@ describe('session capture', () => {
       },
     })
 
-    // Write an internal subagent DB — must be ignored
     writeFileSync(
       join(agyRoot, 'cache', 'conversation_metadata.json'),
       JSON.stringify({ conversations: { [internalSubagentId]: { is_internal: true } } })
@@ -168,7 +167,6 @@ describe('session capture', () => {
     writeFileSync(join(agyRoot, 'conversations', `${internalSubagentId}.db`), 'sub')
     expect(handle.flushNow()).toBeNull()
 
-    // Write the real workspace conversation update — must capture immediately on flushNow
     writeFileSync(
       join(agyRoot, 'cache', 'last_conversations.json'),
       JSON.stringify({ [workspace]: newMainId })
@@ -280,15 +278,12 @@ describe('session capture', () => {
     })
 
     try {
-      // --resume forks a new session file
       writeClaudeTranscript(configDir, workspace, forkId, startedAt + 500)
       expect(handle.flushNow()).toBe(forkId)
 
-      // Appending to an older file must not move session_id backwards
       writeClaudeTranscript(configDir, workspace, initialId, startedAt + 700)
       expect(handle.flushNow()).toBe(forkId)
 
-      // /clear starts another new session file later in the same PTY lifetime
       writeClaudeTranscript(configDir, workspace, clearId, startedAt + 5000)
       expect(handle.flushNow()).toBe(clearId)
       expect(handle.flushNow()).toBe(clearId)
@@ -436,12 +431,10 @@ describe('session capture', () => {
       expect(handle.flushNow()).toBeNull()
       expect(emitted).toEqual([])
 
-      // Peer captures its own transcript; our next poll must skip it even while peerUnbound is true.
       claimed.add(peerId)
       writeClaudeTranscript(configDir, workspace, ownId, startedAt + 400)
       expect(handle.flushNow()).toBe(ownId)
 
-      // Later /clear should be picked up once the peer has bound its own session.
       peerUnbound = false
       const clearId = '30000000-0000-4000-8000-000000000004'
       writeClaudeTranscript(configDir, workspace, clearId, startedAt + 2000)
@@ -483,7 +476,6 @@ describe('session capture', () => {
     const rootUuid = 'aaaaaaaa-1111-4111-8111-111111111111'
     const replyUuid = 'bbbbbbbb-2222-4111-8111-222222222222'
 
-    // Real Claude transcripts begin with uuid-less preamble records before the root user message.
     writeClaudeRecords(
       configDir,
       workspace,
@@ -517,14 +509,12 @@ describe('session capture', () => {
       signal: controller.signal,
       shouldDeferNewSession: (candidate) => {
         seenCandidates.push(candidate)
-        // Simulate a bound same-cwd peer: only accept lineage forks unless explicitly switched.
         return !candidate.lineageMatch
       },
       onCapture: (id) => emitted.push(id),
     })
 
     try {
-      // `claude --resume` copies the transcript (same rootUuid) into a new session file.
       writeClaudeRecords(
         configDir,
         workspace,
@@ -540,7 +530,6 @@ describe('session capture', () => {
       expect(handle.flushNow()).toBe(forkId)
       expect(seenCandidates.some((c) => c.id === forkId && c.lineageMatch)).toBe(true)
 
-      // A compact fork starting with a compact_boundary links via logicalParentUuid to the tail.
       const compactId = '40000000-0000-4000-8000-000000000004'
       writeClaudeRecords(
         configDir,
@@ -600,7 +589,6 @@ describe('session capture', () => {
       writeClaudeTranscript(configDir, workspace, initialId, startedAt + 100)
       expect(handle.flushNow()).toBe(initialId)
 
-      // /clear creates the new file at +2000ms, then flushes the outgoing session at +2300ms.
       writeClaudeTranscript(configDir, workspace, clearId, startedAt + 2000)
       writeClaudeTranscript(configDir, workspace, initialId, startedAt + 2300)
       expect(handle.flushNow()).toBe(clearId)

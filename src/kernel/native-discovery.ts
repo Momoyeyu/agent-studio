@@ -9,27 +9,21 @@ import { findCliExecutable } from './cli-probe.ts'
 import { clearEffortLevels, nativeCapabilitiesFor, rememberEffortLevels } from './native-launch.ts'
 import { discoverUserPath, readEnvPathKey } from './paths.ts'
 
-/** Launch facts read from the trusted public CLI's own help output and read-only catalogs. */
 export interface TrustedHelpFacts {
   version: string | null
-  /** Effort values the help lists for the launch effort flag, when it lists any. */
   effort_levels: string[] | null
-  /** Per-model effort levels from a verified read-only, offline source. */
   models: Array<{ id: string; effort_levels: string[] }> | null
-  /** Sources that could not be read, with the reason. */
   unavailable: Array<{ what: string; reason: string }>
 }
 
 const HELP_TIMEOUT_MS = 5_000
 const CATALOG_TIMEOUT_MS = 10_000
 const OUTPUT_CAP_BYTES = 512 * 1024
-// The offline model catalog includes large descriptions that we discard after parsing.
 const CATALOG_CAP_BYTES = 4 * 1024 * 1024
 const MAX_MODELS = 200
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Values listed for `flag` in help text: `(a, b)`, `[possible values: a, b]` or `<a|b>`. */
 export const parseHelpEffortLevels = (help: string, flag: string): string[] | null => {
   const lines = stripAnsi(help).split(/\r?\n/)
   const flagRe = new RegExp(`(?:^|[\\s,])${escapeRe(flag)}(?=[\\s=<[]|$)`)
@@ -60,9 +54,7 @@ const parseJsonLoose = (text: string): unknown => {
     if (start < 0) continue
     try {
       return JSON.parse(text.slice(start))
-    } catch {
-      // Try the next candidate start.
-    }
+    } catch {}
   }
   return null
 }
@@ -76,7 +68,6 @@ const levelOf = (entry: unknown): string | null => {
   return typeof value === 'string' && isNativeLaunchValue(value) ? value : null
 }
 
-/** Per-model reasoning levels from `codex debug models` JSON (an array or `{ models }`). */
 export const parseCodexModels = (stdout: string): TrustedHelpFacts['models'] => {
   const parsed = parseJsonLoose(stdout)
   const list = Array.isArray(parsed) ? parsed : (parsed as { models?: unknown } | null)?.models
@@ -99,13 +90,10 @@ export const parseCodexModels = (stdout: string): TrustedHelpFacts['models'] => 
   return models.length > 0 ? models : null
 }
 
-/** Read-only, offline per-model catalogs, run in the same isolated homes as `--help`. */
 const MODEL_CATALOGS: Record<string, { args: string[]; label: string }> = {
   codex: { args: ['debug', 'models'], label: '`codex debug models`' },
 }
 
-// Help is independent of the user's project or launch profile. Pass only the essentials for
-// locating system programs, including the Windows command processor for npm shims.
 const isolatedEnv = (home: string, path: string): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {}
   if (process.platform === 'win32') {
@@ -141,7 +129,6 @@ const isolatedEnv = (home: string, path: string): NodeJS.ProcessEnv => {
   }
 }
 
-/** Runs the trusted binary with fixed arguments: no shell, hard timeout, capped output. */
 const runTrusted = (
   file: string,
   args: string[],
@@ -179,13 +166,6 @@ type HelpSnapshot = { stamp: string; facts: TrustedHelpFacts }
 const helpCache = new Map<string, HelpSnapshot>()
 const inFlight = new Map<string, Promise<TrustedHelpFacts | null>>()
 
-/**
- * Bounded, isolated `--help` read of the trusted public CLI for a brand, resolved by its bare
- * command name on the user PATH. Never a wrapper, alias, preset or custom startup command; the
- * environment is limited to system paths and throwaway homes, and the
- * process runs in an empty directory, so no project hooks or files are involved. Results are
- * cached per binary (realpath, mtime, size). Returns `null` when the CLI cannot be read.
- */
 const probeHelp = async (brand: string, refresh: boolean): Promise<HelpSnapshot | null> => {
   const command = PUBLIC_CLI_CAPABILITIES[brand]?.command
   if (!command) return null
@@ -206,14 +186,12 @@ const probeHelp = async (brand: string, refresh: boolean): Promise<HelpSnapshot 
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'studio-cli-help-')))
   try {
     const env = isolatedEnv(home, path)
-    // Codex requires an explicitly supplied home to exist, even for offline metadata.
     if (brand === 'codex' && env.CODEX_HOME) mkdirSync(env.CODEX_HOME, { mode: 0o700 })
     const help = await runTrusted(binary, ['--help'], env, home, HELP_TIMEOUT_MS)
     if (!help.trim()) return null
     const effort = nativeCapabilitiesFor(brand)?.effort
     const facts: TrustedHelpFacts = {
       version: parseCliVersion(await runTrusted(binary, ['--version'], env, home, HELP_TIMEOUT_MS)),
-      // A `--config key=value` effort is generic in help, so only a dedicated flag lists levels.
       effort_levels: effort && !effort.key ? parseHelpEffortLevels(help, effort.flag) : null,
       models: null,
       unavailable: [],
@@ -236,7 +214,6 @@ const probeHelp = async (brand: string, refresh: boolean): Promise<HelpSnapshot 
   }
 }
 
-/** Replace the help, model list and validators together. Concurrent callers share one probe. */
 export const readTrustedHelp = (
   brand: string,
   { refresh = false }: { refresh?: boolean } = {}
@@ -264,6 +241,5 @@ export const readTrustedHelp = (
   return pending
 }
 
-/** The last verified per-model effort levels for a brand, or `null` when none were read. */
 export const discoveredModels = (brand: string): TrustedHelpFacts['models'] =>
   helpCache.get(brand)?.facts.models ?? null

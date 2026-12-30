@@ -28,8 +28,6 @@ interface ToastRecord extends ToastOptions {
 
 const ToastContext = createContext<ToastApi | null>(null)
 
-// Split the outlet from the stable API so dispatching a toast never rerenders
-// every consumer. The workspace places cards and messages in a single stack.
 const NoticeOutlet = createContext<readonly React.ReactNode[]>([])
 
 export const ToastViewport = ({

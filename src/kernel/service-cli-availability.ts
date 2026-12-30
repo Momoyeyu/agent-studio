@@ -10,7 +10,6 @@ export interface CliLaunchableProbe {
   startupCommand: string | null
   presets: CommandPreset[]
   cwd?: string
-  /** Set when probing an existing node's own (possibly deleted) preset so it degrades instead of throwing. */
   existingNode?: NodePresetRef
 }
 
@@ -54,7 +53,6 @@ export const listPresetsWithAvailability = async (
   return decorated
 }
 
-// Non-blocking probe used after login PATH discovery and preset edits; returns true on change.
 export const refreshPresetAvailability = async (host: CliAvailabilityHost): Promise<boolean> => {
   if (!host.cliAvailability || host.isClosed()) return false
   const { changed } = await host.cliAvailability.refreshPresets(() => readOpenPresets(host))
@@ -91,8 +89,6 @@ export const assertCliLaunchable = async (
   })
 }
 
-// Pre-check before stopping a live node (restart / setNodeSession) so an uninstalled CLI never
-// kills a healthy process just to fail the subsequent start.
 export const assertExistingNodeCliLaunchable = (
   cliAvailability: CliAvailability | undefined,
   db: StudioDb,
@@ -158,7 +154,6 @@ export const createDefaultCliAvailability = (userPathPromise: Promise<string>): 
     },
   })
 
-// First local CLI availability probe once login PATH discovery settles; never blocks boot.
 export const startInitialCliProbe = (input: {
   userPathPromise: Promise<string>
   lifecycle: { readonly isClosed: boolean; readonly isShuttingDown: boolean }

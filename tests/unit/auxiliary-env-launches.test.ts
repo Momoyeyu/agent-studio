@@ -29,9 +29,6 @@ const kernelSources = (dir: string): string[] =>
   })
 
 describe('auxiliary processes never inherit Studio control variables', () => {
-  // The desktop starts the kernel with AGENT_STUDIO_MASTER_TOKEN in its environment, so a child
-  // built from a raw copy of it could drive the whole desktop. Side processes use
-  // auxiliaryProcessEnv(); agent PTYs build their own environment.
   it('builds no child environment from a raw copy of the kernel environment', () => {
     const offenders = kernelSources(KERNEL_DIR)
       .filter((file) => /\.\.\.process\.env\b/.test(readFileSync(file, 'utf8')))

@@ -50,9 +50,7 @@ const readStorage = (key: string): string | null => {
 const writeStorage = (key: string, value: string) => {
   try {
     window.localStorage.setItem(key, value)
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
+  } catch {}
 }
 
 const readReportsScope = (projectId: string | null): ReportsScope =>
@@ -236,7 +234,6 @@ const useReportsPanelState = (projectId: string | null, stageWidth: number | nul
   const [reportsPanelOpen, setReportsPanelOpen] = useState(() =>
     parseReportsPanelOpen(readStorage(REPORTS_PANEL_OPEN_STORAGE_KEY))
   )
-  // Overlay mode is session-scoped: startup always opens docked.
   const [overlayOpen, setOverlayOpen] = useState(false)
   const [overlayWidth, setOverlayWidth] = useState(() =>
     parseOverlayWidth(readStorage(REPORTS_PANEL_OVERLAY_WIDTH_STORAGE_KEY))
@@ -354,8 +351,6 @@ export const useWorkspacePanels = (
   const needsOverlay =
     diffOpen && resolveDiffDrawerLayout(stageWidth, dockedWidth, viewportWidth).overlay
   const toggleReportsPanel = useCallback(() => {
-    // A docked panel would be hidden behind a full-width diff. Preserve the
-    // unsent review and bring the requested reports to the front instead.
     if (!reportsVisible && needsOverlay) {
       enterReportsOverlay()
       requestReports((n) => n + 1)

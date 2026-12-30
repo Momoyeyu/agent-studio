@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Generates the macOS installer icons (committed) and the versioned Retina DMG background TIFF.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -66,8 +65,6 @@ const resizePng = (sourcePng, width, height, outPath) => {
   return outPath
 }
 
-// qlmanage centers a non-square SVG inside a square canvas; framing it in a square first keeps
-// the crop deterministic at both 1x and 2x.
 const rasterizeExact = (svg, width, height, workDir, name) => {
   const side = Math.max(width, height)
   const dx = Math.round((side - width) / 2)
@@ -149,7 +146,6 @@ const generateIcons = ({ check }) => {
   }
 }
 
-/** Renders the 1x + 2x DMG window background into a single Retina TIFF at `outPath`. */
 export const renderDmgBackgroundTiff = ({ productName, version, beta, outPath }) => {
   requireDarwin('Rendering the DMG background')
   const { width, height } = DMG_BACKGROUND_SIZE

@@ -70,7 +70,6 @@ const seedNode = (db: StudioDb, cwd: string, overrides: Partial<AgentNode> = {})
   return db.getNode(root.id) as AgentNode
 }
 
-/** Simulates a coordinator handoff: predecessor snapshot, successor launch, linked destination. */
 const handoff = (db: StudioDb, nodeId: string, next: { model: string; sessionId: string }) => {
   const before = db.getNode(nodeId) as AgentNode
   db.updateNode(nodeId, { model: next.model, session_id: null })

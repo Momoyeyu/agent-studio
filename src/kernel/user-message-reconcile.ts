@@ -19,8 +19,6 @@ import {
 
 const MAX_RECONCILE_ROWS = 500
 const MAX_WINDOWS_PER_FILE = 4
-// Harness timestamps come from the same host clock, but a turn can be stamped slightly before
-// Studio's insert commit; keep a generous skew allowance so a landed prompt is never missed.
 const CLOCK_TOLERANCE_MS = 60_000
 
 export interface FlaggedUserMessage {
@@ -35,8 +33,6 @@ interface TranscriptUserTurn {
 
 interface SegmentScan {
   turns: TranscriptUserTurn[]
-  // Earliest timestamp proven to be covered by the scan; -Infinity when the whole file was read.
-  // null means the scan could not establish coverage, so absence proves nothing.
   coveredFrom: number | null
 }
 
@@ -65,7 +61,6 @@ const scanTranscript = (
   brand: string,
   oldestNeededAt: number
 ): SegmentScan | null => {
-  // SQLite-backed (OpenCode) and single-document (Gemini/Qwen) logs are not line-scannable here.
   if (isSqliteChatPath(file.realPath)) return null
   const parser = createChatParser(brand)
   if (parser.parseDocument) return null
@@ -200,9 +195,7 @@ const reconcileNodeRows = (
 
   const flagged: FlaggedUserMessage[] = []
   for (const { row, owners, absentProofs, landed } of audits.values()) {
-    // Flag only when every segment that could own this prompt proves it never landed.
     if (landed || owners === 0 || absentProofs < owners) continue
-    // `pending` means Studio never wrote the bytes; startup failing stamps `kernel_restart`.
     if (row.delivery === 'pending') continue
     db.setMessageDelivery(row.id, 'failed', 'not_in_session_log')
     flagged.push({ task_id: row.task_id, node_id: row.to_node_id })
@@ -210,12 +203,6 @@ const reconcileNodeRows = (
   return flagged
 }
 
-/**
- * Startup audit of recent direct user prompts against the owning session segment's log.
- * Landed prompts are promoted to `delivered`; prompts proven absent are flagged `failed`
- * (`not_in_session_log`) for explicit user-confirmed resend. Never resends, and is a no-op
- * whenever no segment covers the prompt, the log is unavailable, or the scan cannot reach back.
- */
 export const reconcileUserMessageDelivery = (
   db: StudioDb,
   now = Date.now()
@@ -238,7 +225,6 @@ export const reconcileUserMessageDelivery = (
     }
     return flagged
   } catch {
-    // Reconciliation is a best-effort audit; it must never block kernel startup.
     return []
   }
 }

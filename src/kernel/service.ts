@@ -103,7 +103,6 @@ export class StudioService {
       tasks: (projectId: string | null) => void
       nodes: (taskId: string, nodes?: AgentNode[] | null) => void
       presets: () => void
-      // Lightweight `presets` broadcast for availability-only changes (skips skill/shim sync).
       presetsAvailability?: () => void
       handoff?: (state: NodeHandoffState) => void
       handoffCleared?: (nodeId: string) => void
@@ -473,9 +472,7 @@ export class StudioService {
     const nodes = this.db.listNodes(task.id)
     try {
       writeTaskManifest(current, nodes)
-    } catch {
-      // Best-effort workspace metadata sync; SQLite remains source of truth.
-    }
+    } catch {}
     return nodes
   }
 
@@ -614,7 +611,6 @@ export class StudioService {
     if (restart || wasLive) {
       await presetAvailability.assertExistingNodeCliLaunchable(this.cliAvailability, this.db, node)
     }
-    // Stop first so the final flush of the outgoing process cannot overwrite the explicit choice.
     if (restart || wasLive) await this.pty.stop(node.id)
     this.assertTaskWritable(taskId)
     const claim = nextSessionId
@@ -781,7 +777,6 @@ export class StudioService {
 
   private emitPresetChange(id: string) {
     this.emit.presets()
-    // Existing nodes gain or lose resolved_brand even when their own row did not change.
     for (const taskId of this.db.taskIdsUsingPreset(id)) this.emit.nodes(taskId)
   }
 

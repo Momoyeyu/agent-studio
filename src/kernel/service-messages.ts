@@ -73,10 +73,6 @@ export const sendMessages = async (
   return results
 }
 
-/**
- * Explicit user-confirmed resend of a direct user prompt that is known not to have landed.
- * Reuses the original row so the unconfirmed list clears once it is resent; never called automatically.
- */
 export const resendUserMessage = async (
   service: Pick<NodeServiceHost, 'assertTaskWritable' | 'db' | 'pty'>,
   messageId: string

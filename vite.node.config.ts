@@ -3,8 +3,6 @@ import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import { createBuildDefines } from './vite.config.ts'
 
-// Runtime dependencies staged as loose files under `runtime/node_modules` (`asar: false` equivalent).
-// `ws` must stay external so bundling never stubs its optional `bufferutil` peer.
 const RUNTIME_EXTERNALS: Array<string | RegExp> = [
   ...builtinModules,
   /^node:.+/,

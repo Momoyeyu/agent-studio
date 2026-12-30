@@ -10,8 +10,6 @@ interface ParsedKittyKey {
   text: string | null
 }
 
-// Kitty CSI-u: CSI key[:shifted[:base]] [;modifiers[:event][;text-codepoints]] u.
-// With REPORT_ASSOCIATED_TEXT (flag 16) and no modifiers, xterm emits `\x1b[49;;49u`.
 const parseKittyKeyToken = (token: string): ParsedKittyKey | null => {
   if (!token.startsWith(`${ESC}[`) || !token.endsWith('u')) return null
   const body = token.slice(2, -1)

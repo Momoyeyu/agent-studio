@@ -5,8 +5,6 @@ export interface InitialViewportGate {
   wait: () => Promise<void>
 }
 
-// Cold-start auto-recovery otherwise spawns PTYs at DEFAULT_COLS before the renderer mounts
-// Stage and reports its real grid size (notably when reopening straight into Chat view).
 export const createInitialViewportGate = (
   timeoutMs = DEFAULT_INITIAL_VIEWPORT_WAIT_MS
 ): InitialViewportGate => {

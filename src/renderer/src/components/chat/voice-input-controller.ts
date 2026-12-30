@@ -17,14 +17,12 @@ import {
 
 export { type VoiceToastSink, voiceErrorToast } from './voice-input-lifetime.ts'
 
-/** Local UI phase: `starting` covers the async gap before `host_voice_start` resolves. */
 export type VoiceInputPhase = VoiceStatus | 'starting' | 'polishing'
 
 export interface VoiceInputSnapshot {
   readonly phase: VoiceInputPhase
   readonly elapsedMs: number
   readonly level: number
-  /** Live provisional transcript; non-empty only while `phase === 'recording'`. */
   readonly partialText: string
 }
 
@@ -38,10 +36,8 @@ export interface VoiceInputDeps<TRange> {
   isDisabled: () => boolean
   captureCaret: () => TRange | null
   insertTranscript: (text: string, caret: TRange | null, raw?: string) => void
-  /** Pushes provisional transcript updates (`''` clears) to the composer's provisional span. */
   setPartialText: (text: string, caret: TRange | null) => void
   toast: VoiceToastSink
-  /** Optional post-stop LLM polish; omitted commits raw ASR with no `polishing` phase. */
   polish?: VoicePolishRunnerDeps
   clearRevert?: () => void
 }
@@ -58,10 +54,8 @@ const IDLE_SNAPSHOT: VoiceInputSnapshot = { phase: 'idle', elapsedMs: 0, level: 
 
 export const EMPTY_TRANSCRIPT_TOAST = '没有识别到语音内容'
 
-/** Non-blocking notice after a capped recording commits through the normal Stop + polish flow. */
 export const CAP_REACHED_TOAST = '已达 2 分钟录音上限，已转写当前内容，点击麦克风继续'
 
-/** Compact `m:ss` elapsed label for the recording pill. */
 export const formatVoiceElapsed = (elapsedMs: number): string => {
   const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
   const minutes = Math.floor(totalSeconds / 60)
@@ -71,7 +65,6 @@ export const formatVoiceElapsed = (elapsedMs: number): string => {
 const isEscapeKey = (event: VoiceEscapeEvent): boolean =>
   event.key === 'Escape' && !isImeComposingKey(event) && !event.defaultPrevented
 
-/** Escape cancels an active/starting recording unless IME or an overlay (e.g. `@` picker) owns it. */
 export const shouldCancelRecordingOnEscape = (
   event: VoiceEscapeEvent,
   context: { readonly phase: VoiceInputPhase; readonly overlayOpen: boolean }
@@ -80,7 +73,6 @@ export const shouldCancelRecordingOnEscape = (
   !context.overlayOpen &&
   isEscapeKey(event)
 
-/** Escape skips an in-flight polish (committing raw ASR) unless modified, IME, or overlay-owned. */
 export const shouldSkipPolishOnEscape = (
   event: VoiceEscapeEvent,
   context: { readonly phase: VoiceInputPhase; readonly overlayOpen: boolean }
@@ -123,7 +115,6 @@ const createVoiceStore = () => {
 
 type VoiceStore = ReturnType<typeof createVoiceStore>
 
-/** Pushes `next` to the provisional span only when it differs from the current snapshot. */
 const syncPartial = <TRange>(
   deps: VoiceInputDeps<TRange>,
   store: VoiceStore,
@@ -134,8 +125,6 @@ const syncPartial = <TRange>(
   deps.setPartialText(next, next ? session.caret : null)
 }
 
-// Unconditional: `transcribing` zeroes `snapshot.partialText` while the span stays on screen, so
-// routing teardown through `syncPartial` would no-op and strand the span in the composer.
 const clearPartial = <TRange>(deps: VoiceInputDeps<TRange>) => {
   deps.setPartialText('', null)
 }
@@ -155,8 +144,6 @@ const resetVoice = <TRange>(
   store.emit(IDLE_SNAPSHOT)
 }
 
-// Keeps the provisional span visible during the final decode and optional polish (up to seconds on
-// long dictation) so the composer never blanks, and finalize replaces the span at its DOM position.
 const emitPendingPhase = (store: VoiceStore, phase: 'transcribing' | 'polishing') => {
   store.emit({ ...store.getSnapshot(), phase, level: 0, partialText: '' })
 }
@@ -171,13 +158,10 @@ const applyHostState = <TRange>(
   session: VoiceSessionState<TRange>,
   event: VoiceStateEvent
 ) => {
-  // A local stop owns both the final transcript and its error. The native
-  // idle event is emitted before the command settles, sometimes by seconds.
   if (session.disposed || session.stopping) return
   const activeId = store.getSessionId()
   const attempt = session.startAttempt
   if (!activeId && !attempt) {
-    // Only mount hydration can adopt a recording without a local Start.
     if (event.status === 'idle') session.revision += 1
     return
   }
@@ -204,7 +188,6 @@ const applyHostState = <TRange>(
     level: event.level,
     partialText: event.partialText,
   })
-  // The host holds capture at the 2-minute cap and keeps ticking until the renderer stops normally.
   if (event.capReached) requestVoiceStop(deps, store, session)
 }
 
@@ -249,14 +232,11 @@ const runVoiceStop = async <TRange>(
   }
 }
 
-/** Stop entry point shared by a manual Stop click and the host's 2-minute cap; `session.stopping`
- * and `attempt.stopRequested` keep repeated 10 Hz cap ticks and a racing Stop single-flight. */
 const requestVoiceStop = <TRange>(
   deps: VoiceInputDeps<TRange>,
   store: VoiceStore,
   session: VoiceSessionState<TRange>
 ) => {
-  // An early recording event does not mean the device can be stopped yet.
   if (session.startAttempt) {
     session.startAttempt.stopRequested = true
     emitPendingPhase(store, 'transcribing')
@@ -280,7 +260,6 @@ const runVoiceStart = async <TRange>(
   try {
     const { sessionId } = await deps.bridge.voiceStart()
     if (session.startAttempt !== attempt) {
-      // A known id was already cancelled or ended. A newly revealed id still needs releasing.
       if (attempt.sessionId !== sessionId) cancelHostSession(deps.bridge, sessionId)
       return
     }
@@ -313,11 +292,6 @@ const cancelVoiceSession = <TRange>(
   if (activeId) cancelHostSession(deps.bridge, activeId)
 }
 
-/**
- * Abandons an in-flight dictation without inserting anything, even once `voiceStop` has begun.
- * Used when the user deletes the provisional span during `transcribing`/`polishing`: bumping the
- * session revision makes `runVoiceStop` drop its transcript, and any in-flight polish is aborted.
- */
 const discardPendingVoice = <TRange>(
   deps: VoiceInputDeps<TRange>,
   store: VoiceStore,
@@ -329,7 +303,6 @@ const discardPendingVoice = <TRange>(
   session.skipPolish?.()
   session.skipPolish = null
   resetVoice(deps, store, session)
-  // Once `voiceStop` is in flight the host session already ended; only release a still-live mic.
   if (activeId && !wasStopping) cancelHostSession(deps.bridge, activeId)
 }
 
@@ -347,16 +320,9 @@ const hydrateVoiceState = async <TRange>(
     if (session.startAttempt || store.getSessionId()) return
     store.setSessionId(state.sessionId)
     applyHostState(deps, store, session, state)
-  } catch {
-    // Host voice commands are unavailable (e.g. non-Tauri preview); stay idle.
-  }
+  } catch {}
 }
 
-/**
- * Single-flight voice session state machine. Owns no React or DOM state: caret capture, provisional
- * partial rendering and transcript insertion are injected, so the composer decides where text
- * lands and `send()` is never reachable from here.
- */
 export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>) => {
   const store = createVoiceStore()
   const session = createVoiceSessionState<TRange>()

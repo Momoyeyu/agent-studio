@@ -64,7 +64,6 @@ class FakeScroller {
   }
 }
 
-// Mirrors the pre-0.7.10 ChatView useChatAutoScroll semantics to reproduce the send-time jitter.
 const createLegacyAutoScroll = (scroller: FakeScroller) => {
   let atBottom = true
   let lastHeight: number | null = null
@@ -110,13 +109,10 @@ const runSendAndStreamTrace = (
     onResize?: () => void
   }
 ) => {
-  // User sends a multi-line prompt: optimistic echo appends and the composer shrinks back to 44px.
   scroller.grow(120)
   scroller.resizeViewport(180)
   handlers.onResize?.()
   handlers.commit()
-  // Browser frame order under 100ms streaming deltas: DOM grows -> queued scroll events from the
-  // previous frame's write dispatch against the new scrollHeight -> paint -> effect pins again.
   for (const deltaPx of [300, 180, 240, 160, 220]) {
     scroller.grow(deltaPx)
     scroller.flushScrollEvents(handlers.onScroll)
@@ -297,7 +293,6 @@ describe('chat stick-to-bottom controller', () => {
   it('keeps the last message fully visible when the attachment strip or a wrapped line shrinks the viewport', () => {
     const h = createHarness()
     h.commit()
-    // Attachment strip mounts (+56px thumb + padding) and the textarea wraps one line (+22px).
     h.scroller.resizeViewport(-70)
     h.onResize()
     expect(h.scroller.scrollTop).toBe(maxScrollTop(h.scroller.geometry()))
@@ -307,7 +302,6 @@ describe('chat stick-to-bottom controller', () => {
     expect(h.controller.isFollowing()).toBe(true)
     expect(h.scroller.scrollTop).toBe(maxScrollTop(h.scroller.geometry()))
 
-    // Removing the attachment grows the viewport again; the browser clamps scrollTop and we stay pinned.
     h.scroller.resizeViewport(70)
     h.onResize()
     h.scroller.grow(140)

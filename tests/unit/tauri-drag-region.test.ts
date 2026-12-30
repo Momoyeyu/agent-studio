@@ -153,11 +153,6 @@ const isPortalTag = (tag: string, imports: ReadonlyMap<string, ImportBinding>): 
   return tag === 'Portal' && Boolean(binding?.specifier.startsWith('@radix-ui/'))
 }
 
-// Walks one module in the header's inline render graph. Portaled subtrees (`*.Portal`,
-// `createPortal(...)`) leave `<header>`'s DOM and are pruned. Tauri `drag.js` under
-// `data-tauri-drag-region="deep"` only auto-exempts clickable elements, so inline overlays and
-// non-clickable elements with pointer/click handlers need an explicit `data-tauri-drag-region="false"`
-// (on themselves or an ancestor in every caller).
 const analyzeHeaderModule = (
   fileName: string,
   text: string,
@@ -180,8 +175,6 @@ const analyzeHeaderModule = (
     if (isPortalTag(tag, imports)) return
     const hasAttr = hasDragExemption(opening, source)
     if (hasAttr) exemptions += 1
-    // Only intrinsic elements are guaranteed to put `data-tauri-drag-region` into the DOM; a custom
-    // component might drop the prop, so its subtree is not treated as exempt.
     const isIntrinsic = /^[a-z]/.test(tag)
     const exemptHere = isIntrinsic && hasAttr
     const childNoDrag = inNoDrag || exemptHere
@@ -320,7 +313,6 @@ describe('header inline overlay & interactive element Tauri drag contract', () =
       expect(reachedUnprotected, expected).toContain(expected)
     }
     expect(overlays).toBeGreaterThanOrEqual(2)
-    // Guards the explicit `data-tauri-drag-region="false"` attributes that replaced `.titlebar-no-drag`.
     expect(exemptions).toBeGreaterThanOrEqual(21)
     expect(violations).toEqual([])
   })

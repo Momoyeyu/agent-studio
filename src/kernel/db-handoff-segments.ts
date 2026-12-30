@@ -24,7 +24,6 @@ export const recordHandoffSegment = (
     fromPresetId: string
     previousSessionId: string | null
     note: string | null
-    /** Links the destination to its predecessor; written in the same transaction. */
     link?: HandoffLinkInput
   },
   now = Date.now()
@@ -53,8 +52,6 @@ const insertHandoffSegment = (
   let closed: ChatSessionSegment | null = null
   if (latest) {
     if (!latest.session_id && input.previousSessionId) {
-      // Bind and close in one UPDATE so the partial open-session index is never violated even if
-      // a peer currently holds an open segment on the previous session.
       const endedAt = latest.ended_at ?? Math.max(latest.started_at, now)
       db.prepare('UPDATE node_session_segments SET session_id = ?, ended_at = ? WHERE id = ?').run(
         input.previousSessionId,
@@ -96,11 +93,6 @@ const insertHandoffSegment = (
   return { previous: closed, next }
 }
 
-/**
- * Closes the current handoff destination and opens a `return` segment on the predecessor session.
- * The node row must already carry the restored predecessor launch. Runs inside the caller's
- * transaction; the caller notifies the transition after commit.
- */
 export const openReturnSegment = (
   db: DatabaseSync,
   nodeId: string,
@@ -124,10 +116,6 @@ export const openReturnSegment = (
   return { destination, segment }
 }
 
-/**
- * Undoes an unstarted return: removes the return segment and reopens the handoff destination.
- * Refuses when anything else became the latest segment in the meantime.
- */
 export const discardReturnSegment = (
   db: DatabaseSync,
   nodeId: string,

@@ -12,7 +12,6 @@ import type { StudioDb } from './db.ts'
 import type { PtyManager } from './pty-manager.ts'
 import type { CliLaunchableProbe } from './service-cli-availability.ts'
 
-/** Internal kernel operations shared by node coordinators. Each takes only the subset it needs. */
 export interface NodeServiceHost {
   readonly db: StudioDb
   readonly pty: PtyManager

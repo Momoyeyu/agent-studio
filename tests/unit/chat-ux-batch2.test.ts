@@ -36,7 +36,6 @@ describe('markdown inline image_ref parsing', () => {
     expect(json).toContain('"index":1')
     expect(json).not.toContain('"index":2')
     expect(json).not.toContain('"index":3')
-    // Plain @name is never auto-converted to a reference.
     expect(parseInline('@[foo] @name')).toEqual([{ type: 'text', text: '@[foo] @name' }])
   })
 })
@@ -103,7 +102,6 @@ describe('composer height and markdown line helpers', () => {
       { text: '重点', tone: 'strong' },
       { text: '**', tone: 'marker' },
     ])
-    // Hand-typed @worker / @src/main.ts never produce a special tone in the composer.
     expect(tokenizeComposerInline('ask @worker about @src/main.ts')).toEqual([
       { text: 'ask @worker about @src/main.ts', tone: 'plain' },
     ])

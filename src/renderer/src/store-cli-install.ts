@@ -13,7 +13,6 @@ export type CliInstallJobsMap = Readonly<Record<string, CliInstallJob>>
 
 export interface CliInstallSnapshot {
   jobs: CliInstallJobsMap
-  /** Presets whose `preset.install` RPC is still in flight (before `running` lands). */
   pending: ReadonlySet<string>
 }
 
@@ -34,11 +33,9 @@ const sameJobSnapshot = (a: CliInstallJob | undefined, b: CliInstallJob): boolea
 const isStaleJob = (prev: CliInstallJob | undefined, job: CliInstallJob): boolean => {
   if (!prev) return false
   if (job.started_at < prev.started_at) return true
-  // A late `running` RPC reply must never regress a run already finished via WS.
   return job.started_at === prev.started_at && isTerminal(prev) && !isTerminal(job)
 }
 
-/** Local `running` jobs missing from a fresh `preset.installStatus` (e.g. kernel restarted mid-run). */
 export const selectInterruptedJobs = (
   jobs: CliInstallJobsMap,
   hydrated: readonly CliInstallJob[],
@@ -50,11 +47,6 @@ export const selectInterruptedJobs = (
   )
 }
 
-/**
- * Module-level CLI install job store: survives closing Settings or switching tabs. Initial hydration
- * seeds history silently; toasts fire only when a run is observed leaving `running` (live WS, fast WS
- * before the RPC reply, or reconnect hydration of a run seen running), at most once per run.
- */
 export const createCliInstallStore = (deps: {
   installPreset: (id: string, action?: CliInstallAction) => Promise<CliInstallJob>
   listPresetInstalls: () => Promise<CliInstallJob[]>
@@ -111,8 +103,6 @@ export const createCliInstallStore = (deps: {
     } catch (err) {
       if (!isRunning(presetId)) toast?.error(err instanceof Error ? err.message : String(err))
     } finally {
-      // Clear once the RPC settles (applyJob already read `startedHere` for instant completions),
-      // so a later kernel restart can detect the running job as interrupted.
       if (pendingStarts.delete(presetId)) publish()
     }
   }
@@ -122,12 +112,10 @@ export const createCliInstallStore = (deps: {
     try {
       list = await deps.listPresetInstalls()
     } catch {
-      // Kernel may be restarting; WS events and the next reconnect re-hydrate.
       return
     }
     if (!Array.isArray(list)) return
     for (const job of list) applyJob(job, 'hydrate')
-    // Fail forgotten in-flight jobs silently so their rows never spin forever.
     for (const local of selectInterruptedJobs(snapshot.jobs, list, pendingStarts)) {
       const verb = local.action === 'install' ? '安装' : '更新'
       const interrupted: CliInstallJob = {

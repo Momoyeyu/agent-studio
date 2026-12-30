@@ -149,7 +149,6 @@ export class FakeElement {
     return out
   }
 
-  /** Supports the composer selectors only: comma-separated `[attr]` presence checks. */
   querySelectorAll(selector: string): FakeElement[] {
     const names = selector
       .split(',')
@@ -251,7 +250,6 @@ export class FakeRange {
     return copy
   }
 
-  /** Collapsed insert: splits a text container like the DOM, or splices into an element. */
   insertNode(node: FakeNode): void {
     if (!this.collapsed) throw new Error('FakeRange.insertNode expects a collapsed range')
     const container = this.startContainer
@@ -357,7 +355,6 @@ export const createFakeComposer = () => {
   return { doc, host, asHost: host as unknown as HTMLElement }
 }
 
-/** Installs the `Node` / `NodeFilter` / `HTMLElement` globals the composer DOM helpers read. */
 export const fakeDomGlobals = () => {
   class StubNode {}
   Object.assign(StubNode, { TEXT_NODE, ELEMENT_NODE })

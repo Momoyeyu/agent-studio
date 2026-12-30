@@ -62,7 +62,6 @@ const shouldShowInteractionBanner = (
       (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
   )
 
-// Chat-only dictation chord (Cmd/Ctrl+Shift+M): only the active Chat composer owns a voice session.
 const useVoiceInputShortcut = (nodeId: string | null, enabled: boolean) => {
   useEffect(() => {
     if (!enabled || !nodeId) return

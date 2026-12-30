@@ -39,7 +39,6 @@ export const readAgyLastConversationForCwd = (
   return null
 }
 
-// Antigravity updates workspace-keyed cache/last_conversations.json on new/resumed sessions.
 export const probeAgyLastConversations = (
   files: string[],
   lastSeen: Map<string, string | null>,

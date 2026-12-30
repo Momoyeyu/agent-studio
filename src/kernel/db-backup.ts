@@ -51,9 +51,7 @@ const readPackageVersion = (): string => {
       if (parsed.name === 'agent-studio' && typeof parsed.version === 'string' && parsed.version) {
         return parsed.version
       }
-    } catch {
-      // Try the next layout (src/kernel in dev vs out/main/kernel in packaged builds).
-    }
+    } catch {}
   }
   return '0.0.0'
 }
@@ -112,8 +110,6 @@ export const readTableCounts = (db: DatabaseSync): BackupCounts => {
   }
 }
 
-// A backup file may only be touched when it is a plain, non-symlink regular file whose realpath
-// stays strictly inside backups/ (guards rotation and failure cleanup against symlink escapes).
 export const resolveSafeBackupFile = (backupsDir: string, name: string): string | null => {
   if (!name || basename(name) !== name || name.includes('/') || name.includes('\\')) return null
   const target = join(backupsDir, name)
@@ -133,9 +129,7 @@ export const removeBackupFileSafe = (backupsDir: string, name: string): void => 
   if (!target) return
   try {
     rmSync(target, { force: true })
-  } catch {
-    // Best-effort cleanup; never mask the original error.
-  }
+  } catch {}
 }
 
 export const backupRecordPath = (backupsDir: string, file: string): string =>
@@ -169,8 +163,6 @@ export const readBackupRecord = (recordPath: string): BackupRecord | null => {
 export const readLastBackupRecord = (backupsDir: string): BackupRecord | null =>
   readBackupRecord(join(backupsDir, LAST_BACKUP_FILE))
 
-// Each backup carries its own immutable `<file>.json` manifest so G2 can verify the sha256 of
-// every retained backup, not only the newest one recorded in last-backup.json.
 export const readRecordForBackup = (backupsDir: string, file: string): BackupRecord | null => {
   const sidecar = readBackupRecord(backupRecordPath(backupsDir, file))
   if (sidecar?.file === file) return sidecar
@@ -184,7 +176,6 @@ export const writeBackupRecord = (backupsDir: string, record: BackupRecord): voi
   writeFileAtomicSync(join(backupsDir, LAST_BACKUP_FILE), body, false, 0o600)
 }
 
-/** Tightens backups/ to 0700 and every plain `.db` / `.json` inside it to 0600 (symlinks skipped). */
 export const tightenBackupDirPermissions = (backupsDir: string): void => {
   if (process.platform === 'win32') return
   let names: string[]

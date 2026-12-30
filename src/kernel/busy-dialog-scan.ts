@@ -1,9 +1,6 @@
 import { AGENT_SWARM_HEADER_LINE_RE, isBusyActivityLine } from './busy-chrome.ts'
 import { ESC_INTERRUPT_RE, TIP_OR_TOOL_SUBLINE_RE } from './screen-activity.ts'
 
-// Approval/trust dialogs can appear below the last busy spinner frame while the CLI still counts
-// as busy. Return only the lines strictly below that frame so dialog detection can inspect them.
-// Dialog footers ("Esc to cancel") are intentionally excluded; only spinner/interrupt cues count.
 export const sliceBelowLastBusyLine = (nonEmpty: string[]): string[] => {
   for (let i = nonEmpty.length - 1; i >= 0; i -= 1) {
     const line = nonEmpty[i] ?? ''

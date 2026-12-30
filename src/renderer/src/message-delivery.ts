@@ -20,7 +20,6 @@ export const describeDeliveryFailure = (result?: MessageDeliveryResult): string 
 export const describeQueuedDelivery = (result: MessageDeliveryResult): string =>
   result.reason === 'still_busy' ? '节点仍在工作，消息已排队' : '消息已排队，等待节点处理'
 
-/** Post-send copy for ⌘/Ctrl+Enter; never claims injection unless the kernel reports it. */
 export const describeSendNowOutcome = (result: MessageDeliveryResult): string => {
   if (result.delivery === 'queued') return '节点暂时无法立即接收，消息已排队'
   if (result.interrupt === 'steered') return '已注入当前回合'

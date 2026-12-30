@@ -162,7 +162,6 @@ describe('composer Enter right after compositionend', () => {
     expect(h.deps.composingRef.current).toBe(false)
     expect(h.deps.lastCompositionEndAtRef.current).toBe(null)
 
-    // WebKit can still emit the cancelled composition's `compositionend` after blur/reset.
     h.endComposition()
     expect(h.deps.lastCompositionEndAtRef.current).toBe(null)
     expect(h.deps.confirmEnterPendingRef.current).toBe(false)

@@ -29,7 +29,6 @@ const useWorkspaceShell = () => {
   useIdlePreload(WORKSPACE_PRELOADERS)
   useReferenceCopy()
   const store = useStudioStore()
-  // After useStudioStore so the store drains pre-mount buffered Kernel events first.
   useRendererDecisionNotifications()
   const toast = useToast()
   const dialogs = useWorkspaceDialogs()

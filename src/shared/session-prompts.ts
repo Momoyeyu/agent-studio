@@ -113,11 +113,6 @@ const extractFromJsonLine = (brand: string, obj: Record<string, unknown>, out: s
   }
 }
 
-/**
- * Extract the first real end-user prompts from a session transcript sample
- * (JSONL lines or a JSON chat document), ignoring local slash-command records,
- * meta/sidechain entries, tool results, and injected system reminders.
- */
 export const extractSessionUserPrompts = (
   brand: string,
   raw: string,
@@ -139,9 +134,7 @@ export const extractSessionUserPrompts = (
         }
         if (out.length >= MAX_EXTRACTED_PROMPTS) break
       }
-    } catch {
-      // Partially flushed .json chat file; wait for the next poll.
-    }
+    } catch {}
     return out
   }
 

@@ -120,8 +120,6 @@ const TerminalViewComponent = ({
   )
 }
 
-// Only the active node's identity and paste-path context matter here; per-node start/stop/remove
-// transitions arrive via onNodeLifecycle so background status flips never re-render the terminal.
 export const TerminalView = memo(
   TerminalViewComponent,
   (prev, next) =>

@@ -35,7 +35,6 @@ interface WorkspaceDialogsProps {
   onConfirmSettingsExit: () => void
   onCancelSettingsExit: () => void
   onOpenPresetSettings: () => void
-  /** Selects the node and shows its terminal, e.g. to answer a picker a command opened. */
   onOpenTerminal: (node: AgentNode) => void
 }
 

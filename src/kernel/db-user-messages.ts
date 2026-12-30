@@ -51,7 +51,6 @@ export const listUnconfirmedUserMessages = (
   }))
 }
 
-/** Recent direct user prompts whose landing in the harness session log is not yet proven. */
 export const listUserMessagesToReconcile = (
   db: StudioDb,
   since: number,

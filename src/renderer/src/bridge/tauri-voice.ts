@@ -37,7 +37,6 @@ const nonBlankString = (value: unknown): string | null =>
 const finiteOrZero = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0
 
-/** Tauri rejects `invoke` with the deserialized plain object `{ code, message }`, not an `Error`. */
 export const parseVoiceError = (err: unknown): VoiceError => {
   if (isRecord(err)) {
     const code = typeof err.code === 'string' ? err.code : ''
@@ -62,7 +61,6 @@ const normalizeVoiceState = (raw: unknown): VoiceStateEvent | null => {
     status: status as VoiceStatus,
     elapsedMs: Math.max(0, finiteOrZero(raw.elapsedMs)),
     level: Math.min(1, Math.max(0, finiteOrZero(raw.level))),
-    // Partials only exist while recording; never surface a stale provisional span after stop/cancel.
     partialText:
       status === 'recording' && typeof raw.partialText === 'string' ? raw.partialText : '',
     error: raw.error == null ? null : parseVoiceError(raw.error),

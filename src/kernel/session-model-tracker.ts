@@ -12,10 +12,6 @@ const MODEL_COMMAND_SIGNAL_WINDOW_MS = 15000
 
 type ModelCommandShape = Pick<ModelCommandRequest, 'model' | 'picker'>
 
-/**
- * Parses a normalized `/model` line: the first non-flag token is the requested model, bare `/model`
- * opens a picker, and flag-only forms (Codex `/model --reasoning=high`) keep the current model.
- */
 export const parseModelCommandLine = (normalized: string): ModelCommandShape | null => {
   if (!normalized.startsWith('/')) return null
   const [name, ...tokens] = normalized.split(' ')
@@ -24,11 +20,6 @@ export const parseModelCommandLine = (normalized: string): ModelCommandShape | n
   return { model: tokens.find((token) => token && !token.startsWith('-')) ?? null, picker: false }
 }
 
-/**
- * Launch authority after a confirmed `/model`: `default` restores follow-CLI-default (`null`), an
- * unresolved display label (e.g. "Opus 4.6" with no catalog match) stays display-only, and a custom
- * startup command keeps owning its own flags (`model` stays `null`).
- */
 export const confirmedNodeModel = (node: AgentNode, model: string): string | null | undefined => {
   if (node.startup_command?.trim()) return undefined
   const trimmed = model.trim()
@@ -37,8 +28,6 @@ export const confirmedNodeModel = (node: AgentNode, model: string): string | nul
   return next === node.model ? undefined : next
 }
 
-// Tracks which session owns a node's session-detected model and when an explicit `/model` switch
-// happened, so same-session restarts keep guarding against pre-switch transcript records.
 export class SessionModelTracker {
   private readonly sessionIds = new Map<string, string>()
   private readonly switchedAt = new Map<string, { sessionId: string; at: number }>()

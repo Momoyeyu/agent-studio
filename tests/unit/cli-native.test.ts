@@ -99,7 +99,6 @@ describe('studio command: raw native line', () => {
       'x',
       '--help',
     ])
-    // Other commands keep their normal flag parsing.
     expect(parseArgs(['send', '@w', '/model', '--json']).flags).toEqual({ json: true })
   })
 

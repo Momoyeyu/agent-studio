@@ -1,6 +1,5 @@
 import type { ChatSessionSegment } from '../shared/types.ts'
 
-/** System line announcing a segment that starts while the timeline is live. */
 export const segmentStartText = (segment: ChatSessionSegment): string => {
   if (segment.kind === 'handoff') {
     const from = segment.from_preset_id ? `从 ${segment.from_preset_id} ` : ''

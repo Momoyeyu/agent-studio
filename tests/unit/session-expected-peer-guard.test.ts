@@ -269,12 +269,10 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
         now + 20
       )
     ).toBe(true)
-    // Provisional C reserves S_C; live C continues to reserve it until bound or grace expires.
     expect(isClaimed(SESS_C)).toBe(true)
     live.set(c.id, cLive)
     expect(isClaimed(SESS_C)).toBe(true)
 
-    // Once C binds S_C, ownership stays exclusive via boundSessionId + DB session_id.
     cLive.boundSessionId = SESS_C
     cLive.hasCapturedSessionSinceStart = true
     db.updateNode(c.id, { session_id: SESS_C })
@@ -312,8 +310,6 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
       lastSessionSignalAt: now,
       pendingSwitchAt: now,
     }
-    // C started 20s ago without a pinned session or prompt yet, so neither file is individually
-    // excluded; both land in the same accepted batch with no evidence.
     const cPeer = {
       nodeId: 'n-c',
       brand: 'claude',
@@ -358,7 +354,6 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
     expect(seenFiles.has(bClearFile)).toBe(false)
     expect(seenFiles.has(cFile)).toBe(false)
 
-    // Once C binds S_C, the next poll revisits the deferred batch and claims B's /clear file.
     cPeer.boundSessionId = SESS_C
     cPeer.hasCapturedSessionSinceStart = true
     const second = scanGlobSessionFiles(makeCtx(), true)
@@ -382,7 +377,6 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
       lastSessionSignalAt: now,
       pendingSwitchAt: now,
     })
-    // BUG-F repro: C was launched with --session-id S_C and INIT[C] via CLI arg (not recentPrompts).
     const cLive = stubLive(c.id, { startedAt: now, expectedInitialSessionId: SESS_C })
     const live = new Map<string, LiveNode>([
       [b.id, bLive],
@@ -417,7 +411,6 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
 
     writeClaudeFile(projectDir, cwd, SESS_B_CLEAR, null, now + 100)
     writeClaudeFile(projectDir, cwd, SESS_C, 'INIT[C] unique-task', now + 200)
-    // S_C is reserved by C's expectedInitialSessionId; B binds only its own /clear transcript.
     expect(handle?.flushNow()).toBe(SESS_B_CLEAR)
     expect(bLive.boundSessionId).toBe(SESS_B_CLEAR)
     expect(db.getNode(c.id)?.session_id).toBeNull()

@@ -191,7 +191,6 @@ describe('cold-start auto-recovery initial viewport handshake', () => {
       autoRestore: true,
       initialViewportWaitMs,
       recoveryOptions: { concurrency: 2, staggerMs: 0 },
-      // PTY spawn is stubbed below; skip host CLI install probing so CI needs no real CLIs.
       cliAvailability: new CliAvailability({
         getUserPath: async () => '',
         probeExecutable: () => '/fake/cli',

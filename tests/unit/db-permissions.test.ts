@@ -89,7 +89,6 @@ describe.skipIf(!isPosix)('studio.db owner-only permissions (POSIX)', () => {
     } finally {
       db.close()
     }
-    // Not the Studio home root: an arbitrary caller-supplied directory must keep its mode.
     expect(modeOf(dir)).toBe(0o755)
   })
 
@@ -113,7 +112,6 @@ describe.skipIf(!isPosix)('studio.db owner-only permissions (POSIX)', () => {
     const dbPath = join(dir, 'studio.db')
     seedDb(dbPath)
 
-    // Hold a second WAL connection open so SQLite keeps -wal/-shm on disk like a live 0.10.1 run.
     const holder = new DatabaseSync(dbPath)
     let reopened: StudioDb | null = null
     try {
@@ -192,13 +190,11 @@ describe.skipIf(!isPosix)('studio.db owner-only permissions (POSIX)', () => {
     chmodSync(legacySnapshot, 0o644)
     chmodSync(outsideTarget, 0o644)
 
-    // Second run within 24h on the same version: no new backup, but existing files still self-heal.
     guardDatabaseBeforeOpen(dbPath)
     expect(listBackupFiles(backupsDir)).toHaveLength(1)
     expect(modeOf(backupsDir)).toBe(0o700)
     expect(modeOf(join(backupsDir, backupFile))).toBe(0o600)
     expect(modeOf(legacySnapshot)).toBe(0o600)
-    // Symlinks inside backups/ are never followed.
     expect(modeOf(outsideTarget)).toBe(0o644)
   })
 
@@ -212,7 +208,6 @@ describe.skipIf(!isPosix)('studio.db owner-only permissions (POSIX)', () => {
 
     const backupsDir = join(dir, 'backups')
     const backupFile = listBackupFiles(backupsDir)[0] ?? ''
-    // Simulate a pre-hardening 0644 backup and a corrupt live DB.
     chmodSync(join(backupsDir, backupFile), 0o644)
     writeFileSync(dbPath, Buffer.from('not a sqlite database at all, padded'.repeat(64)))
     chmodSync(dbPath, 0o644)

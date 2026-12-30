@@ -17,8 +17,6 @@ type DeliverOutcome =
   | { status: 'failed'; error: unknown }
   | { status: 'partial'; blocker: string }
 
-// A queued prompt must always own a retry timer, even while the user holds protected input;
-// otherwise a draft cleared by an unhooked path would leave it wedged forever.
 const TYPING_RECHECK_MS = 1000
 
 const isTyping = (live: LiveNodeLookup, nodeId: string): boolean => {
@@ -29,8 +27,6 @@ const isTyping = (live: LiveNodeLookup, nodeId: string): boolean => {
 const isActive = (live: LiveNodeLookup, liveNode: LiveNode): boolean =>
   isCurrentLiveNode(live, liveNode) && !liveNode.userStopped
 
-// Decides whether a failed submit re-queues: urgent preemption or an open dialog keeps an ordinary
-// send queued, while a human direct send fails fast so the user sees why nothing was sent.
 export const classifySubmitFailure = (
   error: unknown,
   blocker: string | null,
@@ -47,9 +43,7 @@ export const classifySubmitFailure = (
 const notifyFailed = (item: DeferredPrompt, error: unknown): void => {
   try {
     item.onFailed?.(error)
-  } catch {
-    // Ignore callback failure during teardown.
-  }
+  } catch {}
 }
 
 export class DeferredPromptQueue {
@@ -129,17 +123,13 @@ export class DeferredPromptQueue {
           try {
             next.onOutcome?.({ delivery: 'queued', reason: 'pasted_before_blocker', written: true })
             next.onBlockerChange?.(outcome.blocker)
-          } catch {
-            // A notification failure cannot retry a prompt whose bytes already reached the PTY.
-          }
+          } catch {}
           notifyFailed(next, pastedBeforeBlockerError())
           continue
         }
         try {
           next.onDelivered?.()
-        } catch {
-          // Ignore callback failure during teardown.
-        }
+        } catch {}
       }
     } finally {
       liveNode.flushingDeferred = false
@@ -194,8 +184,6 @@ export class DeferredPromptQueue {
     } catch (error) {
       if (!isActive(this.live, liveNode)) return { status: 'failed', error }
       const blocker = liveNode.writer.currentBlocker()
-      // Stay queued across urgent preemptions and while an interactive dialog remains open;
-      // a redraw alone (SCREEN_PENDING) must not loop the queue forever.
       if (error instanceof PromptWaitPreemptedError || (blocker && blocker !== SCREEN_PENDING)) {
         return { status: 'deferred' }
       }

@@ -48,8 +48,6 @@ export interface NodeCliAvailabilityInput {
   presets: CommandPreset[]
   cwd?: string
   label?: string
-  // Set false for read-only checks (e.g. default install action) so they never suppress the
-  // `changed` flag of the next `refreshPresets` broadcast.
   recordPresetStatus?: boolean
 }
 
@@ -77,8 +75,6 @@ export class CliAvailability {
     this.now = deps.now ?? Date.now
   }
 
-  // `keepPresetStatus` lets preset edits keep showing the last known status until the background
-  // reprobe finishes, instead of broadcasting `installed: undefined` and then broadcasting again.
   invalidate(presetId?: string, options: { keepPresetStatus?: boolean } = {}): void {
     this.cache.clear()
     if (options.keepPresetStatus) return
@@ -131,8 +127,6 @@ export class CliAvailability {
     return installed
   }
 
-  // Sync decoration for snapshots and `presets` broadcasts: uses only the last probe result so it
-  // never blocks; `installed` stays undefined until the first probe completes.
   decoratePresets(presets: readonly CommandPreset[]): CommandPreset[] {
     return presets.map((preset) => {
       const hint = installHintForBrand(preset.base_preset_id ?? preset.id)
@@ -145,8 +139,6 @@ export class CliAvailability {
     })
   }
 
-  // Accepts a table reader so `preset.list({ refresh: true })` reads the latest presets AFTER
-  // login PATH discovery instead of returning a snapshot taken before a slow shell probe.
   async refreshPresets(
     presetsOrReader: readonly CommandPreset[] | (() => readonly CommandPreset[]),
     options: { refresh?: boolean } = {}
@@ -166,19 +158,11 @@ export class CliAvailability {
         if (this.forcedDiscovery === discovery) this.forcedDiscovery = null
       }
     } else {
-      // Wait for an in-flight forced login PATH discovery so concurrent reads and post-upsert
-      // reprobes observe the refreshed PATH instead of racing it with stale cached results.
       if (this.forcedDiscovery) await this.forcedDiscovery.catch(() => '')
       userPath = await this.deps.getUserPath()
     }
-    // Everything after `await` is synchronous, so checking staleness here keeps both the TTL cache
-    // and `presetStatus` consistent: a forced run is only superseded by a newer forced run, a
-    // cached run by any newer run.
     const stale = force ? forcedRun !== this.forcedSeq : seq !== this.refreshSeq
     if (stale) {
-      // Follow the newest forced login PATH discovery (its synchronous probe runs first in
-      // promise-reaction order, then clears or replaces `forcedDiscovery`), so even 3+ overlapping
-      // forced refreshes never read pre-refresh status. Terminates: each step awaits a newer run.
       while (force && this.forcedDiscovery) {
         await this.forcedDiscovery.catch(() => '')
       }
@@ -213,8 +197,6 @@ export class CliAvailability {
         platform: this.platform,
       })
     }
-    // `launch.command` / `preset.command` is passed verbatim to nodePty.spawn (no shell), so paths
-    // with spaces must never be re-split.
     if (input.launch) {
       const token = input.launch.command.trim() || null
       return {
@@ -230,10 +212,6 @@ export class CliAvailability {
     return { token: null, label: input.label ?? '', unverifiable: true }
   }
 
-  // Single judgment shared by `PtyManager.start()` and the `createTask`/`recruit`/handoff
-  // pre-checks. Always probes fresh (login PATH stays cached, filesystem stat is cheap) so a CLI
-  // installed seconds ago is never rejected by a stale negative TTL entry; `startup_command`
-  // misses fall back to the login shell so functions/aliases (e.g. `nvm`) are not blocked.
   async getNodeCliAvailability(input: NodeCliAvailabilityInput): Promise<NodeCliAvailability> {
     const userPath = await this.deps.getUserPath()
     const target = this.resolveNodeTarget(input, userPath)
@@ -245,7 +223,6 @@ export class CliAvailability {
         this.platform,
         { cwd: target.cwd }
       )
-      // null = shell timed out / unavailable: fail open rather than block a valid startup command.
       installed = resolved !== false
     }
     if (!input.startupCommand?.trim() && input.preset && input.recordPresetStatus !== false) {

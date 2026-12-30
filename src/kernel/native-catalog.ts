@@ -12,7 +12,6 @@ import { type ObservedCommand, observeNativePalette } from './native-observe.ts'
 import { nodePresetBrand } from './preset-resolution.ts'
 import type { StudioService } from './service.ts'
 
-/** Palette entries a guarded live observation saw, bound to the live process that showed them. */
 const observedByNode = new Map<string, { incarnation: number; commands: ObservedCommand[] }>()
 
 export const rememberObservedCommands = (
@@ -23,7 +22,6 @@ export const rememberObservedCommands = (
   observedByNode.set(nodeId, { incarnation, commands: [...commands] })
 }
 
-/** Observed entries for the node's current process; a restart or handoff invalidates them. */
 export const observedCommands = (service: StudioService, nodeId: string): ObservedCommand[] => {
   const live = service.pty.liveNodes.get(nodeId)
   const entry = observedByNode.get(nodeId)
@@ -82,11 +80,6 @@ const catalogCommands = (
   return [...known, ...extra]
 }
 
-/**
- * The node's native controls: launch options and known commands from the capability table, the
- * trusted CLI help when refreshed, and names from an explicit live observation. Every entry says
- * where it came from; gaps are listed as unavailable instead of being guessed.
- */
 export const buildNativeCatalog = async (
   service: StudioService,
   node: AgentNode,

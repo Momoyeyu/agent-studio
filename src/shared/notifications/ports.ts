@@ -14,16 +14,11 @@ export interface NotificationTimers {
   clearTimeout: (handle: unknown) => void
 }
 
-// Reads globals at call time so host fake timers (e.g. Vitest) still apply when no port is injected.
 export const systemNotificationTimers: NotificationTimers = {
   setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
-/**
- * `fallbackTarget` is the best-known target at show time. Shells that persist `batchId → payload`
- * (Tauri) use it only when a click outlives the WebView; live clicks still re-pick lazily via `onClick`.
- */
 export type ShowNotificationPort = (
   content: NotificationBatchContent,
   onClick: () => void,
@@ -46,6 +41,5 @@ export interface DecisionNotificationsCoreDeps {
   now?: NotificationClock
   timers?: NotificationTimers
   coalesceWindowMs?: number
-  /** Cap pre-hydration buffered events (default: unbounded). */
   maxBufferedEvents?: number
 }

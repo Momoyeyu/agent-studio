@@ -31,9 +31,7 @@ export const currentProcessIdentity = (): ProcessIdentity => {
   let exeRealpath = process.execPath
   try {
     exeRealpath = realpathSync(process.execPath)
-  } catch {
-    // Keep process.execPath when the executable cannot be resolved on disk.
-  }
+  } catch {}
   return {
     startedAtMs: Math.round(Date.now() - process.uptime() * 1000),
     exeRealpath,
@@ -61,9 +59,6 @@ export const isSameProcessIdentity = (
     normalizeExePath(actual.exeRealpath, platform) ===
     normalizeExePath(expected.exeRealpath, platform)
   if (!isSameExe) return false
-  // On Linux, ps lstart derives from btime = CLOCK_REALTIME - CLOCK_BOOTTIME, so a wall-clock step
-  // shifts a live owner's probed start time away from the value frozen in its lock. Treat that
-  // ambiguity as fail-closed (same executable => still owned) rather than reclaiming a live lock.
   if (platform === 'linux') return true
   return Math.abs(actual.startedAtMs - expected.startedAtMs) <= PROCESS_START_TOLERANCE_MS
 }

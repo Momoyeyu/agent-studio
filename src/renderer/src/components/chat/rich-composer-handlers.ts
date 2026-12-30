@@ -58,7 +58,6 @@ export const runExecCommand = (doc: Document, command: string, value: string): b
   }
 }
 
-/** Routes Enter / Shift+Enter paragraph breaks through `insertSegments` so chip cushions stay valid. */
 export const useComposerLineBreaks = (
   hostRef: RefObject<HTMLDivElement | null>,
   editable: boolean,
@@ -120,7 +119,6 @@ export interface RichComposerHandlerDeps {
   syncHeight: () => void
   updateTrigger: () => void
   refreshDisplays: (host: HTMLElement) => void
-  /** Replays voice DOM writes deferred while IME composition was active (optional in tests). */
   flushVoiceWrites?: () => void
   onPasteImage: () => void
   onSend: () => void
@@ -176,9 +174,6 @@ const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerH
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
     event.preventDefault()
-    // Draft state excludes uncommitted voice text, so sending now would silently drop it; block
-    // both Send and Send-now until dictation is finalized or cancelled (Shift+Enter still breaks).
-    // `hasVoicePartial` is phase-driven (active dictation OR a live span), not a DOM query alone.
     if (deps.hasVoicePartial()) {
       deps.onVoiceBlocked?.()
       return
@@ -200,7 +195,6 @@ const handlePaste = (event: ClipboardEvent<HTMLDivElement>, deps: RichComposerHa
     if (!deps.disabled) deps.onPasteImage()
     return
   }
-  // Always intercept paste so external HTML/styles can never enter the composer DOM.
   event.preventDefault()
   const host = event.currentTarget
   if (!deps.editable) return
@@ -237,9 +231,6 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
     deps.setTriggerQuery(null)
     deps.setHovered(null)
     if (!deps.composingRef.current) return
-    // Losing focus mid-composition may never deliver `compositionend`; clear the flag so Enter
-    // still sends when focus returns, capture whatever text the browser committed, and replay any
-    // voice transcript deferred behind the composition so it is never lost on blur.
     deps.resetComposition()
     deps.syncFromDom()
     deps.syncHeight()
@@ -253,8 +244,6 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
     deps.setTriggerQuery(null)
   },
   onCompositionEnd: (_event: CompositionEvent<HTMLDivElement>) => {
-    // Blur, node switch, or read-only may already have reset composition; a late `compositionend`
-    // for that cancelled session must not re-arm the Enter guard on the next focus or node.
     const wasComposing = deps.composingRef.current
     deps.composingRef.current = false
     if (wasComposing) {
@@ -267,7 +256,6 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
     deps.syncFromDom()
     deps.syncHeight()
     deps.updateTrigger()
-    // After `syncFromDom` commits the IME text (and notices any user-deleted span), replay voice writes.
     deps.flushVoiceWrites?.()
   },
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => handlePaste(event, deps),

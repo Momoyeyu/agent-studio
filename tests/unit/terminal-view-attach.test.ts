@@ -199,7 +199,6 @@ const mountHarness = (visible: boolean, previousRefs?: TerminalRefs) => {
     get clientHeight() {
       return harness.stage.height
     },
-    // visibility:hidden keeps offsetParent non-null; display:none makes it null.
     get offsetParent() {
       return harness.stage.width > 0 ? ({} as Element) : null
     },
@@ -266,7 +265,6 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     const view = mountHarness(false)
     const session = view.refs.sessionsRef.current.get(NODE_ID)
 
-    // Before snapshot hydration completes, kernel already knows the real Stage grid (not 120x32).
     expect(harness.api.terminalResize).toHaveBeenCalledTimes(1)
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
       NODE_ID,
@@ -284,7 +282,6 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     expect(harness.focusTerminal).not.toHaveBeenCalled()
     expect(isNodeVisibleAtBottom(NODE_ID)).toBe(false)
 
-    // Sidebar collapse / Diff drawer toggle while staying in Chat view.
     harness.stage.width = 960
     harness.triggerLayout()
     harness.flushFrames()
@@ -296,14 +293,12 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
       false
     )
 
-    // Switching back to Terminal keeps the exact same grid and claims the read surface.
     view.setVisible(true)
     harness.flushFrames()
     expect(session?.term.cols).toBe(expectedCols(960))
     expect(session?.term.rows).toBe(expectedRows(820))
     expect(isNodeVisibleAtBottom(NODE_ID)).toBe(true)
 
-    // Switching back to Chat stops terminal writes/layout from claiming the read surface.
     view.setVisible(false)
     harness.emitWrite()
     harness.triggerLayout()
@@ -365,7 +360,6 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     harness.stage.width = 1600
     const second = mountHarness(true, first.refs)
     const session = second.refs.sessionsRef.current.get(NODE_ID)
-    // Stale sessions rehydrate their snapshot, but the PTY gets the new Stage size right away.
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
       NODE_ID,
       expectedCols(1600),
@@ -389,10 +383,8 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     const session = second.refs.sessionsRef.current.get(NODE_ID)
     harness.api.terminalResize.mockClear()
 
-    // Old in-flight hydration finishes at its narrow 70-col serialized snapshot size.
     harness.finishHydration(70)
     expect(session?.hydrating).toBe(true)
-    // Its completion must trigger a new request that covers the gap while detached.
     harness.finishHydration(70)
     harness.flushFrames()
 
@@ -467,7 +459,6 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
       harness.flushFrames()
       harness.api.terminalResize.mockClear()
 
-      // Reports spacer / Diff drawer Suspense swap storm: 70 -> 66 -> 70 -> 130 -> 123 -> 130.
       for (const cols of [70, 66, 70, 130, 123, 130]) {
         harness.config.proposeColsOverride = cols
         harness.triggerLayout()
@@ -478,7 +469,6 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
       expect(transientCalls.length).toBeGreaterThan(0)
       expect(transientCalls.every((call) => call[3] === false)).toBe(true)
 
-      // 40ms elapsed since the last notifyLayout; 259ms more keeps us inside the 300ms quiet window.
       vi.advanceTimersByTime(259)
       harness.flushFrames()
       expect(harness.api.terminalResize.mock.calls.some((call) => call[3] === true)).toBe(false)
@@ -490,7 +480,6 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
       )
       expect(settledAfterStorm).toEqual([[NODE_ID, 130, expectedRows(820), true]])
 
-      // Horizontal divider drag keeps col-resize on body until released.
       harness.api.terminalResize.mockClear()
       document.body.style.cursor = 'col-resize'
       harness.config.proposeColsOverride = 110

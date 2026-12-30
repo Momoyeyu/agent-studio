@@ -24,7 +24,6 @@ export interface FocusAggregator {
   readonly dispose: () => void
 }
 
-/** Aggregates renderer focus + visibility into `focusedAndVisible` (true only when both hold). */
 export const createFocusAggregator = (initialFocused: boolean, initialVisible: boolean) => {
   let focused = initialFocused
   let visible = initialVisible
@@ -55,8 +54,6 @@ const MAX_PENDING_CLICKS = 16
 const MAX_PENDING_OPEN_SETTINGS = 4
 const MAX_PENDING_KERNEL_EVENTS = 4
 
-// Buffers items that arrive before the first subscriber attaches (e.g. right after window recreation),
-// then replays them in order to that first subscriber.
 const createBufferedChannel = <T>(maxPending: number) => {
   const listeners = new Set<(item: T) => void>()
   const pending: T[] = []
@@ -91,9 +88,7 @@ export interface TauriRuntimeBridge {
   readonly kernel: KernelTransport
   readonly focus: FocusAggregator
   readonly dispatchNavigate: (payload: NotificationNavigatePayload) => void
-  /** Fires after WS (re)connect, including the reconnect triggered by a guardian endpoint refresh. */
   readonly onReconnect: (callback: () => void) => Unsubscribe
-  /** Emits ready-line `restored_from_backup` once at boot (buffered) and after a restart-time restore. */
   readonly subscribeRestoredFromBackup: (
     callback: (info: RestoredFromBackup) => void
   ) => Unsubscribe
@@ -123,13 +118,9 @@ interface HostEventChannels {
   onKernelRestarted: () => void
 }
 
-// Subscribed before `getKernelInfo()` so `Cmd+,`, notification clicks, or guardian events during kernel
-// startup land in the bounded buffers instead of being dropped before the App mounts.
 const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
   const unlistenNavigate = host
     .listenNotificationNavigate((click) => {
-      // Single navigation channel: payload clicks dispatch here (after the controller focuses the window);
-      // `{ batchId }`-only clicks are resolved by the controller and fed back through `dispatchNavigate`.
       channels.clicks.dispatch(click)
       if (click.payload) channels.navigate.dispatch(click.payload)
     })
@@ -157,9 +148,6 @@ const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
   }
 }
 
-// Shell guardian events (G3): on restart re-read `host_get_kernel_info` (new port + token per boot),
-// repoint the transport (its WS open then drives rehydration once), and surface any restart-time DB
-// restore. On crash loop (event or failed refresh) stop the WS reconnect loop and show the error.
 const createKernelGuardian = () => {
   const kernelError = createBufferedChannel<KernelBootError>(MAX_PENDING_KERNEL_EVENTS)
   const restoredBackup = createBufferedChannel<RestoredFromBackup>(MAX_PENDING_KERNEL_EVENTS)
@@ -220,7 +208,6 @@ const createKernelGuardian = () => {
   }
 }
 
-// Tauri's `listen()` resolves asynchronously; unsubscribing before it settles must still unlisten.
 const subscribeAsync = (register: () => Promise<Unsubscribe>): Unsubscribe => {
   let active = true
   let unlisten: Unsubscribe | null = null
@@ -273,7 +260,6 @@ const createStudioHostBridge = (deps: {
     notifications: {
       showNotification: (request) => host.showNotification(request),
       presentBadge: (presentation) => host.presentBadge(presentation),
-      // Rust focuses/restores the main window before emitting `host://notification-navigate`.
       focusMainWindow: () => {
         if (typeof window !== 'undefined') window.focus()
       },
@@ -290,11 +276,6 @@ const createStudioHostBridge = (deps: {
   }
 }
 
-/**
- * Boots the Tauri host bridge: subscribes host events, reads `{ url, token }` from
- * `host_get_kernel_info`, connects the renderer directly to Kernel HTTP/WS, and wires the 16 host
- * commands + host events (settings, notification click, guardian error/restart).
- */
 export const bootstrapTauriBridge = async (
   options: BootstrapTauriBridgeOptions = {}
 ): Promise<TauriRuntimeBridge> => {
@@ -374,11 +355,6 @@ export const bootstrapTauriBridge = async (
   }
 }
 
-/**
- * User-triggered recovery from a terminal boot error: asks the shell to re-run kernel boot
- * (`host_retry_kernel_boot`), then builds a fresh runtime against the new `{ url, token }`. Rejects
- * with the shell's `{ code, message }` when the retry fails again.
- */
 export const retryTauriBridge = async (
   options: BootstrapTauriBridgeOptions = {}
 ): Promise<TauriRuntimeBridge> => {

@@ -42,10 +42,6 @@ const expectRefused = async (
   expect(linesOf(sandbox, nodeId)).toHaveLength(lines)
 }
 
-/**
- * In-process dispatch: the command passes its guards synchronously and the writer runs it on a
- * later tick, so `between` lands exactly between the dispatch and the paste.
- */
 const raceCommand = (
   kernel: Kernel,
   team: Team,
@@ -78,7 +74,6 @@ const setup = async () => {
   return { sandbox, kernel, team, worker }
 }
 
-// The wrapper is a POSIX shell script; Windows covers the same paths through tests/unit.
 describe.skipIf(process.platform === 'win32')('native command guards on real PTYs', () => {
   it(
     'refuses busy, draft, dialog, queued, stopped and custom targets without typing',
@@ -104,7 +99,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       await rpc(kernel, 'terminal.input', { node_id: worker.id, data: 'half-typed' })
       await waitFor(() => inputsOf(sandbox, worker.id).includes('half-typed'), 'user typing')
       await expectRefused(sandbox, team, worker.id, '/fixture-hello typed', 'draft_pending')
-      // The user's text stays where it was; nothing was merged into it.
       expect(kernel.pty.getRenderedScreen(worker.id, 40)).toContain('❯ half-typed')
       await rpc(kernel, 'terminal.input', { node_id: worker.id, data: '\u0015' })
       await waitIdle(kernel, worker.id, 'worker after clearing')
@@ -143,7 +137,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
         'trust dialog detected'
       )
       await expectRefused(sandbox, team, trust.id, '/swarm on', 'dialog_pending')
-      // The preselected "Trust and continue" is never confirmed on anyone's behalf.
       expect(eventsOf(sandbox, trust.id, 'trust_key')).toEqual([])
       expect(eventsOf(sandbox, trust.id, 'input')).toEqual([])
 
@@ -170,7 +163,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       await waitIdle(kernel, grandchild.id, 'grandchild')
       const workerNode = kernel.service.requireNode(worker.id)
 
-      // The caller's scope changes before the paste: nothing guard-shaped explains it.
       const moved = await raceCommand(
         kernel,
         team,
@@ -181,7 +173,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       )
       expect(moved).toMatchObject({ status: 'blocked', reason: 'stale' })
 
-      // A user keystroke lands before the paste: the user's input wins and is reported.
       const typed = await raceCommand(kernel, team, worker.id, '/fixture-hello typed', () =>
         kernel.pty.writeInput(worker.id, 'u')
       )
@@ -193,7 +184,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       kernel.pty.writeInput(worker.id, '\u0015')
       await waitIdle(kernel, worker.id, 'worker after the user key')
 
-      // The target restarts before the paste: neither process receives the command.
       const pidBefore = livePid(kernel, worker.id)
       let stopping: Promise<void> = Promise.resolve()
       const restarted = await raceCommand(kernel, team, worker.id, '/fixture-hello restart', () => {
@@ -205,7 +195,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       await waitIdle(kernel, worker.id, 'restarted worker')
       expect(livePid(kernel, worker.id)).not.toBe(pidBefore)
 
-      // The process is replaced after the submit: its successor's screen is never evidence.
       const replacing = team.command(worker.id, '/fixture-hello replaced')
       await waitFor(
         () => linesOf(sandbox, worker.id).includes('/fixture-hello replaced'),
@@ -232,8 +221,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       const { sandbox, kernel, team, worker } = await setup()
       kernel.pty.writeInput(worker.id, 'draft')
       await waitFor(() => inputsOf(sandbox, worker.id).includes('draft'), 'user draft')
-      // A team (agent-to-agent) send to a node whose user is typing waits in the node's deferred
-      // queue; direct human Chat sends fail fast instead of queueing behind the draft.
       const sent = await rpc<Array<{ delivery: string; reason?: string }>>(
         kernel,
         'message.send',
@@ -244,7 +231,6 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       expect(kernel.pty.liveNodes.get(worker.id)?.deferredPrompts).toHaveLength(1)
       await expectRefused(sandbox, team, worker.id, '/fixture-hello typing', 'draft_pending')
 
-      // Clearing the draft releases the send shortly after; until then it is queued first.
       kernel.pty.writeInput(worker.id, '\u0015')
       const queued = await raceCommand(kernel, team, worker.id, '/fixture-hello queued', () => {})
       expect(queued).toMatchObject({ status: 'blocked', reason: 'queued' })

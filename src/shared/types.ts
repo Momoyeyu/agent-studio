@@ -73,7 +73,6 @@ export interface PresetCapabilities {
   paste_style?: 'bracketed' | 'plain'
   interrupt?: InterruptCapability
   native?: NativeCapabilities
-  /** Options that always take the next token as their value, e.g. Codex `-c key=value`. */
   value_flags?: string[]
 }
 
@@ -87,7 +86,6 @@ export interface CommandPreset {
   is_builtin: boolean
   created_at: number
   updated_at: number
-  // Computed at runtime by the kernel's local CLI probe; never persisted to SQLite.
   installed?: boolean
   install_hint?: string
 }
@@ -111,8 +109,6 @@ export interface AgentNode extends NodeWorktreeFields, NativeLaunchOptions {
   role: NodeRole
   emoji: string | null
   preset_id: string
-  // Derived by the kernel at presentation time when `preset_id` is no longer in `command_presets`;
-  // never persisted to SQLite.
   resolved_brand?: string | null
   model: string | null
   detected_model?: string | null
@@ -144,7 +140,6 @@ export interface NodeHandoffState {
   from_label: string
   to_label: string
   previous_session_id: string | null
-  /** Destination segment of this handoff; targets the one-step return. */
   segment_id?: string | null
   handoff_file: string | null
   transcript_paths: string[]
@@ -216,7 +211,6 @@ export interface TerminalSnapshot {
   cols?: number
   rows?: number
   serialized?: boolean
-  /** A live PTY has not written its first frame. Replace this disk preview when it does. */
   startup_preview?: boolean
   kitty_flags?: number
   kitty_state?: TerminalKittyState

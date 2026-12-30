@@ -22,7 +22,6 @@ export interface PresetsSectionProps {
   presets: CommandPreset[]
   resetSignal: number
   onDirtyChange: (dirty: boolean) => void
-  /** Settings keeps this section mounted while hidden; probe when the CLI tab is actually shown. */
   active?: boolean
 }
 

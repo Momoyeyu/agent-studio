@@ -170,7 +170,6 @@ describe('older handoff gate', () => {
     handoff(db, peer, true)
     expect(hasOlderHandoff(db, root.id)).toBe(false)
 
-    // A legacy (unlinked) handoff row is still an older handoff for the next one.
     handoff(db, root, false)
     expect(hasOlderHandoff(db, root.id)).toBe(true)
     expect(hasOlderHandoff(db, peer.id)).toBe(true)

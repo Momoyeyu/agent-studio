@@ -1,10 +1,5 @@
 import type { ChatMessage } from '../llm/chat-client.ts'
 
-/**
- * Original Agent Studio prompt (MIT). Byte-identical across calls so prefix caches stay warm; the
- * single few-shot lives at the end of the system message so a short real utterance is never read
- * as an instruction about the example's topic.
- */
 export const VOICE_POLISH_SYSTEM_PROMPT = `You clean up raw speech-to-text transcripts before they are pasted into a chat box.
 
 Rules:
@@ -26,7 +21,6 @@ Example:
 把重试次数改成 5 次，别动 database 配置。
 </output>`
 
-/** Neutralizes a literal closing tag inside dictated text so it cannot escape the quoted block. */
 export const escapeClosingTag = (text: string): string => text.replace(/<\/input/gi, '<\\/input')
 
 export const buildVoicePolishMessages = (rawText: string): ChatMessage[] => [

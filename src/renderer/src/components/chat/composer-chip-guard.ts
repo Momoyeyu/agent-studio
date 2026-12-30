@@ -15,11 +15,8 @@ export interface GuardNode {
   readonly kind: 'text' | 'chip' | 'block'
   readonly parent: GuardNode | null
   readonly children: readonly GuardNode[]
-  /** Character count for `text`/`chip`, child count for `block`. */
   readonly length: number
-  /** Raw character data for `text` nodes, used to spot caret cushions. */
   readonly text?: string
-  /** Non-content filler (the trailing-newline sentinel `<br>`), skipped when scanning siblings. */
   readonly ignored?: boolean
 }
 
@@ -103,7 +100,6 @@ export const classifyInputType = (inputType: string): GuardInputKind => {
   return 'other'
 }
 
-/** Nearest ancestor (or self) chip strictly inside `root`. */
 export const findContainingChip = (point: GuardPoint, root: GuardNode): GuardNode | null => {
   let current: GuardNode | null = point.node
   while (current && current !== root) {
@@ -140,7 +136,6 @@ const textOffsetInChip = (point: GuardPoint, chip: GuardNode): number => {
   return total
 }
 
-/** Snaps a caret resting inside a chip to whichever outer edge is closer to its text offset. */
 export const snapSideForChipPoint = (point: GuardPoint, chip: GuardNode): 'before' | 'after' =>
   textOffsetInChip(point, chip) * 2 <= chip.length ? 'before' : 'after'
 
@@ -181,10 +176,6 @@ const chipInsideEdge = (node: GuardNode, direction: 'before' | 'after'): GuardNo
   return current?.kind === 'chip' ? current : null
 }
 
-/**
- * Finds a chip immediately adjacent to a collapsed caret in `direction`, skipping sentinels and
- * empty text nodes and descending into block wrappers left behind by native undo.
- */
 export const adjacentChip = (
   point: GuardPoint,
   direction: 'before' | 'after',
@@ -208,10 +199,6 @@ export const adjacentChip = (
   return null
 }
 
-/**
- * A caret resting inside a pure-cushion text node is logically at the chip's edge. Deleting the
- * invisible cushion would look like a dead keystroke, so remove the whole chip instead.
- */
 const cushionAdjacentChip = (
   point: GuardPoint,
   kind: GuardInputKind,
@@ -230,10 +217,6 @@ const cushionAdjacentChip = (
   return null
 }
 
-/**
- * Decides how the composer must intercept a `beforeinput` event so chips stay atomic. `allow`
- * means the browser's native edit cannot touch chip internals.
- */
 export const resolveChipGuard = (
   inputType: string,
   selection: GuardSelection,

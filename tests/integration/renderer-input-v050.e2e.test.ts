@@ -104,7 +104,6 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
-  // Mirrors TerminalView's hydration + sendInput dedup path against the live kernel PTY.
   const attachSimulatedRenderer = async (node: AgentNode) => {
     const snapshot = await kernel.pty.getSnapshotAsync(node)
     const term = new HeadlessTerminal({
@@ -167,7 +166,6 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
         preset_id: cfg.id,
       })
       expect(await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE_TUI_READY'))).toBe(true)
-      // Leave the node unopened in the background until the kernel answers its queries, then hydrate.
       expect(
         await waitFor(() => readRxTexts(rxLog).join('').includes(`\u001b[?${cfg.active}u`))
       ).toBe(true)
@@ -183,7 +181,6 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
 
       expect(kittyReplies, cfg.id).toHaveLength(cfg.queries)
       expect(kittyReplies.at(-1), cfg.id).toBe(`\u001b[?${cfg.active}u`)
-      // ConPTY interposes its own DA1/CPR replies between child and terminal; Kitty passes through.
       if (process.platform === 'win32') {
         expect(daReplies.length, cfg.id).toBeLessThanOrEqual(1)
         expect(cprReplies.length, cfg.id).toBeGreaterThanOrEqual(cfg.cprQueries)
@@ -203,16 +200,16 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
 
   it('never swallows user keystrokes, Kitty image-paste shortcuts, or OSC color replies', () => {
     const mustPass = [
-      '\u001b[120;5u', // Ctrl+X
-      '\u001b[115;5u', // Ctrl+S
-      '\u001b[13;5u', // Ctrl+Enter
-      '\u001b[13;2u', // Shift+Enter
-      '\u001b[118;5u', // Ctrl+V image paste (macOS / Codex)
-      '\u001b[118;3u', // Alt+V image paste (Windows)
-      '\u001b[45;5u', // Ctrl+- undo
-      '\u001b[115;5:3u', // Kitty key release
-      '\u001b[27;9;107~', // Cmd+K modifyOtherKeys
-      '\u001b]11;rgb:1a1a/1a1a/1a1a\u001b\\', // OSC background color reply
+      '\u001b[120;5u',
+      '\u001b[115;5u',
+      '\u001b[13;5u',
+      '\u001b[13;2u',
+      '\u001b[118;5u',
+      '\u001b[118;3u',
+      '\u001b[45;5u',
+      '\u001b[115;5:3u',
+      '\u001b[27;9;107~',
+      '\u001b]11;rgb:1a1a/1a1a/1a1a\u001b\\',
     ]
     for (const seq of mustPass) {
       expect(isKernelAnsweredTerminalReply(seq), JSON.stringify(seq)).toBe(false)

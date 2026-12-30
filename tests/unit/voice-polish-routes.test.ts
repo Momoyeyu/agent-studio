@@ -96,7 +96,6 @@ describe('llm.* and voice.* RPC routes', () => {
         llm_configured: false,
       })
 
-      // Remote endpoint without a key is still not configured.
       await callRoute(
         llmRoutes,
         'llm.updateConfig',
@@ -119,7 +118,6 @@ describe('llm.* and voice.* RPC routes', () => {
         )
       ).toEqual({ polish_enabled: true, polish_active: true, llm_configured: true })
 
-      // Clearing the LLM key drops polish_active without mutating the stored voice intent.
       await callRoute(llmRoutes, 'llm.updateConfig', MASTER, { api_key: null }, deps)
       expect(await callRoute(voicePolishRoutes, 'voice.getSettings', MASTER, {}, deps)).toEqual({
         polish_enabled: true,
@@ -165,7 +163,6 @@ describe('llm.* and voice.* RPC routes', () => {
         )
       ).toEqual({ cancelled: false })
 
-      // Inactive polish resolves to raw text rather than throwing.
       expect(
         await callRoute(
           voicePolishRoutes,
@@ -200,7 +197,6 @@ describe('llm.* and voice.* RPC routes', () => {
     const db = new StudioDb(':memory:')
     const deps = createDeps(db)
     try {
-      // Stored key belongs to the first loopback endpoint; testing the same endpoint reuses it.
       await callRoute(
         llmRoutes,
         'llm.updateConfig',
@@ -214,7 +210,6 @@ describe('llm.* and voice.* RPC routes', () => {
       expect(same.ok).toBe(true)
       expect(seen.at(-1)?.authorization).toBe(`Bearer ${SECRET}`)
 
-      // Drafting a different endpoint while omitting api_key withholds the stored key.
       await callRoute(llmRoutes, 'llm.testConnection', MASTER, { base_url: otherUrl }, deps)
       expect(seen.at(-1)?.authorization).toBeUndefined()
       expect(seen).toHaveLength(2)

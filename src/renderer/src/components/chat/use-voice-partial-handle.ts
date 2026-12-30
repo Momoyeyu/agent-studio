@@ -18,11 +18,8 @@ type InsertSegments = (host: HTMLElement, segments: ComposerSegment[]) => void
 export interface VoicePartialHandleOptions {
   /** While `true`, every voice DOM write is deferred so IME preedit in WKWebView is never torn down. */
   composingRef?: RefObject<boolean>
-  /** Session key: pending writes are dropped on node switch so they never land in another draft. */
   nodeId?: string
-  /** Fired when the user removed the provisional span from the composer (not a host re-render). */
   onUserRemove?: () => void
-  /** Fired after a revert rewrote committed draft text, so the composer republishes its wire value. */
   onReplaced?: () => void
 }
 

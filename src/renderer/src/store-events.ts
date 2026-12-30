@@ -108,7 +108,6 @@ const applyProjectsEvent = (
   collections.revisions.projects += 1
   collections.projects = event.projects
   handlers.setProjects(event.projects)
-  // Project removal and task ownership changes arrive as separate events.
   handlers.syncPrunedMemory(event.projects, collections.tasks, collections.nodes)
 }
 
@@ -123,7 +122,6 @@ const applyTasksEvent = (
   const previousTasks = new Map(collections.tasks.map((task) => [task.id, task]))
   const incomingTasks = event.tasks.map((task) => {
     const previous = previousTasks.get(task.id)
-    // A local RPC response may have applied a newer archive, pin or move.
     return previous && previous.updated_at > task.updated_at ? previous : task
   })
   for (const task of collections.tasks) {
@@ -132,7 +130,6 @@ const applyTasksEvent = (
       if (task.project_id !== event.project_id)
         bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
     } else if (task.project_id === event.project_id) {
-      // A missing task may be moving to another bucket. Wait for its explicit node deletion.
       collections.pendingTaskRemovals.add(task.id)
     }
   }
@@ -314,7 +311,6 @@ export const insertCreatedTask = (
 export const updateTaskInCollections = (collections: StoreCollections, task: Task): Task[] => {
   const index = collections.tasks.findIndex(({ id }) => id === task.id)
   const previous = collections.tasks[index]
-  // An RPC response can arrive after its task's deletion events.
   if (!previous || previous.updated_at > task.updated_at) return collections.tasks
   collections.revisions.tasks += 1
   bumpScopedRevision(collections.taskRevisionsByProject, previous.project_id)

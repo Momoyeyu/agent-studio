@@ -31,8 +31,6 @@ const EmptyInstalledPresets = ({
   </div>
 )
 
-// When a refresh hides the focused radio, its DOM node unmounts and focus drops to `body` inside
-// the modal; return focus to the current tab stop (or the empty-state action) if focus was here.
 const usePickerFocusGuard = (
   visibleKey: string,
   getFallback: () => HTMLButtonElement | null | undefined
@@ -49,7 +47,6 @@ const usePickerFocusGuard = (
     onRadioFocus: () => {
       insideRef.current = true
     },
-    // `relatedTarget === null` when the focused node is removed; keep the flag so we can restore.
     onRadioBlur: (relatedTarget: EventTarget | null) => {
       if (relatedTarget) insideRef.current = false
     },
@@ -77,7 +74,6 @@ export const PresetPicker = ({
   const ordered = visiblePickerPresets(presets)
   const builtins = ordered.filter((p) => p.is_builtin)
   const aliases = ordered.filter((p) => !p.is_builtin)
-  // A hidden (uninstalled) current value leaves no radio checked; the first visible item stays the tab stop.
   const hasVisibleValue = ordered.some((p) => p.id === value)
   const selectedValue = hasVisibleValue ? value : ''
   const tabStopId = hasVisibleValue ? value : (ordered[0]?.id ?? '')

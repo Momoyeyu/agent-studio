@@ -35,7 +35,6 @@ const inputsSince = (sandbox: Sandbox, nodeId: string, count: number) =>
     .slice(count)
     .map((event) => event.data)
 
-/** One guarded observation: exactly `/`, one Esc and one Backspace, and a clean composer. */
 const observe = async (kernel: Kernel, sandbox: Sandbox, team: Team, nodeId: string) => {
   await waitIdle(kernel, nodeId)
   const inputs = eventsOf(sandbox, nodeId, 'input').length
@@ -48,7 +47,6 @@ const observe = async (kernel: Kernel, sandbox: Sandbox, team: Team, nodeId: str
   })
   expect(eventsOf(sandbox, nodeId, 'backspace').at(-1)).toMatchObject({ draft: '' })
   expect(linesOf(sandbox, nodeId)).toHaveLength(lines)
-  // A second Esc would rewind (Claude) or backtrack (Codex); it never comes.
   expect(eventsOf(sandbox, nodeId, 'idle_esc')).toEqual([])
   expect(eventsOf(sandbox, nodeId, 'double_esc')).toEqual([])
   const live = kernel.pty.liveNodes.get(nodeId)
@@ -56,7 +54,6 @@ const observe = async (kernel: Kernel, sandbox: Sandbox, team: Team, nodeId: str
   return catalog
 }
 
-// The wrapper is a POSIX shell script; Windows covers the same paths through tests/unit.
 describe.skipIf(process.platform === 'win32')('native palette observation on real PTYs', () => {
   it(
     'observes a Kimi palette without submitting anything, for that process only',
@@ -101,7 +98,6 @@ describe.skipIf(process.platform === 'win32')('native palette observation on rea
       expect(hello.evidence).toContain('Hello, world!')
       expect(linesOf(sandbox, kimi)).toEqual(['/fixture-hello world'])
 
-      // Never typed into a busy CLI or a dialog.
       await waitIdle(kernel, kimi, 'kimi before the turn')
       await desktopSend(kernel, team, kimi, 'BUSY 3000')
       await waitFor(
@@ -127,7 +123,6 @@ describe.skipIf(process.platform === 'win32')('native palette observation on rea
       })
       expect(eventsOf(sandbox, trust, 'input')).toEqual([])
 
-      // Observed entries belong to the process that showed them.
       const pid = livePid(kernel, kimi)
       await waitIdle(kernel, kimi, 'kimi before restart')
       await rpc(kernel, 'node.restart', { task_id: team.task.id, target: kimi })

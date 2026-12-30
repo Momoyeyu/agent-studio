@@ -41,10 +41,6 @@ const locateInRoot = (
   }
 }
 
-/**
- * Locate existing on-disk transcript / session storage files for a CLI session across both
- * standard homes and wrapper-isolated harness homes. Returns ordered, deduplicated paths.
- */
 export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): string[] => {
   const sessionId = input.sessionId?.trim()
   if (!sessionId) return []
@@ -62,8 +58,6 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
   for (const root of roots) {
     locateInRoot(brand, root, sessionId, cwdSlug, sink)
   }
-  // Codex splits one logical thread across multiple rollout files; newest rollout comes first.
-  // Other brands keep discovery order so companion files (agy logs, Kimi context/wire) stay canonical.
   if (brand !== 'codex') return sink.found
   return sink.found
     .filter((file) => codexSessionIdForFile(file) === sessionId)

@@ -19,8 +19,6 @@ const voiceTooltip = (phase: VoiceInputPhase, shortcut: string): string => {
   return `语音输入（${shortcut}）`
 }
 
-// Clicking a toolbar button would otherwise blur the contentEditable and lose the caret before the
-// action runs; keyboard focus and activation stay untouched.
 const keepComposerFocus = (event: { preventDefault: () => void }) => event.preventDefault()
 
 const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number }) => {
@@ -48,11 +46,6 @@ const VoiceActionIcon = ({ phase }: { phase: VoiceInputPhase }) => {
   return <Mic />
 }
 
-/**
- * Mic toggle plus recording timer, cancel, and polish-skip affordances. Isolated from `ChatComposer`
- * so the ~10 Hz `host://voice-state` level/elapsed updates re-render only this control, never the
- * timeline.
- */
 export const ComposerVoiceAction = memo(function ComposerVoiceAction({
   nodeId,
   disabled,

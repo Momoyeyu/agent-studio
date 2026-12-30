@@ -1,5 +1,3 @@
-// Programmatic Finder `.DS_Store` (Buddy allocator + single-leaf DSDB B-tree) and Alias v2
-// writer for headless DMG packaging — no Finder AppleScript, no third-party dependencies.
 import { encodeBinaryPlist, plistInt, plistReal } from './bplist.mjs'
 
 const MAC_EPOCH_OFFSET_SECONDS = 2082844800
@@ -48,10 +46,6 @@ const encodeUtf16Counted = (text) => {
   return out
 }
 
-/**
- * Builds a minimal Alias v2 record pointing at a file on a mounted HFS+ DMG volume.
- * Finder resolves DMG background aliases by volume name + POSIX path, so CNIDs stay 0/root.
- */
 export const encodeAliasRecord = ({
   volumeName,
   targetName,
@@ -118,7 +112,6 @@ export const decodeAliasRecord = (buf) => {
   }
 }
 
-/** 16-byte Finder icon-location blob: center (x, y) in window points plus fixed flags. */
 export const encodeIloc = (x, y) => {
   const buf = Buffer.alloc(16)
   buf.writeUInt32BE(Math.round(x), 0)
@@ -211,10 +204,6 @@ const writeFreeLists = (buf, startOffset) => {
   }
 }
 
-/**
- * Builds a complete 16,388-byte `.DS_Store` with one leaf B-tree page, matching the exact
- * block geometry Finder produces for a small read-only DMG window.
- */
 export const buildDsStore = ({
   volumeName,
   backgroundFileName = '.background.tiff',

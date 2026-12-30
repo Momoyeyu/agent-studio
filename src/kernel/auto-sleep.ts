@@ -52,7 +52,6 @@ const defaultDebugLog = (message: string): void => {
   console.error(message)
 }
 
-// Inbox-only system notices stay pending until read and are never delivered into the PTY.
 const hasPendingMessage = (db: StudioDb, taskId: string, nodeId: string): boolean =>
   Boolean(
     db
@@ -188,9 +187,7 @@ export class AutoSleepController {
       this.debugLog(
         `[auto-sleep] debug blocker node=${nodeId} ${previous ?? 'null'} -> ${current ?? 'null'}`
       )
-    } catch {
-      // Debug logging must never affect reclamation.
-    }
+    } catch {}
   }
 
   private pruneBlockers(): void {
@@ -218,7 +215,6 @@ export class AutoSleepController {
       try {
         if (isCurrentLiveNode(liveNodes, liveNode)) await stopNode(liveNode.nodeId)
       } catch {
-        // Best-effort reclamation: a failed teardown leaves the node live for the next cycle.
       } finally {
         this.sleeping.delete(liveNode.nodeId)
       }

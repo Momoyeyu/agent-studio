@@ -43,9 +43,6 @@ export const formatSessionConflictDetail = (holders: readonly SessionConflictHol
     )
     .join('；')
 
-// Conservative zombie definition shared by runtime conflict checks and the open-database repair:
-// a holder whose nodes.session_id no longer matches the open segment, with no pending/starting
-// recovery for that session, is stale only when exactly one other node still owns that session.
 export const reapZombieOpenSegments = (
   db: DatabaseSync,
   sessionId?: string,
@@ -79,14 +76,10 @@ export const reapZombieOpenSegments = (
       .run(...params)
     return Number(result.changes)
   } catch {
-    // Late callbacks after database close must stay best-effort.
     return 0
   }
 }
 
-// Close open segments owned by this node whose non-null session id no longer matches the node's
-// current binding (e.g. after a fresh start or stop). Pending/starting recovery references stay
-// protected so a recoverable holder's segment is not closed underneath it.
 export const closeForeignOpenSegments = (
   db: DatabaseSync,
   nodeId: string,
@@ -124,7 +117,6 @@ export const closeForeignOpenSegments = (
           .run(now, nodeId)
     return Number(result.changes)
   } catch {
-    // Late callbacks after database close must stay best-effort.
     return 0
   }
 }
@@ -283,8 +275,6 @@ export const describeSessionOwnerConflict = (
   return { primary, holders: ordered, detail: formatSessionConflictDetail(ordered) }
 }
 
-// Open-database repair: close conservative zombie segments, then clear owner_conflict on stopped
-// nodes that no longer have any holder under the corrected ownership rules. Idempotent.
 export const migrateZombieSessionSegments = (db: DatabaseSync): void => {
   try {
     db.exec('BEGIN IMMEDIATE')
@@ -308,7 +298,5 @@ export const migrateZombieSessionSegments = (db: DatabaseSync): void => {
       db.exec('ROLLBACK')
       throw error
     }
-  } catch {
-    // Never block startup on a metadata repair.
-  }
+  } catch {}
 }

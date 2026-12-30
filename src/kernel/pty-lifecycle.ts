@@ -23,11 +23,6 @@ export const applyLocalServiceSpawnFault = (
   return fault
 }
 
-/**
- * Tracks PTY start incarnations, in-flight launches, and shutdown state so stopAll() can cancel
- * and drain starts that have not registered a live PTY yet, and late async callbacks can tell
- * once the database has been closed.
- */
 export class PtyLifecycle {
   private nextIncarnation = 0
   private readonly incarnations = new Map<string, number>()

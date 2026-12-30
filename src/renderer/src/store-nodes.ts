@@ -1,7 +1,6 @@
 import type { AgentNode } from '../../shared/types.ts'
 import type { StoreCollections, StoreEventHandlers } from './store-events.ts'
 
-// Physical PTY residency only: terminal attach, scrollback and process teardown depend on this.
 export const isNodeLiveStatus = (node: Pick<AgentNode, 'status'> | undefined): boolean =>
   node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
 
@@ -12,8 +11,6 @@ export const isSameNode = (a: AgentNode, b: AgentNode): boolean => {
   return keys.every((key) => a[key] === b[key])
 }
 
-// Both a live task event and a reconnect snapshot describe a complete set of nodes
-// in their scope. Terminal sessions need the same transitions in either case.
 export const reconcileNodeList = (
   previous: AgentNode[],
   incoming: AgentNode[],

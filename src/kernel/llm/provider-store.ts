@@ -47,12 +47,10 @@ const resolveBaseUrlPatch = (raw: string): string => {
   return trimmed
 }
 
-/** Applies a validated patch to `app_settings['llm_provider']` and returns the secret-free view. */
 export const updateLlmProviderConfig = (db: StudioDb, patch: LlmConfigPatch): LlmConfigView => {
   const current = getLlmProviderConfig(db)
   const baseUrl =
     typeof patch.base_url === 'string' ? resolveBaseUrlPatch(patch.base_url) : current.base_url
-  // A blur save must not transfer the old secret to a newly entered provider.
   if (
     current.api_key &&
     patch.api_key === undefined &&

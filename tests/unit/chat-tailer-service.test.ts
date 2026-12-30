@@ -38,8 +38,6 @@ const fds = vi.hoisted(() => {
   return { dirs, liveFds, opens, closes, normalize, bump, maxConcurrentFds: 0 }
 })
 
-// Regression guard for the Windows MoveFileExW EPERM bug: POSIX lets renameSync replace an open
-// file, so these tests assert directly that subscriptions never keep a transcript fd open.
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   const openSync: typeof actual.openSync = (file, flags, mode) => {
@@ -76,7 +74,6 @@ const resetFds = () => {
   fds.closes.clear()
   fds.maxConcurrentFds = 0
 }
-// chat-tailer opens realPath, which resolves symlinks such as macOS /var -> /private/var.
 const transcriptCounts = (file: string) => {
   const key = fds.normalize(file) ?? file
   return { opens: fds.opens.get(key) ?? 0, closes: fds.closes.get(key) ?? 0 }
@@ -149,7 +146,6 @@ describe('ChatTimelineService transcript descriptors', () => {
     const { file, sub } = await subscribeTo(claudeUser('u-0', 'hello'))
     expect(sub.capability).toBe('jsonl')
     expectNoOpenFd()
-    // Proves the wrapper tracks this transcript's realPath (history read + tailer seed).
     expect(transcriptCounts(file).opens).toBeGreaterThanOrEqual(2)
     for (let i = 0; i < 10; i += 1) {
       await tick(500)
@@ -160,7 +156,6 @@ describe('ChatTimelineService transcript descriptors', () => {
       await tick(500)
       expect(fds.liveFds.size).toBe(0)
     }
-    // win32 always fstats a short-lived descriptor (NTFS directory entries can lag writers).
     const idleOpens = process.platform === 'win32' ? 5 : 0
     expect(transcriptCounts(file)).toEqual({
       opens: settledOpens + idleOpens,

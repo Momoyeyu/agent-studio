@@ -42,8 +42,6 @@ const firstCsiNumber = (param: number | number[] | undefined, fallback: number):
   return param ?? fallback
 }
 
-// Mirrors TerminalView's Kitty observers + snapshot finishHydration so integration tests exercise
-// the exact PtyManager <-> renderer hydration contract over real serialized terminal state.
 const hydrateSnapshot = (snapshot: TerminalSnapshot) => {
   const term = new HeadlessTerminal({
     cols: snapshot.cols ?? 80,
@@ -174,7 +172,6 @@ describe('Shortcuts + QA-1 + Kitty snapshot real PTY integration', () => {
     const marker = `PROBE_OK ${command}`
     const before = kernel.pty.getHistory(node).split(marker).length
     kernel.pty.writeInput(node.id, `PROBE:${command}\r`)
-    // fake-cli emits the escape sequence before PROBE_OK; peek/getSnapshotAsync flush headless writes.
     await waitFor(() => kernel.pty.getHistory(node).split(marker).length > before)
   }
 
@@ -206,7 +203,6 @@ describe('Shortcuts + QA-1 + Kitty snapshot real PTY integration', () => {
     expect(stream).toContain(`\u001b[200~${prompt}\u001b[201~`)
     expect(stream).not.toContain('alpha-X')
     expect(stream).not.toContain('Xbeta')
-    // Human bytes must land strictly AFTER the submit CR, never inside the bracketed paste.
     const pasteEnd = stream.indexOf('\u001b[201~')
     const crIdx = stream.indexOf('\r', pasteEnd)
     const xyIdx = stream.indexOf('XY')
@@ -268,17 +264,14 @@ describe('Shortcuts + QA-1 + Kitty snapshot real PTY integration', () => {
     expect(peekHexes()).toContain(hexOf('\u001b[115;5u'))
     await runProbeCommand(node, 'kitty=7')
     await runProbeCommand(node, 'alt=on')
-    // Entering alt screen restores alt flags (0), so Ctrl+S falls back to legacy XOFF byte 0x13.
     await kernel.pty.sendKeys(node.id, { keys: ['ctrl+s'] })
     expect(peekHexes()).toContain('13')
 
     await runProbeCommand(node, 'kitty=9')
-    // flags=9 includes reportAll (bit 8): plain Enter becomes CSI 13 u.
     await kernel.pty.sendKeys(node.id, { keys: ['enter'] })
     expect(peekHexes()).toContain(hexOf('\u001b[13u'))
 
     await runProbeCommand(node, 'alt=off')
-    // Back on main screen: flags=7 restored from kittyMainFlags.
     expect((await kernel.pty.getSnapshotAsync(node)).kitty_flags).toBe(7)
     await kernel.pty.sendKeys(node.id, { keys: ['shift+enter'] })
     expect(peekHexes()).toContain(hexOf('\u001b[13;2u'))
@@ -288,7 +281,6 @@ describe('Shortcuts + QA-1 + Kitty snapshot real PTY integration', () => {
     await runProbeCommand(node, 'kitty=pop')
     expect((await kernel.pty.getSnapshotAsync(node)).kitty_flags).toBe(0)
 
-    // Alt screen still retains its own stack + flags=9 independently.
     await runProbeCommand(node, 'alt=on')
     expect((await kernel.pty.getSnapshotAsync(node)).kitty_flags).toBe(9)
     await runProbeCommand(node, 'kitty=pop')

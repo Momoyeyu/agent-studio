@@ -53,12 +53,6 @@ export const extractCommandSessionId = (command: string | null | undefined): str
   return null
 }
 
-/**
- * True only when a simple direct command provably pins the CLI to `sessionId` (or a fresh
- * pre-assigned `--session-id`). Shell chains, interpreters, `codex exec`, and bare
- * `-c`/`--continue`/`resume --last` resolve "latest in cwd" at launch time and must keep the
- * same-cwd startup lock.
- */
 export const commandPinsSessionId = (
   command: string | null | undefined,
   sessionId: string | null | undefined,
@@ -92,8 +86,6 @@ export const commandPinsSessionId = (
 }
 
 const stripUnquotedResumePair = (tokens: ReturnType<typeof tokenizePreservingQuotes>) => {
-  // Wrapper commands (e.g. `mywrapper codex resume <short-id>`) hide the `codex` executable name,
-  // so strip an unquoted `resume <value>` subcommand pair before appending the tracked ID.
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]
     const next = tokens[i + 1]
@@ -104,12 +96,6 @@ const stripUnquotedResumePair = (tokens: ReturnType<typeof tokenizePreservingQuo
   return tokens
 }
 
-/**
- * Point a simple custom startup command at the node's latest tracked session ID:
- * replaces a stale embedded resume flag or appends resume args when missing.
- * Leaves shell-wrapped (`sh -c ...`), chained (`&&`), or non-interactive (`codex exec`)
- * commands untouched so extra arguments never land in the wrong process.
- */
 export const syncCommandSessionId = (
   command: string,
   sessionId: string,
@@ -186,11 +172,6 @@ export const isClaudeResumeCommand = (command: string): boolean => {
   return false
 }
 
-/**
- * Pin a fresh interactive Claude custom command to a pre-generated session UUID so
- * lazy transcript creation in a shared cwd cannot collide with sibling nodes.
- * Shell-wrapped, chained, or resume/fork commands are left untouched.
- */
 export const withFreshClaudeSessionId = (command: string, sessionId: string): string => {
   const trimmedCmd = command.trim()
   const targetId = sessionId.trim()
@@ -225,8 +206,6 @@ export const isManagedSessionEnvKey = (key: string): boolean => MANAGED_SESSION_
 const MANAGED_SESSION_FLAG_RE =
   /^(?:--session-id(?:=.*)?|--fork-session|--no-session-persistence)$/i
 
-// Detect session persistence/resume knobs hand-written into `studio recruit --command`
-// so the CLI can warn that Agent Studio manages session lifecycle automatically.
 export const detectManualSessionOverrides = (command: string): string[] => {
   const trimmed = command.trim()
   if (!trimmed) return []

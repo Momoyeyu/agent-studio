@@ -82,7 +82,6 @@ const makeLiveNode = (nodeId: string, logPath: string, initialOffset = 0): LiveN
     lastUserKeyAt: 0,
   }) as unknown as LiveNode
 
-// Mirrors PtyManager's proc.onData offset + log + emit bookkeeping.
 const emitChunk = (output: PtyOutputPipeline, live: LiveNode, data: string) => {
   output.appendBuffer(live, data)
   live.totalCharOffset += data.length

@@ -129,9 +129,7 @@ const useComposerChips = (
 }
 
 interface ComposerDocumentHooks {
-  /** Runs before `renderSegmentsToHost` rebuilds the host, so a re-render is not read as deletion. */
   onBeforeRender: () => void
-  /** Runs at the end of every `syncFromDom`, the single choke point after any user edit. */
   onAfterSync: () => void
 }
 
@@ -176,13 +174,9 @@ const useComposerDocument = (
     hooksRef.current.onAfterSync()
   }, [hostRef, publishWire])
 
-  // External draft changes only (node switch, draft restore, edit-prompt). Typing keeps
-  // `renderedWireRef` in sync so this never rebuilds the DOM under the caret.
   useLayoutEffect(() => {
     const host = hostRef.current
     if (!host) return
-    // Switching nodes mid-composition never delivers `compositionend`; drop the flag so the new
-    // node's draft renders instead of leaking the previous node's uncommitted text.
     if (nodeId !== renderedNodeRef.current) resetComposition()
     if (composingRef.current) return
     if (nodeId === renderedNodeRef.current && draft === renderedWireRef.current) return

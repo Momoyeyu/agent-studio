@@ -19,7 +19,6 @@ interface PendingCommand {
   name: string
 }
 
-/** States the persistence effect before anything is typed, and offers the launch-option route. */
 const PersistenceConfirm = ({
   pending,
   brand,
@@ -137,7 +136,6 @@ export interface NativeCommandsDialogProps {
   onOpenTerminal: (node: AgentNode) => void
 }
 
-/** Per-node native controls: launch state, known commands and one guarded slash command line. */
 export const NativeCommandsDialog = ({
   node,
   presets,

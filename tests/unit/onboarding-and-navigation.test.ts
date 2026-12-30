@@ -135,8 +135,6 @@ describe('sidebar reveal for notification navigation', () => {
       },
     })
 
-    // User leaves AlphaTask with a stale search, attention-only mode, and collapsed root, then
-    // views BetaTask when a notification for AlphaTask's child arrives.
     const currentTaskId = 'beta'
     let queryEntry = { taskId: 'alpha' as string | undefined, query: 'alpha-no-match' }
     let attentionEntry = { taskId: 'alpha' as string | undefined, value: true }
@@ -171,8 +169,6 @@ describe('sidebar reveal for notification navigation', () => {
       { id: 'c1', parent_id: 'r1' },
     ])
 
-    // React switches to AlphaTask: cached entries no longer match, so hooks read localStorage
-    // instead of reviving the stale search/attention/collapse values.
     const switchedTaskId = 'alpha'
     const query = queryEntry.taskId === switchedTaskId ? queryEntry.query : ''
     const attentionOnly =

@@ -28,8 +28,6 @@ export interface RecoveryRetrierOptions {
   emit: () => void
 }
 
-// Leftover `failed` rows are preserved across shutdowns so their context survives a crash loop;
-// re-queue only nodes still sitting on an abnormal exit, leaving clean exits alone.
 export const requeueFailedRecoveryEntries = (db: StudioDb, pty: RecoveryPty): void => {
   for (const item of db.listRecoveryEntries()) {
     if (item.state !== 'failed' || pty.isLive(item.node_id)) continue
@@ -139,8 +137,6 @@ export class RecoveryRetrier {
     }
   }
 
-  // Nodes that do not await prompt readiness (idle / draft / handoff) would otherwise be marked
-  // restored even if the CLI dies right after spawn. Watch briefly and retry one early exit.
   async watchEarlyExit(nodeId: string): Promise<void> {
     if (!this.pty.waitForProcessExit) return
     const waitExit = () =>

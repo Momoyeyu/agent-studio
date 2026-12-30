@@ -4,8 +4,6 @@ import { PUBLIC_CLI_CAPABILITIES } from '../../shared/presets.ts'
 import type { CommandPreset, DiscoveredModel } from '../../shared/types.ts'
 import { api } from './api.ts'
 
-// Non-blocking hint only: the kernel rejects solely on backend 404 model_not_found, and an empty
-// or failed model discovery list (or CLI-default blank model) must never produce a false warning.
 export const resolveModelMismatchWarning = (
   model: string | null | undefined,
   models: readonly Pick<DiscoveredModel, 'id'>[]

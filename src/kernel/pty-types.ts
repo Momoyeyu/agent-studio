@@ -28,12 +28,10 @@ export const isPendingSessionSwitch = (switchAt: number, now = Date.now()): bool
 
 export interface DeferredPrompt {
   text: string
-  // Human Chat sends skip waitForPrompt on flush so they never wait for idle.
   direct?: boolean
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number
-  // 'owned': retry Enter only on proof the composer still holds this paste (never on silence).
   verifySubmit?: boolean | 'owned'
   protectVisibleDraft?: boolean
   onBlockerChange?: (reason: string | null) => void
@@ -45,7 +43,6 @@ export interface DeferredPrompt {
 
 export interface PtyStartOptions {
   excludeSessionIds?: string[]
-  /** A switch or return crosses a session boundary. Never replay the predecessor's screen. */
   freshScreen?: boolean
 }
 
@@ -175,8 +172,6 @@ export const clearComposing = (entry: LiveNode): void => {
   entry.userComposing = false
 }
 
-// Safety net: a WebView blur/crash can drop `compositionend`, which would otherwise leave
-// `userComposing` true forever and wedge every non-interrupt delivery as `user_typing`.
 export const syncComposingWatchdog = (
   live: LiveNodeLookup,
   entry: LiveNode,

@@ -43,9 +43,7 @@ const useNavigationDisclosure = () => {
   useEffect(() => {
     try {
       window.localStorage.setItem(DISCLOSURE_KEY, JSON.stringify([...collapsed]))
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
+    } catch {}
   }, [collapsed])
   const openTaskGroup = useCallback((id: string | null) => {
     setCollapsed((prev) => {
@@ -53,8 +51,6 @@ const useNavigationDisclosure = () => {
       return id === null ? groups : setMember(groups, sectionKey('projects'), false)
     })
   }, [])
-  // A search opens matching branches temporarily. Folding a result shouldn't
-  // overwrite the user's normal layout when they clear the query.
   const searchDisclosure = (key: string) => ({
     expanded: !hiddenMatches.has(key),
     onOpenChange: (open: boolean) => setHiddenMatches((prev) => setMember(prev, key, !open)),

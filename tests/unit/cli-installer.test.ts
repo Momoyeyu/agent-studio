@@ -444,7 +444,6 @@ describe('CliInstaller lifecycle', () => {
     listed[0]!.status = 'failed'
     expect(installer.list()[0]?.status).toBe('succeeded')
 
-    // A finished job no longer blocks a fresh run for the same preset.
     const again = await installer.start({ id: 'claude' })
     expect(again.action).toBe('update')
     installer.dispose()
@@ -466,7 +465,6 @@ describe('CliInstaller lifecycle', () => {
     })
     expect(broadcasts[1]?.error).toMatch(/exited with code 0.*"opencode".*not detected on PATH/i)
 
-    // Same guard for update: exit 0 while no longer detected is also a failure.
     await installer.start({ id: 'opencode', action: 'update' })
     await flush()
     calls[1]?.child.close(0)
@@ -511,7 +509,6 @@ describe('CliInstaller lifecycle', () => {
       error: 'Command terminated by signal SIGTERM',
     })
 
-    // Spawn failures never ran anything, so they skip the login-shell PATH re-discovery.
     await installer.start({ id: 'kimi', action: 'install' })
     await flush()
     calls[2]?.child.emit('error', new Error('spawn ENOENT'))
@@ -631,7 +628,6 @@ describe('CliInstaller lifecycle', () => {
     child?.close(0)
     await disposing
     expect(child?.stdout.destroyed).toBe(true)
-    // Only the initial running broadcast: no refresh and no final broadcast after shutdown dispose.
     expect(broadcasts).toHaveLength(1)
     expect(refreshAvailability).not.toHaveBeenCalled()
   })
@@ -761,7 +757,6 @@ describe('CliInstaller lifecycle', () => {
     await availability.refreshPresets([claude])
     expect(availability.decoratePresets([claude])[0]?.installed).toBe(false)
 
-    // First forced refresh sees the old PATH and is superseded by a second one that sees `bin`.
     const first = availability.refreshPresets([claude], { refresh: true })
     const second = availability.refreshPresets([claude], { refresh: true })
     releaseSecond()
@@ -924,7 +919,6 @@ describe('CliInstaller lifecycle', () => {
     })
     const { installer, calls, broadcasts, syncRuntime } = makeHarness({
       isClosed: () => closed,
-      // Mirrors `readOpenPresets` returning [] once the service is closing.
       refreshAvailability: async () => {
         await refreshGate
         return []

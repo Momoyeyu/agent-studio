@@ -30,9 +30,6 @@ interface AutoFill {
   first: string | undefined
 }
 
-// Many tool calls can collapse into a single row. Fetch only a few pages automatically, then let
-// the user ask for more, including after errors. An empty first tail (newest windows hold no
-// messages) still retries within that budget instead of waiting for a click.
 export const shouldAutoFillEarlier = (fill: AutoFill, first: string | undefined): boolean =>
   fill.remaining > 0 && (first === undefined || first !== fill.first)
 

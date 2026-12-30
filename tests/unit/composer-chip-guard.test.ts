@@ -42,7 +42,6 @@ const makeBlock = (children: MutableNode[], ignored = false): MutableNode => {
   return node
 }
 
-/** Mirrors the live chip DOM: `<span data-as-ref><span data-as-ref-label>alpha</span></span>`. */
 const makeChip = (label: string): { chip: MutableNode; labelNode: MutableNode } => {
   const labelNode = makeText(label)
   const inner = makeBlock([labelNode])

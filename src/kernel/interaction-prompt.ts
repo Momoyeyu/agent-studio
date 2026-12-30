@@ -184,7 +184,7 @@ const matchDialogPrompt = (
     considerPrompt(scan, 'question', 3.5, i)
   }
   if (
-    scan.best?.kind !== 'permission' && // banner "API Usage Billing" must not beat permission
+    scan.best?.kind !== 'permission' &&
     (hasMenuContext || (depth <= 6 && scan.sawSiblingOption)) &&
     LOGIN_BLOCKER_RE.test(line) &&
     (hasMenuContext || !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line))
@@ -205,8 +205,6 @@ const matchDialogPrompt = (
     considerPrompt(scan, kind, 3, i, streamedToolOutput)
   }
   if (isAssistantProse) return false
-  // Picker/cancel footers are shared by local menus (/model, /help, autocomplete), so they only
-  // supply dialog context; trust, permission, login, question, or decision options decide the kind.
   if (PICKER_BLOCKER_RE.test(line)) {
     scan.sawDialogCue = true
     scan.sawStrongDialogCue = true
@@ -310,7 +308,6 @@ const detectInteractivePromptLines = (
   ) {
     scan.best = null
   }
-  // Generic modal fallback requires decision-style choices; bare numbered/cursor lists stay silent.
   const hasDecisionMenu =
     scan.menuCursorIndex >= 0 && scan.sawStrongDialogCue && scan.decisionOptions >= 2
   if (!scan.best && hasDecisionMenu) considerPrompt(scan, 'modal', 1, scan.menuCursorIndex)

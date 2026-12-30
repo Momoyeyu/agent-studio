@@ -56,7 +56,6 @@ describe('OpenCode native handoff evidence', () => {
     const file = fixture('opencode.db', (db) => {
       if (version === 'v2') openCodeTables(db).message('old', 1, { role: 'user' }, 'other')
       const { message, part } = openCodeTables(db, version === 'v2')
-      // Neither rowid alone nor the latest chat page contains the correct pair of endpoints.
       message('last', 3, { role: 'assistant', time: { completed: 4 } })
       part('last', 3, { type: 'text', text: 'Released the fix' })
       message('first', 1, { role: 'user', content: 'obsolete inline copy' })
@@ -212,7 +211,6 @@ describe('OpenCode native handoff evidence', () => {
   })
 })
 
-// The fixture uses short protobuf length-delimited fields (single-byte lengths).
 const field = (tag: number, value: string | Buffer): Buffer => {
   const data = Buffer.from(value)
   const key = tag * 8 + 2

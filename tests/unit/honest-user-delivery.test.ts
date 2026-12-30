@@ -135,8 +135,6 @@ const kimiTurn = (turnId: string, text: string, createdAt: number): string =>
     input: [{ type: 'text', text }],
   })}\n`
 
-// Mirrors a `/clear` or handoff rotation: close the open segment and open a new one with its own
-// session_id (and optionally a new preset), leaving the old transcript untouched on disk.
 const rotateSegment = (
   db: StudioDb,
   node: AgentNode,
@@ -460,8 +458,6 @@ describe('startup reconciliation against the resumed session log', () => {
     const beforeClear = insertUserPrompt('ran in segment 1', 'delivered', now - 120_000)
     writeTranscript([claudeTurn('u-1', 'ran in segment 1', now - 119_000)])
     rotateSegment(db, root, { kind: 'clear', sessionId: SESSION_ID_2, at: now - 60_000 })
-    // Segment 2's brand-new transcript exists on disk with only a newer turn, so a naive
-    // latest-segment scan reads it to EOF (coveredFrom = -Infinity) and false-flags segment 1.
     writeTranscript([claudeTurn('u-2', 'fresh turn after clear', now - 30_000)], SESSION_ID_2)
 
     expect(reconcileUserMessageDelivery(db, now)).toEqual([])
