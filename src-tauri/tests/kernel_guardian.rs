@@ -55,6 +55,8 @@ impl SmokeShell {
     fn spawn(home: &Path, db_path: &Path, entry: &Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_agent-studio"))
             .arg("--kernel-smoke")
+            .env("HOME", home)
+            .env_remove("ZDOTDIR")
             .env("AGENT_STUDIO_HOME", home)
             .env("AGENT_STUDIO_SKILL_HOME", home.join("skill-home"))
             .env("AGENT_STUDIO_DB", db_path)

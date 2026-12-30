@@ -111,6 +111,8 @@ fs.writeFileSync({report}, JSON.stringify(present))
     let mut shell = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_agent-studio"))
             .arg("--kernel-smoke")
+            .env("HOME", &studio_home)
+            .env_remove("ZDOTDIR")
             .env("AGENT_STUDIO_HOME", &studio_home)
             .env("AGENT_STUDIO_SKILL_HOME", studio_home.join("skill-home"))
             .env("AGENT_STUDIO_DB", &db_path)
