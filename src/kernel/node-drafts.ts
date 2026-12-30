@@ -1,3 +1,4 @@
+import { probeComposerDraft } from './composer-draft-probe.ts'
 import type { StudioDb } from './db.ts'
 import {
   clearNodeDraftContent,
@@ -9,18 +10,20 @@ import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessViewportText } from './headless-text.ts'
 import { isPromptReady } from './interaction-prompt.ts'
 import {
+  clearTimer,
   hasProtectedInput,
   isCurrentLiveNode,
   type LiveNode,
   type LiveNodeLookup,
 } from './pty-types.ts'
-import { restoreTrackedDraft } from './user-input-tracker.ts'
+import { clearTrackedDraft, restoreTrackedDraft } from './user-input-tracker.ts'
 
 export interface NodeDraftTimings {
   debounceMs?: number
   pollMs?: number
   stableMs?: number
   timeoutMs?: number
+  restoreVerifyMs?: number
 }
 
 interface PendingSave {
@@ -39,6 +42,7 @@ export class NodeDraftStore {
   private readonly pollMs: number
   private readonly stableMs: number
   private readonly timeoutMs: number
+  private readonly restoreVerifyMs: number
 
   constructor(
     private readonly db: StudioDb,
@@ -51,6 +55,7 @@ export class NodeDraftStore {
     this.pollMs = timings.pollMs ?? 100
     this.stableMs = timings.stableMs ?? 400
     this.timeoutMs = timings.timeoutMs ?? 30_000
+    this.restoreVerifyMs = timings.restoreVerifyMs ?? 1500
   }
 
   onDraftChange(liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear'): void {
@@ -157,5 +162,30 @@ export class NodeDraftStore {
     if (!restored || !isCurrentLiveNode(this.live, liveNode)) return
     this.cancelRestore(liveNode)
     this.onRestored?.(nodeId, draft.task_id, restoredChars)
+    await this.releasePhantomRestore(liveNode, draft.content, baselineSeq, baselineWriterSeq)
+  }
+
+  // Drop a restored draft the CLI never echoed into its composer, so it cannot block Chat forever.
+  private async releasePhantomRestore(
+    liveNode: LiveNode,
+    content: string,
+    baselineSeq: number,
+    baselineWriterSeq: number
+  ): Promise<void> {
+    await sleep(this.restoreVerifyMs)
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped || liveNode.disposed) return
+    if (liveNode.userComposing) return
+    if (
+      liveNode.userInputSeq !== baselineSeq ||
+      liveNode.writer.inputSequence !== baselineWriterSeq
+    ) {
+      return
+    }
+    if (!liveNode.userTyping || liveNode.promptDraft !== content) return
+    this.screen.flushWrite(liveNode)
+    if (probeComposerDraft(liveNode.headless, { composerOnly: true }).hasDraft) return
+    clearTimer(liveNode, 'userIdleTimer')
+    clearTrackedDraft(liveNode)
+    clearNodeDraftContent(this.db.db, liveNode.nodeId)
   }
 }
