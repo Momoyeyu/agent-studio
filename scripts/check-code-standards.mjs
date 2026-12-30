@@ -268,6 +268,24 @@ const buildGraph = (codeFiles, errors) => {
   })
 }
 
+const TAURI_COMMANDS_FILE = join(REPO_ROOT, 'src-tauri', 'src', 'commands.rs')
+// Non-blocking state read, never stops or joins a capture; every other host_voice_* command must be async.
+const SYNC_VOICE_COMMANDS = new Set(['host_voice_get_state'])
+
+const checkVoiceCommands = (errors) => {
+  if (!existsSync(TAURI_COMMANDS_FILE)) return
+  const source = stripComments(readFileSync(TAURI_COMMANDS_FILE, 'utf8'))
+  const commandRe = /#\[tauri::command[^\]]*\]\s*pub\s+(async\s+)?fn\s+(host_voice_\w+)/g
+  for (const match of source.matchAll(commandRe)) {
+    const [, isAsync, name] = match
+    if (isAsync || SYNC_VOICE_COMMANDS.has(name)) continue
+    const line = source.slice(0, match.index).split('\n').length
+    errors.push(
+      `${relPath(TAURI_COMMANDS_FILE)}:${line}: ${name} must be 'pub async fn' (blocking voice work belongs in spawn_blocking, never on the main thread)`
+    )
+  }
+}
+
 const summarizeAreas = (metrics) =>
   AREAS.map((area) => {
     const rows = metrics.filter((m) => m.area === area)
@@ -344,6 +362,7 @@ const main = () => {
   checkHygiene(listFiles(SRC_DIR, HYGIENE_FILE_RE), errors)
   const oversized = checkFileSizes(codeFiles, errors, warnings)
   const metrics = buildGraph(codeFiles, errors)
+  checkVoiceCommands(errors)
   const durationMs = Math.round(performance.now() - startedAt)
   const report = {
     ok: errors.length === 0,
