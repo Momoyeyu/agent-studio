@@ -27,6 +27,9 @@ export interface VoicePartialController {
 const isNonEmptyText = (node: Node | null): node is Text =>
   Boolean(node && node.nodeType === Node.TEXT_NODE && (node as Text).data.length > 0)
 
+const isBlankLineBreak = (node: Node | null): boolean =>
+  Boolean(node && node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === 'BR')
+
 const livePartialSpan = (
   host: HTMLElement,
   span: HTMLSpanElement | null
@@ -90,6 +93,7 @@ const insertPartialSpan = (
     const right = span.nextSibling
     if (isNonEmptyText(left) && isNonEmptyText(right)) preview.split = { left, right }
   } else {
+    if (host.childNodes.length === 1 && isBlankLineBreak(host.firstChild)) host.replaceChildren()
     host.appendChild(span)
   }
   const parent = span.parentNode
