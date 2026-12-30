@@ -1,7 +1,3 @@
-// Per-collection revisions guard snapshot hydration against newer live events;
-// high-frequency `terminal` events intentionally never touch these counters (AGENTS.md invariant 6).
-// Tasks and nodes also track per-scope revisions (per project / per task) so a live event for one
-// scope during a reconnect snapshot does not discard gap changes for untouched scopes.
 export interface CollectionRevisions {
   projects: number
   tasks: number

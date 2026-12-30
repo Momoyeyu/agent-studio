@@ -31,7 +31,6 @@ export const migrateNodeDrafts = (db: DatabaseSync): void => {
   ).run(Date.now() - DRAFT_RETENTION_MS)
 }
 
-// TUI content only: a Chat-only row must never be restored into a CLI prompt.
 export const getNodeDraft = (db: DatabaseSync, nodeId: string): StoredNodeDraft | null => {
   const row = db
     .prepare('SELECT node_id, task_id, content, updated_at FROM node_drafts WHERE node_id = ?')
@@ -70,7 +69,6 @@ export const upsertNodeDraft = (
   ).run(nodeId, taskId, content, now)
 }
 
-// Presence only (never draft text); shares the row with TUI content without overwriting it.
 export const setChatDraftPresence = (
   db: DatabaseSync,
   nodeId: string,

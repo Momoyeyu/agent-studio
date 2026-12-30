@@ -74,7 +74,6 @@ const RetryableBootErrorView = ({ controller }: { controller: BootRetryControlle
   )
 }
 
-// Owns one retry controller per guardian error so dismissing the overlay (on recovery) disposes it.
 const KernelErrorOverlay = ({
   error,
   onRecovered,
@@ -93,8 +92,6 @@ const KernelErrorOverlay = ({
   )
 }
 
-// Tauri-only guardian layer: DB restore toast (boot-time buffered replay or restart-time restore) and
-// a full-window overlay when the shell guardian trips (`host://kernel-error`, e.g. `kernel_crash_loop`).
 const TauriGuardianLayer = ({
   runtime,
   onRecovered,
@@ -118,8 +115,6 @@ const TauriGuardianLayer = ({
   return <KernelErrorOverlay error={kernelError} onRecovered={onRecovered} />
 }
 
-// Remounts `<App />` on every recovery: stores capture `onKernelReconnect` at subscribe time, so a
-// fresh runtime (new kernel port + token) needs a fresh mount to re-subscribe and re-hydrate.
 const renderApp = (guardian?: ReactNode, generation = 0) => {
   root.render(
     <StrictMode>
@@ -164,7 +159,6 @@ const mountRuntime = (runtime: TauriRuntimeBridge) => {
   }
 }
 
-// The native window title is owned by `host_present_badge` (T0 §2.8).
 installProductionRefreshGuard(window, { isDev: import.meta.env.DEV })
 void bootstrapTauriBridge().then(mountRuntime, (err: unknown) => {
   const controller = createBootRetryController({

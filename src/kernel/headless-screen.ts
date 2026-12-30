@@ -72,17 +72,12 @@ export class HeadlessScreenManager {
 
   attach(liveNode: LiveNode): void {
     const { headless } = liveNode
-    // Answer identity/keyboard/cursor queries (Kitty CSI ? u, XTVERSION, DA, CPR) directly
-    // from the kernel's headless terminal so background or not-yet-hydrated nodes negotiate
-    // extended keys within the CLI's startup probe window. OSC theme queries stay with the renderer.
     headless.onData((reply) => {
       if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
       if (!isKernelAnsweredTerminalReply(reply)) return
       try {
         liveNode.proc.write(reply)
-      } catch {
-        // Process may have exited between liveness check and reply.
-      }
+      } catch {}
     })
     this.trackDecModes(liveNode)
     this.trackKittyKeyboard(liveNode)
@@ -99,7 +94,6 @@ export class HeadlessScreenManager {
 
   private trackDecModes(liveNode: LiveNode): void {
     const { headless } = liveNode
-    // Track DEC private modes that @xterm/addon-serialize@0.14 does not serialize yet.
     headless.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
       for (const p of params) {
         if (p === 1006) liveNode.sgrMouse = true
@@ -274,7 +268,6 @@ export class HeadlessScreenManager {
     }
   }
 
-  // Resolves false only when the parse barrier timed out (screen may lag the flushed bytes).
   async syncInputScreen(liveNode: LiveNode): Promise<boolean> {
     if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return true
     this.flushWrite(liveNode)
@@ -363,31 +356,23 @@ export class HeadlessScreenManager {
     this.flushWrite(liveNode)
     try {
       liveNode.headless.resize(cols, rows)
-    } catch {
-      // Headless terminal may already be disposing.
-    }
+    } catch {}
   }
 
   dispose(liveNode: LiveNode): void {
     for (const release of [...liveNode.pendingSnapshots]) {
       try {
         release()
-      } catch {
-        // Ignore snapshot release errors during teardown.
-      }
+      } catch {}
     }
     liveNode.pendingSnapshots.clear()
     if (liveNode.disposed) return
     liveNode.disposed = true
     try {
       liveNode.serialize.dispose()
-    } catch {
-      // Ignore already-disposed addon.
-    }
+    } catch {}
     try {
       liveNode.headless.dispose()
-    } catch {
-      // Ignore already-disposed headless terminal.
-    }
+    } catch {}
   }
 }

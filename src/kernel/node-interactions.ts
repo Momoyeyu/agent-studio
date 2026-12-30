@@ -4,7 +4,6 @@ import { type InteractivePromptMatch, stableInteractionKey } from './interaction
 
 interface InteractionEntry {
   key: string
-  // A dismissed prompt keeps its key until the screen changes.
   state: NodeInteractionState | null
 }
 
@@ -17,7 +16,6 @@ const AGENT_LABELS: Record<NodeInteractionKind, string> = {
   modal: 'Confirmation',
 }
 
-// Keep the desktop's localized label and the original excerpt separate from agent-facing text.
 export const agentInteraction = (state: NodeInteractionState): NodeInteractionState => ({
   ...state,
   label: AGENT_LABELS[state.kind],
@@ -37,7 +35,6 @@ const describeInteraction = (
   excerpt: prompt.excerpt,
   detected_at: previous?.detected_at ?? now,
   updated_at: now,
-  // Parent agents inspect prompts via status/peek. Never inject alerts into their PTYs.
   notified_parent_at: null,
   escalated_to_user: previous?.escalated_to_user ?? false,
   escalation_note: previous?.escalation_note ?? null,

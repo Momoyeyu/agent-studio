@@ -380,7 +380,6 @@ describe('G1 pre-write online backup', () => {
     const { dbPath, backupsDir } = setupDb()
     mkdirSync(backupsDir, { recursive: true })
     const finalPath = join(backupsDir, FIRST_BACKUP)
-    // nextBackupFileName skips pre-existing paths, so occupy the deterministic target at rename.
     fsHooks.occupyDirOnRename = finalPath
     expectBackupFailed(dbPath)
     expect(fsHooks.occupyDirOnRename).toBeNull()

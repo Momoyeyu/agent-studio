@@ -32,7 +32,6 @@ const auditBodies = (kernel: Kernel, nodeId: string) =>
       .all(nodeId) as Array<{ body: string }>
   ).map((row) => row.body)
 
-/** Waits for the target to settle, then issues one desktop command. */
 const commandIdle = async (
   kernel: Kernel,
   team: Team,
@@ -44,7 +43,6 @@ const commandIdle = async (
   return team.command(nodeId, line, extra)
 }
 
-/** A refused command must leave the child's input stream untouched. */
 const expectBlockedWithoutInput = async (
   team: Team,
   sandbox: Sandbox,
@@ -74,7 +72,6 @@ const setup = async () => {
   return { sandbox, kernel, team }
 }
 
-// The wrapper is a POSIX shell script; Windows covers the same paths through tests/unit.
 describe.skipIf(process.platform === 'win32')('native commands on real PTYs', () => {
   it(
     'types one clean line with a flag-like tail, while a team send keeps its envelope',
@@ -98,7 +95,6 @@ describe.skipIf(process.platform === 'win32')('native commands on real PTYs', ()
         .map((event) => event.data)
         .join('')
       expect(received).toBe(`\u001b[200~${line}\u001b[201~\r`)
-      // The audit names the command only; the argument text never reaches team messages.
       expect(auditBodies(kernel, child.id)).toEqual([
         '[native-command] desktop -> @child /model (2 arguments withheld)',
       ])
@@ -144,7 +140,6 @@ describe.skipIf(process.platform === 'win32')('native commands on real PTYs', ()
         status: 'applied',
         reason: 'Set model to opus-x',
       })
-      // The same confirmation is already on screen: stale text is never evidence again.
       expect(await commandIdle(kernel, team, root, '/model opus-x', persistent)).toMatchObject({
         status: 'sent',
         reason: null,
@@ -158,7 +153,6 @@ describe.skipIf(process.platform === 'win32')('native commands on real PTYs', ()
         reason: 'Invalid effort level: turbo',
         side_effects: ['May save the effort as the default for new Claude Code sessions.'],
       })
-      // A custom command (never in a fixed allowlist) reaches the CLI verbatim and is only sent.
       expect(await commandIdle(kernel, team, root, '/fixture-hello world')).toMatchObject({
         status: 'sent',
         evidence: ['LINE[root]="/fixture-hello world"', 'Hello, world!'],
@@ -261,7 +255,6 @@ describe.skipIf(process.platform === 'win32')('native commands on real PTYs', ()
       )
       expect(picker.side_effects[0]).toContain('Alt+S applies it to this session only')
       expect(eventsOf(sandbox, kimi.id, 'picker_open')).toHaveLength(1)
-      // Nothing answers the picker on its own, and no other command is typed into it.
       await expectNeverDuring(
         () => eventsOf(sandbox, kimi.id, 'picker_answer').length > 0,
         1500,
@@ -283,7 +276,6 @@ describe.skipIf(process.platform === 'win32')('native commands on real PTYs', ()
       )
       expect(await commandIdle(kernel, team, kimi.id, '/status')).toMatchObject({ status: 'sent' })
 
-      // A bare Claude /model opens its picker the same way; an explicit answer completes it.
       const root = team.rootId
       const claude = await commandIdle(kernel, team, root, '/model', { allow_persistent: true })
       expect(claude).toMatchObject({ status: 'awaiting_input', reason: 'picker' })

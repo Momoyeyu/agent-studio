@@ -4,10 +4,6 @@ export type { UnconfirmedUserMessage } from '../../shared/types.ts'
 
 type MessagesChangedEvent = Extract<StudioEvent, { type: 'messages' }>
 
-/**
- * Reasons where the composer accepted the prompt and it still never reached the agent. Every other
- * reason was already surfaced inline by `composer-send.ts`, so it must not double-surface here.
- */
 const SILENT_LOSS_COPY: Record<string, string> = {
   not_in_session_log: '未送达 Agent',
   kernel_restart: '重启中断，未送达',
@@ -18,7 +14,6 @@ const PREVIEW_MAX_CHARS = 28
 export const isMessagesChangedEvent = (event: StudioEvent): event is MessagesChangedEvent =>
   event.type === 'messages'
 
-/** Re-query on task-wide events (`node_id` absent) and on events for the open node only. */
 export const shouldRefreshUnconfirmed = (
   event: MessagesChangedEvent,
   activeNodeId: string
@@ -27,14 +22,12 @@ export const shouldRefreshUnconfirmed = (
 export const isSilentLossMessage = (message: UnconfirmedUserMessage): boolean =>
   message.reason !== null && Object.hasOwn(SILENT_LOSS_COPY, message.reason)
 
-/** Oldest-first silent-loss rows for one node; `message.unconfirmed` already returns oldest-first. */
 export const selectSilentLossMessages = (
   messages: readonly UnconfirmedUserMessage[],
   nodeId: string
 ): UnconfirmedUserMessage[] =>
   messages.filter((message) => message.node_id === nodeId && isSilentLossMessage(message))
 
-/** Single-line preview so the notice stays one terse row even in the narrowest chat column. */
 export const summarizeUnconfirmedBody = (body: string): string => {
   const firstLine = body.trim().split('\n')[0]?.trim() ?? ''
   if (!firstLine) return '（空消息）'

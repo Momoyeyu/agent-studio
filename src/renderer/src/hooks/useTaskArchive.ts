@@ -10,7 +10,6 @@ export const useTaskArchive = (
   openArchivedTask: (id: string) => void
 ) => {
   const pending = useRef(new Set<string>())
-  // The Settings form may become dirty while an archive toast is visible.
   const openArchive = useRef(openArchivedTask)
   openArchive.current = openArchivedTask
 

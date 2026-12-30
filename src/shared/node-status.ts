@@ -1,9 +1,7 @@
 import type { NodeStatus } from './types.ts'
 
-// 0 = clean exit, 129 = 128 + SIGHUP (terminal/app closed), 143 = 128 + SIGTERM (graceful stop).
 const EXPECTED_EXIT_CODES: ReadonlySet<number> = new Set([0, 129, 143])
 
-// Signal numbers shared across macOS and Linux for signals that commonly terminate CLI agents.
 const SIGNAL_NUMBERS: Readonly<Record<string, number>> = {
   HUP: 1,
   INT: 2,
@@ -38,8 +36,6 @@ const parseSignalNumber = (signal: number | string | null | undefined): number |
   return SIGNAL_NUMBERS[name] ?? null
 }
 
-// node-pty on POSIX reports signal deaths as exitCode 0 with the signal in a separate field
-// (typed as number, but string names such as 'SIGTERM' also occur at runtime).
 export const normalizePtyExitCode = (
   exitCode: number | null | undefined,
   signal?: number | string | null

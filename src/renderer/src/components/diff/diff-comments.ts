@@ -153,8 +153,6 @@ const anchorLine = (
   return lines[end]
 }
 
-// Decide placement before React renders any children. Left and right line numbers
-// can be identical, and a refreshed patch may reuse a number for unrelated code.
 export const placeDiffComments = (hunks: readonly DiffHunk[], comments: DiffCommentDraft[]) => {
   const byLine = new Map<DiffLine, DiffCommentDraft[]>()
   const orphans: DiffCommentDraft[] = []

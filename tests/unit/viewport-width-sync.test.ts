@@ -51,7 +51,6 @@ describe('createViewportWidthSync', () => {
     const host = makeHost()
     const sync = createViewportWidthSync(host, 250)
 
-    // Reproduces Work-Cloud-Boss panel-toggle storm: 70 -> 66 -> 70 -> 130 -> 123 -> 130.
     sync(130, true)
     vi.advanceTimersByTime(100)
     sync(66, false)

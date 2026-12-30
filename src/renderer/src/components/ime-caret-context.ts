@@ -55,16 +55,9 @@ const extractPrintableInput = (data: string): string | null => {
   const unbracketed = data.replaceAll(`${ESC}[200~`, '').replaceAll(`${ESC}[201~`, '')
   if (!unbracketed.includes(ESC)) return unbracketed
   const tokens = matchKittyTokens(unbracketed)
-  // Navigation, function keys, and modified shortcuts invalidate linear caret context.
   return tokens ? decodeKittyPrintableText(tokens) : null
 }
 
-/**
- * Tracks the trailing non-whitespace user input segment before the terminal cursor so we can keep
- * xterm's hidden helper `<textarea>` synchronized with the immediately preceding character.
- *
- * Returns `null` when `data` is an automated terminal protocol reply that should not alter context.
- */
 export const advanceImeContext = (prev: string, data: string): string | null => {
   if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return null
   if (isForwardDeleteSeq(data)) return prev
@@ -77,15 +70,11 @@ export const advanceImeContext = (prev: string, data: string): string | null => 
   const printableInput = hadBracketedPaste
     ? data.replaceAll(`${ESC}[200~`, '').replaceAll(`${ESC}[201~`, '')
     : extractPrintableInput(data)
-  // Line breaks or C0 control keys (Tab, Ctrl+W/A/E, etc.) start a fresh context.
   if (printableInput === null || (!hadBracketedPaste && hasControlChar(printableInput))) return ''
 
-  // Treat pasted newlines/tabs as token separators before stripping remaining control sequences.
   const stripped = stripTerminalInputControls(printableInput.replace(/[\r\n\t]/g, ' '))
   if (!stripped) return ''
 
-  // Split on any control char or whitespace (including spaces and pasted newlines); keep only
-  // the trailing non-whitespace token because punctuation after whitespace is never numeric.
   const { hadSeparator, trailing } = splitTrailingToken(stripped)
   if (hadSeparator) {
     return takeLastCodePoints(trailing, MAX_CONTEXT_CODE_POINTS)
@@ -93,14 +82,5 @@ export const advanceImeContext = (prev: string, data: string): string | null => 
   return takeLastCodePoints(prev + stripped, MAX_CONTEXT_CODE_POINTS)
 }
 
-/**
- * Returns the surrounding text mirrored into xterm's helper `<textarea>` (caret collapsed at end).
- *
- * macOS Simplified Pinyin (`SCIM`) classifies `.` as half-width or full-width `。` using the
- * surrounding token via `NSTextInputClient` (`selectedRange` / `attributedSubstringForProposedRange:`).
- * Mirroring only one character at document offset 0 (e.g. `4` after typing `0.4`) hides the numeric
- * token and word boundary, causing version strings like `0.4.1` to become `0。4。1`. Prefixing a
- * space keeps the caret off offset 0 and exposes the trailing token (` 0.4` vs ` 好`).
- */
 export const getTextareaContextValue = (contextBuffer: string): string =>
   contextBuffer ? ` ${contextBuffer}` : ''

@@ -63,7 +63,6 @@ export const updateNodeSettings = (
     )
   }
 
-  // Launch options follow the CLI: another brand or a custom command starts from its defaults.
   const previousBrand = nodePresetBrand(db, node, presets)
   const brand = presetChanged ? resolvePresetFallbackBrand(presets, presetId) : previousBrand
   const keepsCli = brand === previousBrand && !nextStartupCommand

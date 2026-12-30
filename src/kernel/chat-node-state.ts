@@ -37,21 +37,17 @@ export class ChatNodeState {
   private readonly outgoingTracker: OutgoingDeliveryTracker
   private readonly branches = new BranchInvalidationTracker()
   readonly pendingIds = new Set<string>()
-  // One ordered reference per existing itemById entry. The disk cursor has
-  // advanced past these records, so evicting only the order loses history.
   items: ChatTimelineItem[] = []
   pending: ChatTimelineItem[] = []
   segments: ChatSessionSegment[]
   activeSegmentId: string | null = null
   tailer: TranscriptTailer | null = null
   segmentsDirty = false
-  /** A known segment was deleted: items and cursors read for it are stale, so rebuild the view. */
   lostSegment = false
   private lastGroupId: string | null = null
   private lastGroupSegmentId: string | null = null
   private nextSeq = SEQ_BASE + 1
   private prevSeq = SEQ_BASE + 1
-  /** Which transcript entries each segment owns when segments share a native session. */
   readonly windows = new SessionWindows(() => this.segments)
 
   constructor(
@@ -63,7 +59,6 @@ export class ChatNodeState {
     this.outgoingTracker = new OutgoingDeliveryTracker(nodeId, taskId, service)
   }
 
-  /** Re-reads the segments and flags a deleted one (a reverted return) for a rebuild. */
   refreshSegments(): ChatSessionSegment | undefined {
     const previous = this.segments
     this.segments = listSessionSegments(this.service.db.db, this.nodeId)
@@ -107,7 +102,6 @@ export class ChatNodeState {
     const changedFile = cursor?.file.realPath !== file.realPath
     if (!cursor || changedFile) {
       cursor = createSegmentCursor(segment, file)
-      // Keep unread history in previous rollouts of the same thread.
       this.cursors.set(segment.id, [
         cursor,
         ...cursors.filter((previous) => previous.file.realPath !== file.realPath),
@@ -234,7 +228,6 @@ export class ChatNodeState {
             (item) => !this.itemById.has(`${segment.id}:${item.sourceId}`)
           ).length
         }
-        // Never interleave older segments ahead of unread bytes in this file.
         if (!cursor.reachedStart) break history
       }
     }

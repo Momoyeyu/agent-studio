@@ -26,7 +26,6 @@ export const hasResumableSession = (
   )
 }
 
-// Validate stored settings and partial updates identically, including JSON null.
 export const mergeRecoverySettings = (
   patch: Partial<RecoverySettings> | null,
   current = DEFAULT_RECOVERY_SETTINGS
@@ -59,7 +58,6 @@ export const buildCrashRecoveryEntries = (
     }
   }
   for (const { node, project_id } of rows) {
-    // A graceful snapshot already recorded whether the PTY was busy before teardown.
     if (entries.get(node.id)?.source === 'shutdown') continue
     const prevContinuedAt = previous.get(node.id)?.continued_at ?? null
     const continuedRecently =
@@ -94,8 +92,6 @@ export const writeRecoveryEntries = (
   entries: readonly RecoveryEntry[],
   preserveUnresolvedFailed = false
 ) => {
-  // node_id is the primary key. REPLACE overwrites any failed row that is present
-  // in the new snapshot, so no variable-length NOT IN statement is needed.
   db.prepare(
     preserveUnresolvedFailed
       ? "DELETE FROM recovery_entries WHERE state <> 'failed'"

@@ -185,7 +185,6 @@ describe('S8: in-PTY /resume of an idle sibling session', () => {
       })
     ).toBe(false)
 
-    // Even though forkA continues B's own boundFile, settled B has no continuation signal and defers.
     expect(
       internal.shouldDeferSessionCandidate(b.id, cwd, {
         id: 'sess-fork-a',
@@ -261,7 +260,6 @@ describe('S1: shared-tip startup-resume siblings & pinned parallel startup', () 
     expect(shouldDeferSameCwdSessionCandidate(c1, [c2], fork, t0 + 8500)).toBe(false)
     expect(shouldDeferSameCwdSessionCandidate(c2, [c1], fork, t0 + 8500)).toBe(true)
 
-    // While a fresh peer is waiting on its own /clear transcript, do not steal it.
     const freshPeer = {
       ...makeResuming('n-fresh', '', t0 + 7000),
       boundSessionId: null,

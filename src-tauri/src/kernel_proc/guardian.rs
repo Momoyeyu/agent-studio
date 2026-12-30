@@ -47,7 +47,6 @@ impl BootFailure {
     }
 }
 
-// Sliding 60s window allowing at most 3 automatic restarts with 1s -> 2s -> 4s backoff.
 #[derive(Default)]
 pub(super) struct CrashWindow {
     restarts: VecDeque<Instant>,
@@ -83,8 +82,6 @@ pub(super) struct SupervisorDeps<'a> {
     pub now: &'a dyn Fn() -> Instant,
 }
 
-// Watches a ready kernel generation and restarts it on abnormal exit until `stopping`, a
-// fail-closed boot error, or the 60s crash-window breaker trips. Runs on the `kernel-boot` thread.
 pub(super) fn supervise_with(
     manager: &KernelManager,
     config: &KernelBootConfig,
@@ -156,7 +153,6 @@ impl KernelManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    // Sleeps up to `duration`, waking immediately on `stop()`. Returns false if quitting.
     pub(super) fn sleep_unless_stopping(&self, duration: Duration) -> bool {
         let deadline = Instant::now() + duration;
         let mut state = self.lock_state();
@@ -174,7 +170,6 @@ impl KernelManager {
         false
     }
 
-    // Legacy cleanup and Node discovery run once per shell lifetime, not on every G3 restart.
     pub(super) fn ensure_legacy_cleaned(&self, config: &KernelBootConfig) {
         if self.lock_boot_cache().legacy_cleaned {
             return;
@@ -233,8 +228,6 @@ mod tests {
                 .is_some());
         }
         assert_eq!(window.next_backoff(t0 + Duration::from_secs(59)), None);
-        // Exactly 60s after the first restart, that slot expires and backoff restarts at 1s only
-        // once all three slots have aged out.
         assert_eq!(
             window.next_backoff(t0 + Duration::from_secs(60)),
             Some(Duration::from_secs(4))

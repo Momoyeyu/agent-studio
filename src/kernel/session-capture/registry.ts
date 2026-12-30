@@ -5,8 +5,6 @@ import { probeQwenRegistry } from './qwen.ts'
 import type { CaptureSetup } from './state.ts'
 import type { SessionProbeHooks } from './types.ts'
 
-// Brand-specific session registries take priority over generic transcript globs because they
-// carry exact cwd / PID ownership and update in place on /clear.
 export const probeBrandRegistry = (
   setup: CaptureSetup,
   hooks: SessionProbeHooks,

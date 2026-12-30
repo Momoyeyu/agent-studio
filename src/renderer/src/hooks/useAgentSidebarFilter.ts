@@ -14,8 +14,6 @@ const readAttentionOnly = (taskId: string) => {
   }
 }
 
-// Each mounted tree belongs to a keyed task. Searching the whole sidebar temporarily
-// reveals matches even if that task normally only shows nodes needing attention.
 export const useAgentSidebarFilter = (
   taskId: string,
   nodes: AgentNode[],
@@ -30,9 +28,7 @@ export const useAgentSidebarFilter = (
       setAttention(value)
       try {
         window.localStorage.setItem(sidebarAttentionStorageKey(taskId), value ? '1' : '0')
-      } catch {
-        // The in-memory filter is still usable.
-      }
+      } catch {}
     },
     [taskId]
   )

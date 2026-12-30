@@ -31,7 +31,6 @@ const isExcludedElement = (el: ElementLike): boolean => {
   return editable === '' || editable === 'true'
 }
 
-// Walks up only as far as the row (`boundary`) so controls outside the row never affect the result.
 export const isTreeRenameTarget = (target: unknown, boundary?: unknown): boolean => {
   let node = asElementLike(target)
   if (!node) return false

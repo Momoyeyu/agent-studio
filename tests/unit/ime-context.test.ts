@@ -94,7 +94,6 @@ describe('advanceImeContext: Kitty CSI-u decoding (flags=5/7/15/31)', () => {
     expect(ctx).toBe('1')
     expect(getTextareaContextValue(ctx)).toBe(' 1')
 
-    // Key release (:3) must not clear or duplicate context.
     expect(advanceImeContext(ctx, '\u001b[49;1:3u')).toBeNull()
     expect(advanceImeContext(ctx, '\u001b[49;;49u\u001b[49;1:3u')).toBe('11')
     expect(advanceImeContext(ctx, '\u001b[58;1:3u')).toBeNull()
@@ -110,11 +109,9 @@ describe('advanceImeContext: Kitty CSI-u decoding (flags=5/7/15/31)', () => {
     ctx = advanceImeContext('12', '\u001b[58:58;2u') ?? ''
     expect(getTextareaContextValue(ctx)).toBe(' 12:')
 
-    // Shift+1 with CapsLock (mods = 1 + Shift(1) + CapsLock(64) = 66) still yields shifted '!'.
     ctx = advanceImeContext('', '\u001b[49:33;66u') ?? ''
     expect(ctx).toBe('!')
 
-    // Plain and CapsLock-modified Kitty backspace pop a single code point; Shift+Backspace resets.
     ctx = advanceImeContext('12', '\u001b[127u') ?? ''
     expect(ctx).toBe('1')
     ctx = advanceImeContext(ctx, '\u001b[127;65u') ?? ''
@@ -138,13 +135,13 @@ describe('advanceImeContext: Kitty CSI-u decoding (flags=5/7/15/31)', () => {
 
   it('resets context on Kitty functional keys, out-of-range code points, and malformed CSI-u', () => {
     for (const seq of [
-      '\u001b[57344u', // Kitty Escape functional key (>= 57344)
-      '\u001b[57352u', // Kitty Up arrow functional key
-      '\u001b[97;;1114112u', // Associated text > U+10FFFF
-      '\u001b[97;;0u', // Associated text NUL
-      '\u001b[97;;99999999999999999999u', // Associated text exceeds MAX_SAFE_INTEGER
-      '\u001b[99999999999999999999u', // Key code exceeds MAX_SAFE_INTEGER
-      '\u001b[13;1;1;1u', // More than 3 semicolon fields
+      '\u001b[57344u',
+      '\u001b[57352u',
+      '\u001b[97;;1114112u',
+      '\u001b[97;;0u',
+      '\u001b[97;;99999999999999999999u',
+      '\u001b[99999999999999999999u',
+      '\u001b[13;1;1;1u',
     ]) {
       expect(advanceImeContext('123', seq), JSON.stringify(seq)).toBe('')
     }

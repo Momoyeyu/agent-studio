@@ -26,7 +26,6 @@ export interface TerminalInputTarget {
 export interface TerminalInputOptions {
   session: TerminalSession
   isCurrent: () => boolean
-  // True while this cached instance is still selected; async paste must stay with its source.
   isActive?: () => boolean
   getTarget: () => TerminalInputTarget | null
   getPresets: () => CommandPreset[] | undefined
@@ -39,7 +38,6 @@ export const focusTerminal = (session: TerminalSession) => {
   session.term.focus()
 }
 
-// Keep the kernel composing watchdog alive during long compositions without an RPC per keystroke.
 const COMPOSING_REFRESH_MS = 30_000
 const CAPTURE = { capture: true }
 
@@ -56,15 +54,12 @@ export const observeTerminalComposition = (
   }
   const onStart = () => {
     if (activeIdRef.current !== nodeId) return
-    // Ignore late composition updates delivered after focus already left the terminal (blur commit).
     const active = container.ownerDocument?.activeElement
     if (active && !container.contains(active)) return
     if (composing && performance.now() - lastNotifiedAt < COMPOSING_REFRESH_MS) return
     composing = true
     notify(true)
   }
-  // Clear whenever this observer reported `true`, even if focus or the active node moved away
-  // before `compositionend` arrived.
   const onEnd = () => {
     if (!composing) return
     composing = false
@@ -97,8 +92,6 @@ export const sendTerminalInput = (
   data: string
 ) => {
   if (session.hydrating || !isActive()) return
-  // Kernel headless already answered Kitty/DA/XTVERSION/CPR directly at the PTY; forwarding
-  // renderer replies would send conflicting flags or cursor positions twice.
   if (isKernelAnsweredTerminalReply(data)) return
   session.imeContext?.onTerminalData(data)
   void api.terminalInput(session.nodeId, data).catch(() => undefined)
@@ -107,8 +100,6 @@ export const sendTerminalInput = (
 const suppressLinkMouseReport = (session: TerminalSession) => {
   const screenElement = session.term.element?.querySelector('.xterm-screen')
   if (!screenElement) return
-  // Registered after term.open() so Linkifier's own mousedown on `.xterm-screen` runs first;
-  // stopping propagation here keeps `.xterm` MouseService from reporting link clicks to TUIs.
   screenElement.addEventListener('mousedown', (event) => {
     if (!(event instanceof MouseEvent)) return
     if (
@@ -129,7 +120,6 @@ const readClipboardText = async (): Promise<string> => {
   // WKWebView silently rejects readText() from contextmenu and shows a blocking "Paste" menu from
   // keydown for cross-app clipboards, so read through the native host directly there.
   if (isWKWebView()) return (await api.readClipboardText().catch(() => '')) || ''
-  // Chromium resolves "" for image-only clipboards (e.g. Win+Shift+S); fall back on denial/empty.
   const webText = navigator.clipboard?.readText
     ? await navigator.clipboard.readText().catch(() => '')
     : ''
@@ -210,9 +200,6 @@ export const attachTerminalInput = (options: TerminalInputOptions) => {
   }
   const pasteClipboard = createPasteClipboard(options)
 
-  // Capture phase on host runs before xterm's bubble `contextmenu` on `term.element`, which on
-  // macOS (`rightClickSelectsWord`) would otherwise select the clicked word first and turn a
-  // no-selection right-click paste into a copy.
   session.host.addEventListener(
     'contextmenu',
     (event) => {
@@ -224,10 +211,6 @@ export const attachTerminalInput = (options: TerminalInputOptions) => {
     },
     true
   )
-  // Native Edit > Paste (menu.rs) can consume Cmd+V before JS keydown and dispatch only a DOM
-  // `paste`. xterm stops propagation on `paste` and only pastes `getData('text/plain')`, so listen
-  // in capture and defer to xterm whenever it would paste text (never double-paste); otherwise
-  // (image-only clipboards, including apps that attach an empty text flavor) run image paste.
   session.host.addEventListener(
     'paste',
     (event) => {

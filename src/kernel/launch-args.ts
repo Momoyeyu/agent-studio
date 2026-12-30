@@ -7,7 +7,6 @@ import {
 
 export const END_OF_OPTIONS = '--'
 
-/** Adds options before an end-of-options `--` marker, never into the positional tail after it. */
 export const withOptions = (args: readonly string[], extra: readonly string[]): string[] => {
   const end = args.indexOf(END_OF_OPTIONS)
   return end === -1 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)]
@@ -53,7 +52,6 @@ export const hasExplicitResumeArgs = (args: string[]): boolean => {
   return false
 }
 
-/** Args with every `valueFlags` option and its value removed, for flag-meaning checks only. */
 const withoutValueOptions = (args: string[], valueFlags: readonly string[]): string[] =>
   args.filter(
     (_, i) => !valueFlags.includes(args[i] ?? '') && !valueFlags.includes(args[i - 1] ?? '')
@@ -67,9 +65,6 @@ export const hasResumeArgs = (args: string[], valueFlags: readonly string[] = []
   )
 }
 
-// Preset args such as `claude -c` or `codex resume --last` mean "latest in cwd"; when the node
-// already tracks a session_id, pin the launch to that exact session instead. `valueFlags` are the
-// CLI's own value options (Codex `-c key=value`), kept verbatim with their values.
 export const stripImplicitContinueArgs = (
   args: string[],
   valueFlags: readonly string[] = []

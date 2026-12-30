@@ -373,7 +373,6 @@ describe('installer bundle and DMG layout plan', () => {
       version: '0.9.2',
       buildVersion: 'abc1234',
     }).dsStore
-    // Lowest ink in buildDmgBackgroundSvg: footer baseline at y=750px plus descenders (~6px) @2x.
     const FOOTER_BOTTOM_PT = 756 / 2
     const MACOS_TITLE_BAR_PT = 28
     const MACOS_UNIFIED_BAR_PT = 32
@@ -395,7 +394,6 @@ describe('installer bundle and DMG layout plan', () => {
       const textY = Number(svg.match(/<g transform="translate\(640 (\d+)\)">/)?.[1])
       const iconCenterY = Number(layout.dsStore.items.at(0)?.y)
       expect(iconCenterY).toBe(136)
-      // Measured on macOS 26: a 128pt icon sits in a 144pt frame, with a 17pt caption pill 2.5pt below.
       const captionBottomPt = iconCenterY + 72 + 2.5 + 17
       const plinthTopVertexPt = (418 + plinthDy) / 2
       expect(plinthTopVertexPt, channel).toBeGreaterThan(captionBottomPt)

@@ -40,9 +40,6 @@ const RUNNING_TURN_SETTLE_MS = 300
 const isUserTypingError = (error: unknown): boolean =>
   readRpcErrorFields(error).code === 'user_typing'
 
-// A running turn can flash a ready-looking frame during spinner redraws (e.g. Kimi switching
-// between its moon spinner and a tool box); require readiness to hold briefly so ordinary sends
-// keep waiting instead of slipping into the CLI's mid-turn queue.
 const withRunningTurnSettle = (
   liveNode: LiveNode,
   options: SubmitPromptOptions
@@ -52,7 +49,6 @@ const withRunningTurnSettle = (
     : options
 
 export interface SubmitPromptOptions {
-  // Human Chat sends write immediately so the CLI can queue/steer mid-turn; agent sends wait for ready.
   direct?: boolean
   interrupt?: boolean
   // `messages.id` of a direct user prompt, carried into the deferred queue for steer promotion.
@@ -110,8 +106,6 @@ export class PtyInputController {
 
   private markSubmitted(nodeId: string, liveNode: LiveNode): void {
     if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
-    // Keystrokes buffered during paste -> Enter (or typed during verifySubmit) land in the CLI
-    // composer after the submit key; clearing here would drop them from draft tracking.
     if (!liveNode.writer.consumeUserTypedInLastSubmit()) this.clearSubmittedDraft(liveNode)
     liveNode.lastSubmitAt = Date.now()
     liveNode.activeOutputChars = 0
@@ -175,8 +169,6 @@ export class PtyInputController {
         onPromptSubmitted: (text, meta) => {
           if (!isCurrentLiveNode(this.live, liveNode)) return
           this.sessions.recordSubmittedPrompt(liveNode, text, meta)
-          // The submit key consumed whatever draft was in the composer; clear it now so keystrokes
-          // buffered across paste -> Enter replay onto a clean draft on releaseSubmitSection().
           this.clearSubmittedDraft(liveNode)
         },
         onPartialPaste: () => {
@@ -246,8 +238,6 @@ export class PtyInputController {
     const defer = (reason: QueuedReason, delay: number | null) =>
       this.deferred.defer(liveNode, text, submitOptions, reason, delay)
 
-    // A human Chat send never waits behind agent traffic: preempt any agent send or deferred flush
-    // polling waitForPrompt (it re-queues via PromptWaitPreemptedError); strictReady waits opt out.
     if (submitOptions.direct) writer.preemptWaits()
     return writer.enqueue(async (queuedEpoch) => {
       if (!isActive()) throw new Error('Agent is not running; start it first')
@@ -366,7 +356,6 @@ export class PtyInputController {
         liveNode.lastUserKeyAt = 0
         liveNode.activeOutputChars = 0
         this.readiness.setStatus(nodeId, 'running')
-        // Ensure pressing Enter on an empty prompt (which may emit zero PTY bytes) settles back to idle.
         this.readiness.scheduleQuietCheck(liveNode, QUIET_SETTLE_MS)
       } else if (tracked === 'clear' || isDraftClearControlSeq(data)) {
         this.readiness.scheduleQuietCheck(liveNode, INTERRUPT_RECHECK_MS)

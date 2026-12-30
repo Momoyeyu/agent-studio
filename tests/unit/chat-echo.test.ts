@@ -62,7 +62,6 @@ describe('chat-echo FIFO reconciliation', () => {
     expect(step1.echoes.map((e) => e.local_id)).toEqual(['e2'])
     expect([...step1.matchedItemIds]).toEqual(['u1'])
 
-    // Before u2 lands on disk, e2 must stay visible even if reconcile runs again.
     const step1b = reconcileChatEchoes(step1.echoes, firstBatch, step1.matchedItemIds, BASE + 1_200)
     expect(step1b.echoes.map((e) => e.local_id)).toEqual(['e2'])
 
@@ -86,7 +85,6 @@ describe('chat-echo FIFO reconciliation', () => {
     )
     expect(first.echoes).toEqual([])
 
-    // User sends a second "继续" within the 5s clock tolerance of u1.
     const second = reconcileChatEchoes(
       [makeEcho('e2', '继续', BASE + 600)],
       [makeUserItem('u1', 10, '继续', BASE + 200)],

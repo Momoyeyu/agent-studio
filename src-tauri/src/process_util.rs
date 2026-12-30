@@ -47,7 +47,6 @@ mod sys {
     }
 
     pub fn send_sigterm(pid: u32) {
-        // Never signal pid 0 (process group); exact positive PIDs only.
         if pid == 0 {
             return;
         }
@@ -82,10 +81,8 @@ mod sys {
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
             if handle.is_null() {
-                // Match Node `process.kill(pid, 0)` mapping access-denied to EPERM (alive).
                 return GetLastError() == ERROR_ACCESS_DENIED;
             }
-            // Signaled => exited; avoids confusing exit code 259 (STILL_ACTIVE) with a live process.
             let status = WaitForSingleObject(handle, 0);
             CloseHandle(handle);
             status == WAIT_TIMEOUT
@@ -117,9 +114,6 @@ pub fn send_sigterm(pid: u32) {
     let _ = pid;
 }
 
-// Resolves symlinks on the deepest existing ancestor first (so `..` after a symlink follows POSIX
-// realpath semantics), then lexically normalizes only the non-existent tail. This lets a fresh
-// `studio.db` under macOS `/var` -> `/private/var` compare equal to its real path.
 pub fn canonicalize_for_compare(path: &Path) -> PathBuf {
     let absolute = absolutize(path);
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
@@ -196,10 +190,6 @@ fn strip_unc_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
-// Tauri's `resource_dir()` canonicalizes the exe path on Windows (`\\?\C:\...`). Spawning the
-// bundled Node by a verbatim path leaks `\\?\` into `process.execPath` and the generated
-// `studio.cmd` shim, which `cmd.exe` cannot run. Strip it only for short drive-letter paths:
-// `\\?\UNC\` and >= MAX_PATH paths keep the prefix because the executable is not `longPathAware`.
 pub(crate) fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
     const MAX_LEGACY_PATH_UTF16: usize = 260;
     let Some(stripped) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else {

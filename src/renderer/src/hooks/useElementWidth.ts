@@ -4,7 +4,6 @@ export const observeElementWidth = (
   element: Element,
   onWidthChange: (width: number) => void
 ): (() => void) => {
-  // contentRect matches @container inline-size, which measures the element's content box.
   const observer = new ResizeObserver(([entry]) => {
     if (entry) onWidthChange(entry.contentRect.width)
   })

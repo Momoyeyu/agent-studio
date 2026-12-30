@@ -188,12 +188,10 @@ describe('multi-root forest & topology-derived roles', () => {
       expect(db.getNode(peer.id)?.role).toBe('worker')
       expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
 
-      // Renaming the earliest-created root keeps it as the stable task anchor.
       await service.renameNode(task.id, root.id, 'zebra')
       expect(roots()).toEqual(['child', 'peer', 'zebra'])
       expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
 
-      // Nesting the anchor under another root migrates root_node_id by creation order, not alphabet.
       service.moveNode(task.id, root.id, peer.id)
       expect(roots()).toEqual(['child', 'peer'])
       expect(db.getTask(task.id)?.root_node_id).toBe(peer.id)

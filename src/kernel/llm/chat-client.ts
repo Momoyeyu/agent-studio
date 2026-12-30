@@ -139,12 +139,6 @@ const buildRequestInit = (
   signal,
 })
 
-/**
- * OpenAI-compatible Chat Completions call with staged timeouts and abort propagation.
- * Retries at most once with `temperature` omitted when an HTTP 400 body rejects that parameter,
- * inside the same AbortController and hard-timeout budget.
- * Never throws for provider/network failures and never logs prompts, completions, or the API key.
- */
 export const streamChatCompletion = async (
   config: LlmProviderConfig,
   request: ChatCompletionRequest,
@@ -243,7 +237,6 @@ export const streamChatCompletion = async (
   }
 }
 
-/** Explicit user-triggered connectivity check. Never runs in the background and never echoes bodies. */
 export const testLlmConnection = async (
   config: LlmProviderConfig,
   deps: ChatClientDeps = {}

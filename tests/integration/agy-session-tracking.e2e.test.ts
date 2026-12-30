@@ -134,7 +134,6 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
 
     expect(new Set([pdfInitial, pptInitial, threeDInitial]).size).toBe(3)
 
-    // Sibling chat output quoting another node's --conversation flag must not hijack session_id.
     k1.pty.writeInput(ppt.id, `QUOTE ${pdfInitial}\r`)
     await waitFor(() => k1.pty.getHistory(ppt).includes(`agy --conversation=${pdfInitial}`))
     k1.pty.flushSessionCapture(ppt.id)
@@ -142,7 +141,6 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     expect(k1.db.getNode(ppt.id)?.session_id).toBe(pptInitial)
     expect(k1.db.getNode(threeD.id)?.session_id).toBe(threeDInitial)
 
-    // pdf starts a new conversation via /clear; agy only updates last_conversations.json + a new .db.
     k1.pty.writeInput(pdf.id, '/clear\r')
     await waitFor(() => k1.pty.getHistory(pdf).includes('CLEARED[pdf]'))
     await waitFor(
@@ -161,7 +159,6 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     const pdfCleared = k1.db.getNode(pdf.id)?.session_id
     expect(pdfCleared).toMatch(/^[0-9a-f-]{36}$/)
 
-    // Keep ppt and 3d actively writing to their own DBs; neither may adopt pdf's new conversation.
     k1.pty.writeInput(ppt.id, 'still on ppt\r')
     k1.pty.writeInput(threeD.id, 'still on 3d\r')
     await waitFor(
@@ -246,12 +243,10 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     const cleared = kernel.db.getNode(root.id)?.session_id
     expect(cleared).toBeTruthy()
 
-    // Restart the single node; startup_command must now target the /clear session, not start fresh.
     kernel.pty.flushSessionCapture(root.id)
     expect(kernel.db.getNode(root.id)?.session_id).toBe(cleared)
     await kernel.pty.stop(root.id)
     await kernel.pty.start(root.id)
-    // The CLI prints its arguments before it opens the conversation and reports readiness.
     await waitFor(() => kernel.pty.getHistory(root).includes(`AGY_READY[${root.name}] ${cleared}`))
     const history = kernel.pty.getHistory(root)
     const resumeMatches = [...history.matchAll(/RESUME_ARG\[cmd-agy\]=([^\r\n]+)/g)]

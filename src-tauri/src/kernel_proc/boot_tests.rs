@@ -392,7 +392,6 @@ fn start_boot_runs_legacy_cleanup_off_calling_thread_without_holding_lock() {
     use std::net::TcpListener;
 
     let dir = TempDir::new();
-    // Accept the legacy shutdown RPC and never answer so cleanup blocks for the full RPC timeout.
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     std::thread::spawn(move || {
@@ -440,7 +439,6 @@ fn start_boot_runs_legacy_cleanup_off_calling_thread_without_holding_lock() {
         "cleanup must not run on the calling thread"
     );
 
-    // While cleanup is blocked in the hung RPC, state accessors must not block on a lock.
     let probe_started = Instant::now();
     assert_eq!(manager.ready_info(), None);
     assert!(manager.cached_result().is_none());

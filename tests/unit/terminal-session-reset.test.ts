@@ -185,7 +185,6 @@ describe('kernel boot_id synchronization', () => {
       expect(gate.offsets.queuedEndOffset).toBe(0)
       expect(gate.offsets.consumedCharOffset).toBe(0)
 
-      // Rehydrate lays the new kernel's disk-tail snapshot (101 chars); the next chunk ends at 120.
       gate.offsets.queuedEndOffset = 101
       gate.offsets.consumedCharOffset = 101
       await push('rehydrated disk tail')
@@ -229,7 +228,6 @@ describe('kernel boot_id synchronization', () => {
       gate.offsets.queuedEndOffset = 500_000
       gate.offsets.consumedCharOffset = 500_000
 
-      // Boot change resets offsets; hydrate lays the unserialized disk tail and arms the gate.
       expect(syncTerminalBootId(gate.offsets, 'boot-2')).toBe(true)
       await push('pre-restart disk tail')
       gate.recoveryResetPending = true

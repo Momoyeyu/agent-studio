@@ -101,9 +101,7 @@ export const useOrgTreeCollapse = (
     if (!taskId) return
     try {
       window.localStorage.setItem(orgCollapsedStorageKey(taskId), JSON.stringify([...collapsed]))
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
+    } catch {}
   }, [taskId, collapsed])
 
   useEffect(() => {

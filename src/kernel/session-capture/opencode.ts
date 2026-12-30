@@ -38,7 +38,6 @@ export const openCodeDbCandidates = (
     if (!paths.includes(p)) paths.push(p)
   }
   const dataDirs = openCodeDataDirs(roots, presetEnv)
-  // OpenCode channels default to opencode-<channel>.db (e.g. opencode-1.19.6.db) unless OPENCODE_DB is set.
   const explicitDb = presetEnv?.OPENCODE_DB?.trim() || process.env.OPENCODE_DB?.trim()
   if (explicitDb && explicitDb !== ':memory:') {
     if (resolve(explicitDb) === explicitDb) {
@@ -62,7 +61,6 @@ const withOpenCodeDb = <T>(dbPath: string, read: (db: DatabaseSync) => T, fallba
     db = new DatabaseSync(dbPath, { readOnly: true })
     return read(db)
   } catch {
-    // OpenCode DB schema may vary or be locked; ignore safely.
     return fallback
   } finally {
     try {

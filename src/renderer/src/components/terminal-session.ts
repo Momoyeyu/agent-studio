@@ -105,7 +105,6 @@ export const observeTerminalTheme = (apply: (palette: ITheme) => void) => {
 const registerKittyParserHandlers = (session: TerminalSession) => {
   const { term, kitty } = session
   const isAlt = () => term.buffer.active.type === 'alternate'
-  // Return false so xterm's InputHandler updates its own Kitty encoder state alongside ours.
   term.parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
     applyKittyKeyboardPush(kitty, readCsiNumber(params[0], 0), isAlt())
     return false
@@ -216,7 +215,6 @@ export const resetTerminalSessionState = (session: TerminalSession) => {
   session.lastIdleFrame = null
 }
 
-// Keep the current frame on screen until hydrateTerminalSession paints the fresh snapshot.
 export const resetForRehydrate = (session: TerminalSession) => {
   session.stale = false
   session.hydrated = false
@@ -267,9 +265,6 @@ export const flushTerminalWrites = (session: TerminalSession) => {
   writeBatch(session, batch)
 }
 
-// Write through immediately when idle (zero added input-echo latency); once a frame has
-// pending follow-up chunks, coalesce them into a single xterm write per animation frame
-// so a 5000-line burst doesn't run string scans and parser writes once per WS message.
 export const enqueueTerminalWrite = (session: TerminalSession, chunk: PendingChunk) => {
   const data = takeNewChunkText(session, chunk)
   if (!data) return

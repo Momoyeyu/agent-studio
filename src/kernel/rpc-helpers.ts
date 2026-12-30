@@ -30,7 +30,6 @@ export const optionalBoolean = (value: unknown): boolean | undefined =>
 export const nullableString = (value: unknown): string | null | undefined =>
   value === null ? null : optionalString(value)
 
-/** Launch options from an RPC body: absent stays `undefined`, `null` clears. */
 export const launchOptionsOf = (body: RpcBody) => ({
   effort: nullableString(body.effort),
   swarm: body.swarm === null ? null : optionalBoolean(body.swarm),

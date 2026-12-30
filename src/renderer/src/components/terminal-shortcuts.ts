@@ -113,9 +113,6 @@ export const restoreKittyKeyboardState = (
   kittyState.flags = kittySnapshot.alt_active ? kittyState.altFlags : kittyState.mainFlags
 }
 
-// Rebuild both the active flags and the push-stack for whichever buffer xterm currently has
-// active: set stack[0], push stack[1..n-1], then push `flags` so the last push leaves `flags`
-// active while restoring the exact stack underneath it.
 export const buildKittyBufferRestoreSeq = (flags: number, stack: readonly number[]): string => {
   const safeFlags = sanitizeKittyFlags(flags)
   const safeStack = sanitizeKittyStack(stack)
@@ -187,8 +184,6 @@ const resolveMacMetaShortcut = (
   if (isLetterKey(event, 'c')) return hasSelection ? { type: 'copy' } : { type: 'ignore' }
   if (isLetterKey(event, 'v')) return { type: 'paste' }
   if (isLetterKey(event, 'k')) {
-    // Legacy Ctrl+L (\x0c) clears the Claude input draft; modifyOtherKeys Super+k maps to
-    // Claude's clearScreen even when Kitty negotiation was unavailable (e.g. inside tmux).
     return { type: 'send', data: isKittyActive ? '\u001b[107;9u' : '\u001b[27;9;107~' }
   }
   return sendMappedKey(MAC_META_SEND_KEYS, event.key)
@@ -291,10 +286,8 @@ export const resetHandledShortcutTracker = (tracker: HandledShortcutTracker) => 
   tracker.pressedKeys.clear()
 }
 
-// Kitty keyboard protocol flag 2 ("report event types") makes xterm emit `:3u` releases on keyup.
 export const KITTY_REPORT_EVENT_TYPES_FLAG = 2
 
-// xterm's Linkifier activates links on any mouse button; only primary-button clicks may open URLs.
 export const shouldActivateTerminalLink = (event: { button: number }): boolean => event.button === 0
 
 const shortcutKeyIdentity = (
@@ -305,9 +298,6 @@ const shortcutKeyIdentity = (
   return `keyCode:${event.keyCode ?? 0}`
 }
 
-// Track keydowns consumed by Studio so the matching keypress/keyup never reaches xterm —
-// otherwise Kitty flags=7 would emit orphan `:3u` release events (or duplicate keypress input)
-// even after modifiers were released out of order or the selection was cleared by copy.
 export const markShortcutKeyHandled = (
   event: Pick<TerminalKeyEventLike, 'key' | 'code' | 'keyCode'>,
   tracker: HandledShortcutTracker
@@ -323,9 +313,7 @@ export const trackTerminalKeydown = (
 ): void => {
   if (event.type !== 'keydown') return
   const identity = shortcutKeyIdentity(event)
-  // A fresh keydown supersedes any stale handled entry whose keyup was lost (e.g. menu tracking).
   tracker.handledKeys.delete(identity)
-  // xterm's CompositionHelper drops 229 (and Shift/Ctrl/Alt/CapsLock while composing) before sending.
   if (event.keyCode === 229) return
   if (event.isComposing && COMPOSITION_MODIFIER_KEYCODES.has(event.keyCode ?? 0)) return
   tracker.pressedKeys.add(identity)
@@ -345,9 +333,6 @@ export const shouldSuppressFollowUpKeyEvent = (
   return true
 }
 
-// When the macOS Edit menu consumes Cmd+V/Cmd+C keydown, JS only receives the keyup; under Kitty
-// flag 2 (e.g. Kimi fullscreen flags=7) xterm would emit an orphan `:3u` release for a key whose
-// keydown never reached this handler. Blur resets `pressedKeys`, so stale holds never leak.
 export const shouldSuppressUnpairedKittyKeyup = (
   event: Pick<TerminalKeyEventLike, 'type' | 'key' | 'code' | 'keyCode'>,
   tracker: HandledShortcutTracker,
@@ -362,14 +347,10 @@ const LINK_NUL = '\u0000'
 const LINK_US = '\u001f'
 const LINK_DEL = '\u007f'
 const LINK_BACKTICK = '`'
-// Exclude CJK scripts, fullwidth forms, and curly quotes so Chinese/Japanese/Korean prose and
-// punctuation (e.g. `详见https://a.com，下一步`) never bleed into the matched URL.
 const LINK_NON_URL_CHARS = `${LINK_NUL}-${LINK_US}${LINK_DEL}　-〿㐀-䶿一-鿿豈-﫿぀-ヿ가-힯＀-￯‘-‟`
 const LINK_INNER_CHAR = `[^\\s"'<>()${LINK_BACKTICK}{}|\\\\^${LINK_NON_URL_CHARS}]`
 const LINK_FINAL_CHAR = `[^\\s"':,.!?;{}\\[\\]${LINK_BACKTICK}|\\\\^~<>()${LINK_NON_URL_CHARS}]`
 
-// Matches http(s):// and file:// URLs, keeping balanced parentheses inside paths (Wikipedia-style)
-// while leaving enclosing `(...)`, `[...]`, and trailing ASCII/CJK punctuation outside the match.
 export const TERMINAL_LINK_URL_RE = new RegExp(
   `(?:https?|file):\\/\\/(?:${LINK_INNER_CHAR}|\\(${LINK_INNER_CHAR}*\\))*(?:${LINK_FINAL_CHAR}|\\(${LINK_INNER_CHAR}*\\))`,
   'giu'
@@ -381,9 +362,6 @@ export interface TerminalMouseBypassContext {
   mouseTrackingActive: boolean
 }
 
-// Linkifier listens on `.xterm-screen` before MouseService on `.xterm`. Stopping a primary-button
-// mousedown on `.xterm-screen` while a link is hovered lets Linkifier still activate the link on
-// mouseup, but prevents SGR mouse clicks from leaking into alt-screen TUIs (Codex/Kimi/etc.).
 export const shouldSuppressTerminalMouseReport = (
   event: Pick<TerminalKeyEventLike, 'altKey' | 'shiftKey'> & { button: number },
   context: TerminalMouseBypassContext

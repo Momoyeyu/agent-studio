@@ -42,14 +42,9 @@ export interface ImeCompositionTracker {
   readonly onCompositionEnd: () => void
   readonly reset: () => void
   readonly isImeKey: (event: ImeKeyEventLike) => boolean
-  /** For non-keyboard events (e.g. implicit form `SubmitEvent`) that carry no `isComposing`/`keyCode`. */
   readonly isComposingOrWithinGrace: () => boolean
 }
 
-/**
- * Tracks `compositionstart`/`compositionend` with a single clock (`now`, default `Date.now`) so
- * Enter/Esc handlers get both the in-composition flag and the 100ms post-`compositionend` grace.
- */
 export const createImeCompositionTracker = (
   now: () => number = Date.now
 ): ImeCompositionTracker => {

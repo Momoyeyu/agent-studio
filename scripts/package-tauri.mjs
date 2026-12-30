@@ -83,8 +83,6 @@ export const requiredAppResources = (
     : []),
 ]
 
-// Hard package budget for the offline voice model (see 0.10.x voice design): every shipped
-// installer artifact must stay at or under this many bytes.
 export const PACKAGE_SIZE_CAP_BYTES = 300_000_000
 
 export const assertPackageSizeWithinCap = (bytes, label, cap = PACKAGE_SIZE_CAP_BYTES) => {
@@ -102,8 +100,6 @@ export const voiceDllsStaged = (repoRoot = REPO_ROOT) =>
   WINDOWS_VOICE_DLLS.every((file) =>
     existsSync(join(repoRoot, '.tauri-staging', 'voice-dlls', file.name))
   )
-// Absolute host/build paths only: the relative runtime template `.agent-studio/tasks/{id}/clipboard/`
-// in src-tauri/src/clipboard.rs is legitimate, so task-dir needles require a leading path separator.
 export const FORBIDDEN_BINARY_NEEDLES = [
   '/Users/',
   'C:\\Users\\',
@@ -201,9 +197,6 @@ export const resolveOutDir = ({ channel, version, outDir = '', env = process.env
   return assertSafeOutputDir(target)
 }
 
-// tauri-bundler's bundle_dmg.sh drives Finder via AppleScript, which times out (-1712) in non-GUI
-// shells/CI and violates host automation guardrails; on macOS we bundle the signed .app with Tauri
-// and wrap it into a DMG with pure `hdiutil create` instead.
 export const resolveTauriBundles = (bundles, platform = process.platform) =>
   bundles === 'dmg' && platform === 'darwin' ? 'app' : bundles
 
@@ -222,9 +215,6 @@ export const buildTauriArgs = ({
   '--config',
   BUNDLE_CONFIG,
   ...(channel === 'beta' ? ['--config', BETA_CONFIG, '--config', JSON.stringify({ version })] : []),
-  // On Windows, bundle.resources targets land beside the exe in the NSIS install dir, so the
-  // staged sherpa-onnx/onnxruntime DLLs are mapped flat (Windows resolves DLLs from the exe
-  // directory). Merged into tauri.bundle.conf.json via an extra --config layer.
   ...(platform === 'win32' && voiceDlls
     ? [
         '--config',
@@ -258,7 +248,6 @@ const pathVariants = (path) => {
   return abs === real ? [abs] : [abs, real]
 }
 
-// Cargo 1.99 stable lacks `trim-paths`; remap host toolchain and repo paths out of release binaries.
 export const buildRemapRustflags = ({
   repoRoot = REPO_ROOT,
   env = process.env,
@@ -398,10 +387,9 @@ const removeDmgStage = (target) => {
       else if (entry.isDirectory()) stack.push(child)
     }
   }
-  rmSync(targetReal, { recursive: true, force: true }) // qa-lint-allow: RAW_RECURSIVE_DELETE -- guarded clean of a per-build dir strictly inside src-tauri/target/release/bundle/dmg-cli (uid!=0, symlink-safe, nested symlinks pre-unlinked)
+  rmSync(targetReal, { recursive: true, force: true })
 }
 
-// Matches `bundle.macOS.signingIdentity` in src-tauri/tauri.conf.json ("-", ad-hoc).
 export const resolveSigningIdentity = (env = process.env) =>
   env.AGENT_STUDIO_INSTALLER_SIGN_IDENTITY?.trim() || '-'
 
@@ -517,8 +505,6 @@ const packageWindows = (options, version, outDir) => {
   mkdirSync(outDir, { recursive: true })
   copyFileSync(join(release, 'bundle', 'nsis', names.bundled), installer)
   assertPackageSizeWithinCap(statSync(installer).size, names.installer)
-  // The webview is embedded. Node, the kernel, native PTY binaries and the voice DLLs must
-  // stay beside the exe.
   const binaries = [exe]
   if (existsSync(join(release, 'WebView2Loader.dll'))) binaries.push('WebView2Loader.dll')
   execFileSync('tar.exe', [
@@ -574,7 +560,6 @@ const main = () => {
     console.log(JSON.stringify(plan, null, 2))
     return
   }
-  // Invoke the pinned JS entry point directly. Windows .cmd shims need an extra shell.
   const cli = createRequire(import.meta.url).resolve('@tauri-apps/cli/tauri.js')
   const result = spawnSync(process.execPath, [cli, ...tauriArgs.slice(1)], {
     cwd: REPO_ROOT,

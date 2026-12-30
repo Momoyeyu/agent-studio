@@ -57,7 +57,6 @@ const stubInProcessEnv = (home: string): void => {
   vi.stubEnv('AGENT_STUDIO_CHANNEL', CHANNEL)
 }
 
-// Creates a backup stamped one minute ago with real time restored before the kernel boots.
 const createFreshBackup = (dbPath: string) => {
   vi.useFakeTimers({ toFake: ['Date'] })
   try {
@@ -343,7 +342,6 @@ describe('kernel boot wire contract for the database guardian', () => {
       const before = listNames(backupsDir)
       expect(before.some((name) => BACKUP_FILE_RE.test(name))).toBe(true)
 
-      // A new app version would force a fresh G1 backup if the guardian ran before the lock.
       vi.stubEnv('AGENT_STUDIO_APP_VERSION', '0.9.0')
       const attempt = bootstrapKernel({
         dbPath,

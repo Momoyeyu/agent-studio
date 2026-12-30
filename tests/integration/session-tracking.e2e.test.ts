@@ -463,7 +463,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(postResumeForkId).not.toBe(clearedId)
     await waitFor(() => k2.db.getNode(root.id)?.session_id === postResumeForkId)
 
-    // A new unrelated file alone cannot steal the verified session binding.
     k2.pty.writeInput(root.id, 'FORK\r')
     await waitFor(() => k2.pty.getHistory(root).includes('FORKED[worker-main]'))
     expect(extractSessionId(k2, root, 'FORKED')).not.toBe(postResumeForkId)
@@ -516,7 +515,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(k1.db.getNode(worker1.id)?.session_id).toBe(w1Session)
     expect(k1.db.getNode(worker2.id)?.session_id).toBe(w2Session)
 
-    // Keep a sibling actively chatting right before worker1 forks via /clear; it must not steal it.
     k1.pty.writeInput(worker2.id, 'hello\r')
     await waitFor(() => k1.pty.getHistory(worker2).includes('ACK[sib-w2] hello'))
     k1.pty.writeInput(worker1.id, '/clear\r')
@@ -574,7 +572,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     const beforeSwitch = extractSessionId(k1, worker, 'SESSION_READY')
     await waitFor(() => k1.db.getNode(worker.id)?.session_id === beforeSwitch)
 
-    // Give the startup session a real turn so the handoff artifact has transcript context.
     k1.pty.writeInput(worker.id, 'implement feature A\r')
     await waitFor(() => k1.pty.getHistory(worker).includes('ACK[ho-w1] implement feature A'))
 
@@ -599,8 +596,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(afterSwitch).not.toBe(beforeSwitch)
     expect(afterSwitch).not.toBe(rootSession)
 
-    // Switching to an older session via /resume (different rootUuid) still binds to this node,
-    // not to the same-cwd root peer.
     k1.pty.writeInput(worker.id, `/resume ${beforeSwitch}\r`)
     await waitFor(() => k1.pty.getHistory(worker).includes('RESUMED[ho-w1]'))
     const resumedId = extractSessionId(k1, worker, 'RESUMED')
@@ -645,14 +640,11 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     const w1Session = extractSessionId(k1, worker, 'SESSION_READY')
     await waitFor(() => k1.db.getNode(worker.id)?.session_id === w1Session)
 
-    // Restart worker: it resumes in-place, so session_id never changes (hasCapturedSessionSinceStart stays false).
     await k1.service.restartNode(task.id, worker.id)
     await waitFor(() => k1.pty.getHistory(worker).includes(`RESUME_ARG[ip-w1]=${w1Session}`))
     await waitFor(() => k1.db.getNode(worker.id)?.status === 'idle')
     expect(k1.db.getNode(worker.id)?.session_id).toBe(w1Session)
 
-    // Root /clears while the restarted worker is still inside its startup resume window.
-    // Exact 10s resume-window boundaries are covered deterministically in session-disambiguation.test.ts.
     k1.pty.writeInput(root.id, '/clear\r')
     await waitFor(() => k1.pty.getHistory(root).includes('CLEARED[ip-root]'))
     const rootCleared = extractSessionId(k1, root, 'CLEARED')
@@ -816,7 +808,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     for (const node of nodes) {
       await waitFor(() => k1.pty.getHistory(node).includes(`SESSION_READY[${node.name}]`))
     }
-    // Deterministic --session-id launches must not serialize behind the 8s same-cwd startup lock.
     expect(Date.now() - launchStartedAt).toBeLessThan(6000)
 
     const expectedIds = new Map<string, string>()
@@ -974,7 +965,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     }
     const preClearIds = new Map(nodes.map((n) => [n.id, k1.db.getNode(n.id)!.session_id!]))
 
-    // Round 2: all three /clear transcripts land with the exact same mtime and no lineage.
     writeFileSync(join(barrierDir, 'mtime'), String(Date.now()))
     for (const node of nodes) {
       k1.pty.writeInput(node.id, '/clear\r')
@@ -986,14 +976,12 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     }
     expect(new Set(clearedIds.values()).size).toBe(3)
 
-    // Empty lineage-less /clear files must NOT be claimed by mtime coin-flip while peers wait.
     await sleep(400)
     for (const node of nodes) {
       k1.pty.flushSessionCapture(node.id)
       expect(k1.db.getNode(node.id)?.session_id).toBe(preClearIds.get(node.id))
     }
 
-    // Round 3: concurrent distinct prompts land out of order (w2 first, root last).
     writeFileSync(join(barrierDir, 'mtime'), String(Date.now()))
     const postClearPrompts = new Map<string, string>([
       [root.id, 'post clear alpha ORCHID-7741'],

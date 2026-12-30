@@ -33,8 +33,6 @@ const DEFAULT_STDIO_DRAIN_MS = 3000
 
 export interface CliInstallerDeps {
   getUserPath: (options?: { force?: boolean }) => Promise<string>
-  // Forces login PATH re-discovery, probes presets, and broadcasts `presets` on change.
-  // Returns null when availability probing is unavailable (post-install state cannot be verified).
   refreshAvailability: () => Promise<CommandPreset[] | null>
   broadcast: (job: CliInstallJob) => void
   syncRuntime?: () => void
@@ -68,7 +66,6 @@ const unrefTimer = (timer: ReturnType<typeof setTimeout>): void => {
   timer.unref?.()
 }
 
-// Strictly increasing per preset so same-millisecond retries are never treated as stale by clients.
 const nextStartedAt = (now: number, prev: CliInstallJob | undefined): number =>
   prev ? Math.max(now, prev.started_at + 1) : now
 
@@ -118,8 +115,6 @@ export class CliInstaller {
       })
     }
     this.assertOpen()
-    // A finished process still verifying availability is no longer "running": let it settle first
-    // so a re-click starts a fresh job instead of returning the stale one.
     await this.finalizing.get(id)
     this.assertOpen()
     const running = this.jobs.get(id)
@@ -129,7 +124,6 @@ export class CliInstaller {
       ? rawAction
       : await this.resolveDefaultAction(id)
     this.assertOpen()
-    // Re-check after the async default-action probe so concurrent calls for the same id share one job.
     const raced = this.jobs.get(id)
     if (raced?.status === 'running') return { ...raced }
 
@@ -166,8 +160,6 @@ export class CliInstaller {
     return { ...job }
   }
 
-  // Terminates every running installer process tree on kernel shutdown: SIGTERM, then wait for
-  // exit up to `killGraceMs` and SIGKILL-sweep survivors so no detached POSIX group is orphaned.
   async dispose(): Promise<void> {
     this.disposed = true
     const pending: ActiveInstall[] = []
@@ -252,7 +244,6 @@ export class CliInstaller {
     }
     entry.child = child
     if (entry.settled) {
-      // Disposed while the shell was being spawned: kill immediately and reap stdio.
       this.killTree(entry, 'SIGTERM')
       this.scheduleForceKill(entry, { finalizeOnKill: false })
       this.destroyStdio(entry)
@@ -266,13 +257,9 @@ export class CliInstaller {
       void this.finalize(entry, { code: null, signal: null, spawnError: error })
     })
     child.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
-      // The shell already exited: stop the install timeout so a slow stdio drain past the
-      // deadline is never misclassified as a timeout or signals a reaped process group.
       if (entry.timer) clearTimeout(entry.timer)
       entry.timer = null
       exited = { code, signal }
-      // A background grandchild inheriting stdout/stderr can delay 'close' indefinitely; drain
-      // briefly, then release the pipes and finalize with the shell's real exit code.
       entry.drainTimer = setTimeout(() => {
         entry.drainTimer = null
         this.destroyStdio(entry)
@@ -324,9 +311,7 @@ export class CliInstaller {
     }
     try {
       child.kill(signal)
-    } catch {
-      // Already exited.
-    }
+    } catch {}
   }
 
   private destroyStdio(entry: ActiveInstall): void {
@@ -360,7 +345,6 @@ export class CliInstaller {
     const output = summarizeInstallOutput(entry.output)
     let presets: CommandPreset[] | null = null
     let refreshError: string | undefined
-    // Nothing executed on spawn failure, so skip the login-shell PATH re-discovery.
     if (!outcome.spawnError && !this.isClosing()) {
       try {
         presets = await this.deps.refreshAvailability()
@@ -382,9 +366,7 @@ export class CliInstaller {
     if (!error) {
       try {
         this.deps.syncRuntime?.()
-      } catch {
-        // Skill/shim sync is best-effort and must never fail a successful install.
-      }
+      } catch {}
     }
     const finalJob: CliInstallJob = {
       ...entry.job,

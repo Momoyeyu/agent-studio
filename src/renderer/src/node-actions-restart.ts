@@ -13,7 +13,6 @@ export const isRestartBusy = (
   busyNodeId: string | null
 ): boolean => node.status === 'starting' || busyNodeId === node.id
 
-/** One-click restart with no confirmation dialog; dormant nodes are started by the kernel with their session resumed. */
 export const requestNodeRestart = (
   node: RestartableNode,
   busyNodeId: string | null,

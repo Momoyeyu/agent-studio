@@ -156,7 +156,6 @@ describe('studio history end-to-end (real kernel, SQLite, PTY and CLI)', () => {
       'No validated sources.'
     )
 
-    // Scoping is enforced by the kernel, not just by the CLI having no target argument.
     const workerToken = tokenOf(worker.id)
     const peer = await rawRpc(workerToken, 'node.sessionHistory', { target: '@boss' })
     expect(peer).toMatchObject({ ok: false, error: expect.stringMatching(/Permission denied/) })
@@ -178,8 +177,6 @@ describe('studio history end-to-end (real kernel, SQLite, PTY and CLI)', () => {
     const agent = await rawRpc(workerToken, 'node.sessionHistory', {})
     expect(agent.data).not.toHaveProperty('return_eligibility')
 
-    // A handoff row without a link renders as legacy and never gains a guessed predecessor. Its
-    // stored label is withheld: legacy labels may embed a raw custom startup command.
     kernel.db.db
       .prepare('DELETE FROM node_handoff_links WHERE segment_id = ?')
       .run(page.entries[1]?.segment_id ?? '')

@@ -119,7 +119,6 @@ export class SessionBindingArbiter {
     liveNode.sessionFlushTimer.unref?.()
   }
 
-  // In-memory only: used to disambiguate concurrent same-cwd transcripts by first user prompt.
   recordSubmittedPrompt(
     liveNode: LiveNode,
     rawText: string,
@@ -252,12 +251,9 @@ export class SessionBindingArbiter {
     file: string | undefined,
     getLiveRef: () => LiveNode | null
   ): void {
-    // Freeze session binding once teardown starts: a stopping node must never adopt a new session.
     if (this.lifecycle?.isShuttingDown) return
     const entry = getLiveRef()
     if (entry && (entry.userStopped || entry.disposed)) return
-    // Re-verify ownership synchronously right before the DB claim; candidate scanning may have
-    // woken peers via lineage checks since the first isUnavailable check.
     if (this.claims.isClaimedByOther(nodeId, sessionId)) {
       this.claims.notifyClaimedSession(nodeId, sessionId)
       return

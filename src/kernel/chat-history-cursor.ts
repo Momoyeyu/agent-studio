@@ -78,8 +78,6 @@ export const readSegmentCursorWindow = (
     return all.slice(start, end)
   }
   const parser = createChatParser(cursor.brand)
-  // End markers and mirrored replies can land just after subscription.
-  // Keep the parser for the newest bytes, never one used for an older page.
   if (cursor.beforeOffset === cursor.readUpToOffset) cursor.liveParser = parser
   const win = readJsonlWindowBackwards(cursor.file.realPath, cursor.beforeOffset, parser)
   cursor.beforeOffset = win.nextOffset
@@ -87,7 +85,6 @@ export const readSegmentCursorWindow = (
   return win.items
 }
 
-// Find the exclusive end without allocating a filtered copy of the whole transcript.
 export const historyEnd = (items: readonly { seq: number }[], beforeSeq: number): number => {
   let low = 0
   let high = items.length

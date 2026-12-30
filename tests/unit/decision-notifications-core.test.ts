@@ -202,7 +202,6 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     snap.nodes.push({ ...snap.nodes[0]!, id: 'other', task_id: 't2', name: 'Other' })
     const h = await setup({ snapshot: snap })
     try {
-      // Metadata can arrive independently of nodes. A new decision must already be recognized.
       h.core.handleEvent({
         type: 'projects',
         projects: [{ ...firstProject, name: 'Renamed project' }, secondProject],
@@ -420,7 +419,6 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     })
     await core.start()
 
-    // Decision on `root` arrives first, newer report on `worker` second: fallback prefers the decision.
     core.handleEvent({
       type: 'interaction',
       interaction: makeInteraction('root', { escalated_to_user: true }),
@@ -431,13 +429,11 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]?.fallback).toEqual({ project_id: 'p1', task_id: 't1', node_id: 'root' })
 
-    // If `root` is resolved before the click, the live click re-picks the still-relevant report.
     core.handleEvent({ type: 'interaction_cleared', node_id: 'root', task_id: 't1' })
     sent[0]?.click()
     expect(navigations).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'worker' }])
     core.dispose()
 
-    // Report-only batch: fallback is the newest report's node.
     const reportOnlyClock = createFakeClock()
     const reportOnly: Array<{ fallback?: NotificationNavigatePayload }> = []
     const coreReports = new DecisionNotificationsCore({
@@ -496,7 +492,6 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     allowSnapshot = true
     await core.rehydrate()
     expect(core.isHydrated).toBe(true)
-    // 'ix-1' was dropped, so only the clear + worker interaction replay: count ends at 1 (worker).
     expect(badges.at(-1)?.badgeText).toBe('1')
     core.dispose()
   })
@@ -541,7 +536,6 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
       await h.clock.advance(1_000)
 
       const task = makeSnapshot().tasks[0]!
-      // The destination bucket arrives before the source bucket.
       h.core.handleEvent({
         type: 'tasks',
         project_id: null,

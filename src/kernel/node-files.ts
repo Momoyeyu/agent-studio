@@ -187,7 +187,6 @@ const collectFromWalk = async (cwd: string, limits: ListLimits): Promise<NodeFil
           queue.push(relDir ? `${relDir}/${dirent.name}` : dirent.name)
         continue
       }
-      // Symlinks, sockets, and `.git` gitfiles are never listed by the walk fallback.
       if (filesDone || !dirent.isFile() || dirent.name === '.git') continue
       const relPath = relDir ? `${relDir}/${dirent.name}` : dirent.name
       const nextBytes = pathBytes(relPath)

@@ -66,8 +66,6 @@ const createResizeReporter =
     })
   }
 
-// Report the Stage's measured grid before snapshot hydration finishes so a node started or
-// recovered while Chat is open spawns its PTY at the real width instead of DEFAULT_COLS.
 const reportEarlySize = (
   session: TerminalSession,
   container: HTMLElement,
@@ -251,14 +249,11 @@ const attachViewportResizeSync = (
     resizeSync.invalidate()
     resizeSync.run()
   })
-  // Chat needs a live grid for PTY sizing and replay, but no GPU renderer until
-  // the first reveal. Keep the same context on subsequent Chat/Terminal switches.
   let rendererRequested = false
   const activateRenderer = () => {
     if (rendererRequested || !isVisible() || !isActive()) return
     rendererRequested = true
     void attachWebgl(current, current.nodeId, refs, () => {
-      // WebGL rounds cell metrics differently. Report the actual grid after a swap.
       if (!isActive()) return
       resizeSync.invalidate()
       resizeSync.schedule(true)
@@ -313,10 +308,8 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   current.lastAccess = ++lruClockRef.current
   evictLruSessions(sessionsRef.current, nodeId, activeWebglSessionRef)
   syncSessionBoot(current, kernelBootIdRef.current ?? undefined)
-  // Hidden sessions miss live frames while unsubscribed; rehydrate the exact screen & Kitty state.
   if (current.stale && !current.hydrating) resetForRehydrate(current)
   current.webglRetries = 0
-  // Mount host before term.open() & attachWebgl so xterm measures real metrics and renders to GPU.
   container.replaceChildren(current.host)
   if (newlyCreated) {
     current.term.onData(sendInput)
@@ -346,7 +339,6 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     isCurrent,
     isActive,
     () => {
-      // A reconnect landed while terminalHistory was in flight: the snapshot may predate the gap.
       if (current.stale && isActive()) {
         resetForRehydrate(current)
         hydrateActiveRef.current?.(current)

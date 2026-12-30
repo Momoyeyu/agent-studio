@@ -94,9 +94,7 @@ const isQuickCheckOk = (db: DatabaseSync): boolean => {
 const closeQuietly = (db: DatabaseSync | null): void => {
   try {
     db?.close()
-  } catch {
-    // Ignore close errors on read-only handles.
-  }
+  } catch {}
 }
 
 const quickCheckVerdict = (db: DatabaseSync): IntegrityVerdict => {
@@ -111,14 +109,9 @@ const quickCheckVerdict = (db: DatabaseSync): IntegrityVerdict => {
 const removeScratchDir = (dir: string): void => {
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
-  } catch {
-    // Best-effort cleanup; never mask a GuardianBootError with a transient temp-dir lock.
-  }
+  } catch {}
 }
 
-// Inspect a private copy (db + wal, never -shm) so even a read-only quick_check never creates or
-// rewrites -shm/-wal next to a corrupt database: without a valid backup the directory is untouched.
-// COPYFILE_FICLONE uses copy-on-write clones where supported (APFS/btrfs/XFS) and falls back otherwise.
 const openScratchCopy = (dbFile: string): { dir: string; db: DatabaseSync } => {
   const dir = mkdtempSync(join(tmpdir(), 'studio-guardian-'))
   try {
@@ -175,15 +168,11 @@ const rollbackQuarantine = (dbFile: string, corruptBase: string, sidecars: strin
       if (existsSync(`${corruptBase}${suffix}`)) {
         renameWithRetrySync(`${corruptBase}${suffix}`, `${dbFile}${suffix}`)
       }
-    } catch {
-      // Best-effort rollback; the quarantined copy remains in backups/.
-    }
+    } catch {}
   }
   try {
     if (!existsSync(dbFile) && existsSync(corruptBase)) renameWithRetrySync(corruptBase, dbFile)
-  } catch {
-    // Best-effort rollback; the quarantined copy remains in backups/.
-  }
+  } catch {}
 }
 
 const restoreFromBackup = (
@@ -198,7 +187,6 @@ const restoreFromBackup = (
   let isInstalled = false
   const movedSidecars: string[] = []
   try {
-    // Stage the replacement copy first so a copy failure leaves the corrupt scene untouched.
     copyFileSync(backup.path, staged)
     chmodBestEffortSync(staged, 0o600)
     mkdirSync(backupsDir, { recursive: true, mode: 0o700 })
@@ -219,9 +207,7 @@ const restoreFromBackup = (
     if (corruptBase && !isInstalled) rollbackQuarantine(dbFile, corruptBase, movedSidecars)
     try {
       rmSync(staged, { force: true, maxRetries: 3, retryDelay: 50 })
-    } catch {
-      // Best-effort cleanup of the staged copy.
-    }
+    } catch {}
     throw new GuardianBootError('db_corrupt', DB_RESTORE_FAILED_MESSAGE, { cause: error })
   }
 }
@@ -247,7 +233,6 @@ const createOnlineBackup = (
     const fileName = nextBackupFileName(backupsDir, now, previous?.app_version, version.appVersion)
     const tmpPath = join(backupsDir, tmpName)
     sourceDb.prepare('VACUUM INTO ?').run(tmpPath)
-    // Tighten before rename so the published backup .db is never visible as 0644.
     chmodBestEffortSync(tmpPath, 0o600)
     let counts = { tasks: 0, nodes: 0, messages: 0, reports: 0 }
     let checkDb: DatabaseSync | null = null
@@ -305,8 +290,6 @@ const runPreWriteBackup = (sourceDb: DatabaseSync, backupsDir: string, now: numb
   }
 }
 
-// Runs under kernel.lock before StudioDb opens the database for writing: G2 read-only quick_check
-// on a private copy (with verified-backup restore) followed by G1 pre-write VACUUM INTO backup.
 export const guardDatabaseBeforeOpen = (dbPath: string): GuardianResult => {
   if (existingDbSize(dbPath) <= 0) return {}
   const dbFile = resolve(dbPath)
@@ -341,7 +324,6 @@ export const guardDatabaseBeforeOpen = (dbPath: string): GuardianResult => {
   const backup = findLatestValidBackup(backupsDir)
   if (!backup) throw new GuardianBootError('db_corrupt', DB_CORRUPT_MESSAGE)
   const restoredFromBackup = restoreFromBackup(dbFile, backupsDir, backup, now)
-  // VACUUM INTO outputs rollback-journal files, so the restored DB opens read-only with no sidecars.
   let restoredDb: DatabaseSync | null = null
   try {
     restoredDb = openReadOnly(dbFile)

@@ -32,7 +32,6 @@ describe('locateSessionTranscripts', () => {
     const cwd = '/tmp/demo-project'
     const cwdSlug = cwd.replace(/[^a-zA-Z0-9]/g, '-')
 
-    // 1. Wrapper-isolated AGY transcript (compact before full)
     const agyId = 'f4951806-d1d4-402b-a654-a9916884e971'
     const agyCompact = touch(
       join(
@@ -81,14 +80,12 @@ describe('locateSessionTranscripts', () => {
     })
     expect(agyFound).toEqual([agyCompact, agyFull])
 
-    // 2. Claude project JSONL
     const claudeId = '11111111-2222-4333-8444-555555555555'
     const claudeFile = touch(join(home, '.claude', 'projects', cwdSlug, `${claudeId}.jsonl`))
     expect(
       locateSessionTranscripts({ brand: 'claude', cwd, sessionId: claudeId, baseHome: home })
     ).toEqual([claudeFile])
 
-    // 3. Codex rollout JSONL
     const codexId = '22222222-3333-4444-8555-666666666666'
     const codexFile = touch(
       join(home, '.codex', 'sessions', '2026', '12', '08', `rollout-2026-${codexId}.jsonl`)
@@ -97,7 +94,6 @@ describe('locateSessionTranscripts', () => {
       locateSessionTranscripts({ brand: 'codex', cwd, sessionId: codexId, baseHome: home })
     ).toEqual([codexFile])
 
-    // 4. Kimi context + wire JSONL
     const kimiId = 'kimi-sess-99'
     const kimiCtx = touch(join(home, '.kimi', 'sessions', 'projhash', kimiId, 'context.jsonl'))
     const kimiWire = touch(join(home, '.kimi', 'sessions', 'projhash', kimiId, 'wire.jsonl'))
@@ -105,7 +101,6 @@ describe('locateSessionTranscripts', () => {
       locateSessionTranscripts({ brand: 'kimi', cwd, sessionId: kimiId, baseHome: home })
     ).toEqual([kimiCtx, kimiWire])
 
-    // 5. Gemini chat JSON
     const geminiId = 'gem-abc'
     const geminiFile = touch(
       join(home, '.gemini', 'tmp', 'hash1', 'chats', `chat-${geminiId}.json`)
@@ -114,14 +109,12 @@ describe('locateSessionTranscripts', () => {
       locateSessionTranscripts({ brand: 'gemini', cwd, sessionId: geminiId, baseHome: home })
     ).toEqual([geminiFile])
 
-    // 6. Qwen session JSON
     const qwenId = 'qwen-xyz'
     const qwenFile = touch(join(home, '.qwen', 'sessions', `session-${qwenId}.json`))
     expect(
       locateSessionTranscripts({ brand: 'qwen', cwd, sessionId: qwenId, baseHome: home })
     ).toEqual([qwenFile])
 
-    // 7. OpenCode SQLite DB
     const opencodeDb = touch(join(home, '.local', 'share', 'opencode', 'opencode.db'))
     expect(
       locateSessionTranscripts({ brand: 'opencode', cwd, sessionId: 'oc-1', baseHome: home })
@@ -696,7 +689,6 @@ describe('buildHandoffPrompt', () => {
     const nextKimiId = 'session_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
     const nextAgyUuid = '99999999-8888-4777-8666-555555555555'
 
-    // 1. Kimi echoing a predecessor bare UUID in prompt text must NOT capture it
     let kimiOutput = `- 前序 CLI：Antigravity CLI | Session: ${prevAgyUuid}\n- 前序会话：${prevAgyUuid}\n`
     const capturedKimi: string[] = []
     const ac1 = new AbortController()
@@ -720,14 +712,12 @@ describe('buildHandoffPrompt', () => {
     expect(h1.flushNow()).toBeNull()
     expect(capturedKimi).toEqual([])
 
-    // Even if excluded Kimi session appears first in stdout, skip it and capture the real new one
     kimiOutput += `│  Session:   ${prevKimiId}  │\n│  Session:   ${nextKimiId}  │\n`
     expect(h1.flushNow()).toBe(nextKimiId)
     expect(capturedKimi).toEqual([nextKimiId])
     h1.stop()
     ac1.abort()
 
-    // 2. AGY skips excluded predecessor --conversation=<prev> and captures later <next>
     const capturedAgy: string[] = []
     const ac2 = new AbortController()
     const h2 = startSessionCapture({
@@ -746,7 +736,6 @@ describe('buildHandoffPrompt', () => {
     h2.stop()
     ac2.abort()
 
-    // 3. Short session ID badge strips common vendor prefixes (session_, ses_)
     expect(formatShortSessionId(nextKimiId)).toBe('aaaaaaaa')
     expect(formatShortSessionId('ses_9876543210abcdef')).toBe('98765432')
     expect(formatShortSessionId(prevAgyUuid)).toBe('657496c3')

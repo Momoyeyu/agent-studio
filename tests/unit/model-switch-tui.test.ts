@@ -235,7 +235,6 @@ describe('Ink full-screen /model capture', () => {
         expect(getOutputSince.mock.calls).toEqual([[0], [firstEnd]])
       }
 
-      // Old assistant record flushed late must not roll back the TUI-confirmed switch.
       appendFileSync(
         transcript,
         `${JSON.stringify({
@@ -332,13 +331,11 @@ describe('Ink full-screen /model capture', () => {
       emit(`${ESC}[2K  ⎿  Set model to Opus 4.6${ESC}[K${ESC}[12;1H`)
       expect(models).toEqual(['test-model-pro-1211-alpha', 'test-model-1215', 'claude-opus-4-6'])
 
-      // A resize repaint of an older confirmation region must not roll Opus back to 1215.
       vi.setSystemTime(t0 + 40_000)
       hasModelSignal = false
       emit(`${ESC}[2J${ESC}[4;1H${ESC}[2K  ⎿  Set model to Test Model 1215${ESC}[K${ESC}[12;1H`)
       expect(models).toEqual(['test-model-pro-1211-alpha', 'test-model-1215', 'claude-opus-4-6'])
 
-      // Running /model again genuinely switches back.
       vi.setSystemTime(t0 + 50_000)
       hasModelSignal = true
       emit(`${ESC}[2K  ⎿  Set model to Test Model 1215${ESC}[K${ESC}[12;1H`)

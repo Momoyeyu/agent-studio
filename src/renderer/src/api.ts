@@ -5,8 +5,6 @@ const createLazyTauriApi = (): AgentStudioBridge =>
   new Proxy({} as AgentStudioBridge, {
     get: (_target, prop) => {
       const bridge = getHostBridgeOrNull()
-      // Static imports (e.g. theme.ts / AppHeader.tsx) read `api.platform` at module eval, before
-      // the async bootstrap finishes; answer from the UA until `installHostBridge` corrects it.
       if (!bridge && prop === 'platform') {
         return detectHostPlatformFromUserAgent(
           typeof navigator === 'undefined' ? '' : navigator.userAgent
@@ -22,7 +20,6 @@ const createLazyTauriApi = (): AgentStudioBridge =>
     },
   })
 
-// `main.tsx` awaits `bootstrapTauriBridge()` and calls `installHostBridge()` before rendering App.
 export const api: AgentStudioBridge = createLazyTauriApi()
 
 export const installHostBridge = setHostBridge

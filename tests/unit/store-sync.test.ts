@@ -283,7 +283,6 @@ describe('reconcileStudioSnapshot', () => {
     }
     const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
 
-    // t1 raced with a live event: its live node is kept (identity preserved) while untouched scopes still merge.
     expect(patch.nodes).toEqual(liveNodes)
     expect(patch.nodes?.[0]).toBe(liveNodes[0])
     expect(collections.nodes).toEqual(liveNodes)
@@ -312,7 +311,6 @@ describe('reconcileStudioSnapshot', () => {
     }
 
     const startRev = captureSnapshotStartRevisions(collections.revisions, collections)
-    // Live events for t1 (task p1) arrive while the reconnect snapshot is in flight.
     dispatchStudioEvent(
       collections,
       { type: 'nodes', task_id: 't1', nodes: [{ ...t1Node, unread_count: 3 } as AgentNode] },
@@ -329,7 +327,6 @@ describe('reconcileStudioSnapshot', () => {
     )
     const liveT1Node = collections.nodes.find((n) => n.id === 'n-t1')
 
-    // Snapshot captured during the gap: t2 renamed + n-t2-old now running + n-t2-gone deleted + p3 deleted.
     const t2NewNode = { id: 'n-t2-old', task_id: 't2', status: 'running' } as AgentNode
     const snapshot: StudioSnapshot = {
       projects: [{ id: 'p1' } as Project, { id: 'p2' } as Project],

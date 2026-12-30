@@ -7,7 +7,6 @@ export const SESSION_HISTORY_MAX_LIMIT = 50
 export type HandoffLinkOutcome = 'switching' | 'switched' | 'failed'
 export type HandoffReturnStatus = 'returned' | 'failed'
 
-/** Predecessor launch summary. Raw startup commands and environment never leave the kernel. */
 export interface HandoffSourceSummary {
   preset_id: string
   model: string | null
@@ -16,7 +15,6 @@ export interface HandoffSourceSummary {
   custom_command: boolean
 }
 
-/** Recorded only for handoffs made by 0.8.13 or later; legacy handoff rows carry `null`. */
 export interface SessionHandoffLink {
   previous_segment_id: string | null
   previous_seq: number | null
@@ -37,24 +35,13 @@ export interface SessionHistoryEntry {
   session_id: string | null
   cwd: string
   from_preset_id: string | null
-  /**
-   * CLI labels of a linked handoff (`from → to`), never a raw startup command. Withheld (`null`)
-   * for legacy rows, whose stored labels may embed one.
-   */
   note: string | null
   started_at: number
   ended_at: number | null
   handoff: SessionHandoffLink | null
-  /** Set on `return` segments: the handoff destination this return undid. */
   returned_from: { segment_id: string; seq: number | null } | null
 }
 
-/**
- * Eligibility reasons in evaluation order; the first failing gate wins. History eligibility never
- * probes CLIs, so `cli_unavailable` is only reported by a return attempt. `start_failed` is only
- * reported when the predecessor launch failed after every gate passed. A predecessor started with
- * a custom command stays history-only: the command is never stored, so it cannot be relaunched.
- */
 export const HANDOFF_RETURN_BLOCKS = [
   'in_progress',
   'already_returned',
@@ -99,7 +86,6 @@ export interface HandoffReturnTarget {
   cwd: string
 }
 
-/** Evaluated for the node's latest segment only. */
 export interface HandoffReturnEligibility {
   segment_id: string
   available: boolean
@@ -116,11 +102,8 @@ export interface SessionHistoryInput {
 
 export interface SessionHistoryPage {
   node_id: string
-  /** Newest first. */
   entries: SessionHistoryEntry[]
-  /** Pass as `before_seq` to read older entries; `null` when the start of history was reached. */
   next_before_seq: number | null
-  /** Desktop callers only. `null` when the latest entry is not a linked handoff destination. */
   return_eligibility?: HandoffReturnEligibility | null
 }
 
@@ -130,7 +113,6 @@ export interface SessionSourcesInput {
   segment_id: string
 }
 
-/** Validated local locations only; contents are never read or returned. */
 export interface SessionSources {
   segment_id: string
   handoff_file: string | null
@@ -143,7 +125,6 @@ export interface SessionSources {
 export interface HandoffReturnInput {
   task_id: string
   target: string
-  /** The latest handoff destination the user saw; guards stale clicks and double submissions. */
   segment_id: string
 }
 

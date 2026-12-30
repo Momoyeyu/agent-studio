@@ -13,19 +13,6 @@ export interface ImagePasteCapabilities {
   preferPath: boolean
 }
 
-/**
- * Verified against the installed/published CLIs:
- * - Claude Code: Ctrl+V on macOS/Linux, Alt+V on Windows/WSL; auto-attaches pasted image paths.
- * - Codex: Ctrl+V on all desktop platforms (native Rust arboard clipboard reader).
- * - Gemini CLI: Ctrl+V/Cmd+V saves a PNG and inserts `@<relativePath>`; inserting `@<workspacePath>`
- *   directly gives the same attachment flow without writing `.gemini-clipboard/` into the repo.
- * - Kimi Code: Ctrl+V on macOS/Linux, Alt+V on Windows.
- * - Antigravity (agy): Ctrl+V everywhere, plus Alt+V on Windows to avoid terminal interception.
- * - OpenCode: Ctrl+V everywhere; `@path` mentions attach files.
- * - Qwen Code: Ctrl+V on macOS, Alt+V on Windows; auto-promotes pasted image paths to attachments.
- * Linux entries are null where the CLI shells out to wl-paste/xclip (often absent); pasting the
- * saved workspace PNG path works without extra system packages.
- */
 export const IMAGE_PASTE_CAPABILITIES: Record<string, ImagePasteCapabilities> = {
   claude: {
     shortcut: { darwin: 'ctrl+v', win32: 'alt+v', linux: null },

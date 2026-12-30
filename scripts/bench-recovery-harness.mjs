@@ -65,8 +65,6 @@ export const createSandbox = () => {
     if (!key.endsWith('File') && key !== 'db') mkdirSync(dir, { recursive: true })
   }
   for (let i = 0; i < 5; i += 1) mkdirSync(join(dirs.project, `team-${i}`), { recursive: true })
-  // Launch through a direct executable on PATH (POSIX script / Windows .cmd) so the preset
-  // matches real `claude` / `claude.cmd` rather than an interpreter invocation (`node ...`).
   const isWin = process.platform === 'win32'
   const shim = join(dirs.bin, isWin ? 'bench-recovery-cli.cmd' : 'bench-recovery-cli')
   writeFileSync(

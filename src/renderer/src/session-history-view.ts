@@ -15,7 +15,6 @@ import {
 import type { CommandPreset } from '../../shared/types.ts'
 import { formatReportTimestamp } from './reports-types.ts'
 
-/** Kernel messages are English fallbacks; the desktop always shows this wording instead. */
 export const HANDOFF_RETURN_REASON_TEXT: Record<HandoffReturnErrorReason, string> = {
   in_progress: '该 Agent 正在切换会话，请稍后再试',
   already_returned: '这次接力已返回过，不能重复返回',
@@ -42,7 +41,6 @@ const readErrorCode = (error: unknown): string | null =>
     ? error.code
     : null
 
-/** Decodes `handoff_return.<reason>`; other failures keep their detail behind a localized prefix. */
 export const formatHandoffReturnError = (error: unknown): string => {
   const reason = parseHandoffReturnError(readErrorCode(error))
   if (reason) return HANDOFF_RETURN_REASON_TEXT[reason]
@@ -54,7 +52,6 @@ export type ReturnAvailability =
   | { kind: 'available'; target: HandoffReturnTarget }
   | { kind: 'blocked'; reason: HandoffReturnBlock | null }
 
-/** Eligibility only ever describes the node's latest entry; any other segment gets `null`. */
 export const matchReturnEligibility = (
   segmentId: string,
   eligibility: HandoffReturnEligibility | null | undefined
@@ -65,7 +62,6 @@ export const matchReturnEligibility = (
     : { kind: 'blocked', reason: eligibility.reason }
 }
 
-/** Return state for the handoff the details panel shows, from the first history page. */
 export const resolveHandoffReturn = (
   segmentId: string | null | undefined,
   page: Pick<SessionHistoryPage, 'entries' | 'return_eligibility'>
@@ -86,7 +82,6 @@ export const SESSION_KIND_LABEL: Record<ChatSessionSegmentKind, string> = {
   compact: '压缩上下文',
 }
 
-/** Badge tones used here; a subset of the `@/ui` BadgeTone so this module stays importable by Node tests. */
 export type HistoryBadgeTone = 'neutral' | 'accent' | 'warning' | 'danger'
 
 export interface HistoryBadge {
@@ -107,7 +102,6 @@ const RETURN_BADGES: Record<HandoffReturnStatus, Omit<HistoryBadge, 'key'>> = {
   failed: { label: '返回失败', tone: 'danger', title: '上次返回未成功，可再次尝试' },
 }
 
-/** Handoffs recorded before linked history: shown as-is, never with a guessed predecessor. */
 export const isLegacyHandoff = (entry: Pick<SessionHistoryEntry, 'kind' | 'handoff'>): boolean =>
   entry.kind === 'handoff' && entry.handoff === null
 
@@ -137,7 +131,6 @@ export const presetLabel = (presets: PresetNames, presetId: string): string =>
 
 export const sessionLabel = (sessionId: string): string => `会话 ${formatShortSessionId(sessionId)}`
 
-/** How the entry relates to another session; recorded data only, never a guessed predecessor. */
 export const historyEntryRelation = (
   entry: SessionHistoryEntry,
   presets: PresetNames
@@ -148,8 +141,6 @@ export const historyEntryRelation = (
   }
   const link = entry.handoff
   if (!link) {
-    // Legacy rows render from kind, presets and times only: their stored labels may embed a raw
-    // custom startup command, so no other stored text is ever shown.
     return entry.kind === 'handoff' && entry.from_preset_id
       ? `由 ${presetLabel(presets, entry.from_preset_id)} 接力`
       : null
@@ -193,7 +184,6 @@ export interface SessionSourceItem {
   path: string
 }
 
-/** Kernel-validated locations, in reading order. Paths are shown as given, never composed. */
 export const listSessionSources = (sources: SessionSources): SessionSourceItem[] => {
   const items: SessionSourceItem[] = []
   const add = (kind: SessionSourceKind, label: string, path: string | null | undefined) => {

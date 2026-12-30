@@ -29,8 +29,6 @@ const BOOLEAN_FLAGS = new Set([
   'h',
 ])
 
-// Arguments of these commands end at the first `/` token: from there on, every token belongs to
-// one verbatim native command line, so `--reasoning=xhigh` is never read as a Studio flag.
 const RAW_TAIL_COMMANDS = new Set(['command'])
 
 const SHORT_FLAGS: Record<string, string> = {
@@ -51,7 +49,6 @@ export interface ParsedArgs {
 
 export interface CliContext extends ParsedArgs {
   out: (data: unknown, human: () => void) => void
-  /** Sets a non-default process exit code (errors already exit with 1). */
   exit?: (code: number) => void
 }
 
@@ -139,7 +136,6 @@ const readStdinText = async (): Promise<string> => {
 
 export const readStdin = async (): Promise<string> => (await readStdinText()).trim()
 
-/** Exact stdin text; only one trailing newline (LF or CRLF) is removed. */
 export const readStdinExact = async (): Promise<string> =>
   (await readStdinText()).replace(/\r?\n$/, '')
 
@@ -162,7 +158,6 @@ export const parseMode = (flags: Flags): PermissionMode | undefined => {
   return mode as PermissionMode | undefined
 }
 
-/** `--effort <level|default>` and `--swarm` / `--no-swarm`; omitted options stay absent (inherited), and `default` clears effort (`null`). */
 export const parseLaunchOptions = (flags: Flags): { effort?: string | null; swarm?: boolean } => {
   for (const name of ['swarm', 'no-swarm']) {
     if (flags[name] !== undefined && flags[name] !== true) {

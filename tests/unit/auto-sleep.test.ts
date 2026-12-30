@@ -969,7 +969,6 @@ describe('AutoSleepController', () => {
     const statusRow = ' Never Ask  Model thinking: max  …/work  v0.4.1-dev'
     const kimiFrame = (above: string[]) =>
       `\x1b[2J\x1b[H${[...above, boxTop, promptRow, boxBottom, statusRow, '  context: 3% (26.8k/1M)'].join('\r\n')}\r\n`
-    // Queue-panel chrome verbatim from QA's real Kimi run (`timelineTails[2]`, spinner replaced).
     const queuePanel = kimiFrame([
       '─'.repeat(26),
       '   ❯ QA_NORMAL_fnwox4 routine note',
@@ -991,13 +990,11 @@ describe('AutoSleepController', () => {
     await controller.tick()
     expect(pty.isLive(worker.id)).toBe(true)
 
-    // Defense in depth: even if status were stale-idle, the queue panel itself blocks sleep.
     pty.readiness.setStatus(worker.id, 'idle', null)
     expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('screen_busy_or_prompt')
     await controller.tick()
     expect(pty.isLive(worker.id)).toBe(true)
 
-    // Counter-case: a finished Kimi turn without queue panel or spinner goes idle and sleeps.
     const idleKimi = kimiFrame([' ● ALPHA-101', '  Worked for 11s · done 1:28 PM'])
     pty.readiness.setStatus(worker.id, 'running', null)
     await writeScreen(live, idleKimi)

@@ -9,7 +9,6 @@ import { findExecutableOnWindows } from './presets.ts'
 const PROBE_TIMEOUT_MS = 2000
 const PROBE_MAX_BUFFER_BYTES = 1024 * 1024
 const MAX_CACHE_ENTRIES = 64
-// `-` is not a `\w` character, so `\b--no-daemon\b` misses whitespace-delimited flags.
 const NO_DAEMON_HELP_RE = /(?<![\w-])--no-daemon(?![\w-])/
 const DAEMON_FLAG_RE = /^--(?:no-daemon|managed-daemon|daemon)(?:=|$)/
 
@@ -143,7 +142,6 @@ export class CodexNoDaemonProbe {
     const cached = this.cache.get(cacheKey)
     if (cached && cached.stamp === stamp) return cached.result
 
-    // Probe the configured launch binary, never with the agent PTY's Studio control variables.
     const result = this.runHelpProbe(binary.execPath, auxiliaryProcessEnv(env))
     if (this.cache.size >= MAX_CACHE_ENTRIES) {
       const oldest = this.cache.keys().next().value
@@ -186,9 +184,6 @@ export class CodexNoDaemonProbe {
         const ext = extname(execPath).toLowerCase()
         if (this.platform === 'win32' && (ext === '.cmd' || ext === '.bat')) {
           const comspec = env.ComSpec || 'cmd.exe'
-          // libuv CRT-escapes inner quotes in string[] args, leaving literal \" under `cmd /s /c`.
-          // Verbatim args with an outer quote pair let cmd /s strip only the outer quotes, keeping
-          // the executable path quoted even when it contains spaces or shell metacharacters.
           const commandLine = `""${execPath.replaceAll('"', '')}" --help"`
           this.execFile(
             comspec,

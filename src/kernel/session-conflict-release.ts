@@ -181,9 +181,7 @@ const releaseNodeSessionConflictLocked = async (
   let started: AgentNode | null = null
   try {
     started = await host.startNode(taskId, nodeId)
-  } catch {
-    // Restored below when the node did not become live.
-  }
+  } catch {}
   const after = db.getNode(nodeId) ?? started ?? host.requireNode(nodeId)
   if (after.session_issue) {
     if (after.session_issue === 'owner_conflict') {

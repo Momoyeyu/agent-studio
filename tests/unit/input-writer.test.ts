@@ -67,7 +67,6 @@ describe('input-writer: paste→Enter mutex & verifySubmit human-draft guard', (
     await advanceUntil(() => fake.written.includes('\r'))
     busy = true
 
-    // The mutex releases in `finally` immediately after the submit CR, BEFORE the 600ms verifySubmit sleep.
     expect(fake.written).toEqual(['\u001b[200~implement parser\u001b[201~', '\r', 'x', 'y'])
     expect(seenOrder).toEqual(['human:x', 'human:y'])
     await vi.advanceTimersByTimeAsync(1200)
@@ -158,7 +157,6 @@ describe('input-writer: paste→Enter mutex & verifySubmit human-draft guard', (
   })
 
   it('submits a pasted report while the receiver keeps redrawing (screen always pending)', async () => {
-    // Codex-style receivers redraw continuously; reading the screen flushes a fresh chunk each time.
     const fake = createFakeWriterTarget({ screen: () => '› ' })
     const target = { ...fake.target, syncScreen: async () => {}, hasPendingScreen: () => true }
     const writer = new NodeInputWriter(target, null)

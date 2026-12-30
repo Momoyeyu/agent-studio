@@ -93,7 +93,6 @@ impl FakeCapture {
             .expect("capture started")
     }
 
-    // 100 ms blocks in a 2 quiet : 1 loud pattern give speech-like dynamics (p50 quiet, p95 loud).
     fn push_audio(&self, samples: usize) {
         const BLOCK: usize = 1_600;
         let audio: Vec<f32> = (0..samples)
@@ -251,7 +250,6 @@ fn start_then_stop_returns_transcript_and_releases_stream() {
     assert!(capture.is_released(), "stream must be dropped on stop");
     assert_eq!(manager.state().status, VoiceStatus::Idle);
 
-    // A live partial may land between `push_audio` and `stop`; assert the phase order, not ticks.
     let mut statuses: Vec<VoiceStatus> = events
         .lock()
         .expect("events")

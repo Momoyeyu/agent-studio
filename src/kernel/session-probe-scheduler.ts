@@ -11,11 +11,6 @@ export interface SessionProbeScheduler {
   done: Promise<void>
 }
 
-/**
- * Probes on a 350ms cadence during startup and right after session signals (/clear, prompt
- * submit), follows terminal output on a 1s cadence (leaving two trailing probes after the last
- * chunk for late transcript flushes), and sleeps with no timer while quiet.
- */
 export const createSessionProbeScheduler = (input: {
   probe: () => void
   enabled: boolean

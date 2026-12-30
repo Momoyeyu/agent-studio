@@ -21,7 +21,6 @@ pub fn install(
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 
     let settings = MenuItem::with_id(app, MENU_OPEN_SETTINGS, "设置…", true, Some("CmdOrCtrl+,"))?;
-    // Custom Quit item: the native `terminate:` selector bypasses `RunEvent::ExitRequested`.
     let quit = MenuItem::with_id(
         app,
         MENU_QUIT,
@@ -111,7 +110,6 @@ pub fn handle_event(
             if quit.has_started() {
                 return;
             }
-            // Red-button close hides the window on macOS; bring it back before toggling settings.
             let hidden = app
                 .get_webview_window(MAIN_WINDOW_LABEL)
                 .is_none_or(|window| !window.is_visible().unwrap_or(true));

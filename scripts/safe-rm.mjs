@@ -1,5 +1,3 @@
-// Recursive-delete guard for benchmark sandboxes: refuses elevated tokens, extended-length
-// paths, and anything outside an `as-` temp directory; unlinks symlinks/junctions in place.
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readdirSync, realpathSync, rmdirSync, rmSync, unlinkSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'

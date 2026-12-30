@@ -15,7 +15,6 @@ const BOX_TOP = ` ╭${'─'.repeat(60)}╮`
 const BOX_BOTTOM = ` ╰${'─'.repeat(60)}╯`
 const STATUS_BAR = ' Never Ask  Coding Model thinking: max  …/work-after  v0.0.0-test'
 
-// Frames captured from real Kimi Code 2.10.1 fullscreen TUI (kitty_flags=7) in Phase 2 probing.
 const KIMI_MOON_BUSY = [
   '  42',
   '  🌕 · Tip: /init: generate AGENTS.md',
@@ -142,7 +141,6 @@ describe('Kimi Code 2.10.1 fullscreen busy detection', () => {
         getOutputLength: () => output.length,
         getOutputSince: (offset) => output.slice(offset),
         getTail: () => output,
-        // Spinner disappears across the paste-ack boundary (220ms) and returns within 300ms.
         getScreen: () => {
           const elapsed = Date.now() - startedAt
           return elapsed >= 40 && elapsed < 280 ? KIMI_IDLE : KIMI_MOON_BUSY
@@ -177,8 +175,6 @@ describe('Kimi Code 2.10.1 fullscreen busy detection', () => {
   })
 })
 
-// Verbatim frames from QA's real Kimi run (`v081-1b-real-kimi-steer-diag.json`, timelineTails[i];
-// only trailing line padding trimmed) plus idle frames from Phase 2 (`run-after3/result-after3.json`).
 const QA_BOX_TOP = ` ╭${'─'.repeat(116)}╮`
 const QA_BOX_EMPTY = ` │ >${' '.repeat(114)}│`
 const QA_BOX_BOTTOM = ` ╰${'─'.repeat(116)}╯`
@@ -209,7 +205,6 @@ const QA_KIMI_FRAMES = {
     QA_STATUS,
     QA_CONTEXT_3,
   ].join('\n'),
-  // The frame at the interrupt decision window: Kimi replaces its spinner with the queue panel.
   postInterruptQueuePanel: [
     '─'.repeat(26),
     '   ❯ QA_NORMAL_fnwox4 routine note',
@@ -376,8 +371,6 @@ describe('Kimi Code fullscreen busy chrome from real captures', () => {
   })
 })
 
-// Mirrors the user's Kimi Agent Swarm screenshot (`─ Agent Swarm ─` grid, `🌔 Working… ────`,
-// `[12 agents running]`) and live swarm frames captured via `studio peek` on Kimi Code 2.10.1.
 const SWARM_STATUS_12 =
   ' Never Ask swarm  💯 Demo Model 1216 thinking: max  [12 agents running]  …/work  main'
 const SWARM_STATUS_TRUNC = ' Never Ask swarm  💯 Demo Model 1216 thinking: max  [12 agen…'

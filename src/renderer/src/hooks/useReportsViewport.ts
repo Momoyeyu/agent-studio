@@ -62,7 +62,6 @@ const alignUnreadDivider = (viewport: HTMLElement) => {
   viewport.scrollTop += divider.getBoundingClientRect().top - viewportTop(viewport) - DIVIDER_TOP_PX
 }
 
-// Ignore a thin sliver of a mostly scrolled-past card so the card being read stays put.
 const captureTopAnchor = (viewport: HTMLElement): ReportsAnchor | null => {
   const top = viewportTop(viewport)
   const cards = viewport.querySelectorAll<HTMLElement>('[data-report-id]')
@@ -131,7 +130,6 @@ const measureVisibleReports = (
     const card = cards[index]
     if (unreadBelow > 0 || !card || card.getBoundingClientRect().bottom > bottom) {
       unreadBelow += 1
-      // A timestamp covers its entire group. Wait until its last card is visible.
       if (seen?.readAt === createdAt) seen.readAt = seen.previousReadAt
       continue
     }

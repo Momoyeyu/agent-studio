@@ -37,7 +37,6 @@ const dirs: string[] = []
 const dbs: StudioDb[] = []
 const managers: PtyManager[] = []
 
-// A deferred prompt is either parked in deferredPrompts or shifted out mid-flush inside deliver().
 const queuedOrFlushing = (pty: PtyManager, nodeId: string): number =>
   pty.getDeferredPromptCount(nodeId) + (pty.liveNodes.get(nodeId)?.flushingDeferred ? 1 : 0)
 
@@ -442,7 +441,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
     expect(db.getNode(worker.id)?.unread_count).toBe(0)
 
-    // Agent sends still queue behind the open confirmation and flush once it closes.
     const agentPending = service.send({
       task_id: task.id,
       from_node_id: root.id,
@@ -488,7 +486,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
 
     expect(human[0]).toMatchObject({ delivery: 'delivered' })
     expect(written[0]).toBe('\x1b[200~human jumps ahead\x1b[201~')
-    // The preempted agent send stays queued (never dropped) and flushes once the node is idle.
     expect(agent[0]?.delivery).toBe('queued')
     expect(queuedOrFlushing(pty, worker.id)).toBe(1)
     expect(written.some((chunk) => chunk.includes('agent waits for idle'))).toBe(false)
@@ -517,8 +514,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
       targets: [worker.id],
       body: 'human during handoff',
     })
-    // The handoff is never preempted into the deferred queue; it fails on its own strict timeout,
-    // after which the human send delivers without ever having been dropped.
     await vi.advanceTimersByTimeAsync(4000)
     await handoffRejected
     expect((await humanPending)[0]).toMatchObject({ delivery: 'delivered' })
@@ -620,8 +615,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     pty.writeInput(worker.id, '\r')
     expect(pty.liveNodes.get(worker.id)?.composingTimer).toBeNull()
 
-    // Interrupt delivers urgently without clobbering an active IME composition; the renderer's
-    // compositionend/focusout (or the 120s watchdog) clears it.
     pty.setUserComposing(worker.id, true)
     const interrupting = pty.interrupt(worker.id)
     await vi.advanceTimersByTimeAsync(500)
@@ -728,7 +721,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
     expect(db.listMessages(task.id, worker.id)[0]?.delivery).toBe('failed')
 
-    // Nothing is queued behind the draft, so clearing it later must not flush the rejected send.
     await renderScreen(IDLE_SCREEN)
     pty.writeInput(worker.id, '\u0003')
     await vi.advanceTimersByTimeAsync(5000)
@@ -761,7 +753,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
     expect(pty.getDeferredPromptCount(worker.id)).toBe(1)
 
-    // Dialog resolved; once the user clears their draft, the queued urgent message flushes.
     await renderScreen(IDLE_SCREEN)
     pty.writeInput(worker.id, '\u0003')
     await vi.advanceTimersByTimeAsync(2500)
@@ -860,8 +851,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
 
   it('fails a human Chat send with user_typing (not a recovery timeout) when a draft exists while starting', async () => {
     const { pty, service, task, worker, written, renderScreen } = await createHarness('starting')
-    // A non-empty boxed composer matches no prompt_ready rule, so the recovery readiness wait
-    // ends on `timeout` even though the CLI booted fine; the draft guard must still surface user_typing.
     await renderScreen(
       [
         '╭────────────────────────╮',
@@ -938,7 +927,6 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(written).toEqual([])
 
     await renderScreen(IDLE_SCREEN)
-    // Agent sends check paste ownership ~600ms after Enter before resolving.
     await vi.advanceTimersByTimeAsync(2000)
     const result = await pending
 

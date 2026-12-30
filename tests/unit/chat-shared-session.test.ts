@@ -109,7 +109,6 @@ const createHarness = async () => {
     services.push(created)
     return created
   }
-  /** Binds a session the way capture does; a `stopped` node opens a `resume` segment. */
   const bind = (sessionId: string, seconds: number, status?: 'stopped' | 'idle') => {
     vi.setSystemTime(at(seconds))
     setSession(sessionId)
@@ -128,7 +127,6 @@ const createHarness = async () => {
     if (!next) throw new Error('handoff segment was not recorded')
     return next
   }
-  /** Opens a `return` segment on the predecessor session and announces it after commit. */
   const returnTo = (destination: ChatSessionSegment, sessionId: string, seconds: number) => {
     vi.setSystemTime(at(seconds))
     const opened = db.transaction(() => {
@@ -149,7 +147,6 @@ const createHarness = async () => {
     })
     return opened.segment
   }
-  /** Undoes an unstarted return exactly like revertHandoffReturn, then announces it. */
   const revert = (returned: ChatSessionSegment, destination: ChatSessionSegment) => {
     const reopened = db.transaction(() => {
       const segment = discardReturnSegment(db.db, nodeId, {
@@ -173,7 +170,6 @@ const createHarness = async () => {
 
 type Timeline = ChatTimelineService
 
-/** Subscribes, then pages back to the start the way the renderer does; dedupes by item id. */
 const readAll = async (timeline: Timeline, nodeId: string, limit: number) => {
   const first = await timeline.subscribe(nodeId)
   const pages: ChatHistoryPage[] = [first.page]
@@ -191,7 +187,6 @@ const readAll = async (timeline: Timeline, nodeId: string, limit: number) => {
 const userItems = (items: readonly ChatTimelineItem[]) =>
   items.filter((item) => item.kind === 'user')
 
-/** Every transcript entry must render exactly once, under the expected segment. */
 const expectOwners = (
   items: readonly ChatTimelineItem[],
   expected: ReadonlyArray<readonly [string, ChatSessionSegment]>
@@ -288,7 +283,6 @@ describe('ChatTimelineService with a session shared across segments', () => {
     const h = await createHarness()
     const c = h.bind(SESSION_C, 0)
     h.write(SESSION_C, lines('c', 60, 1, 'c turn'))
-    // A segment without siblings still owns entries older than itself.
     const d = h.handoff(SESSION_D, SESSION_C, 100)
     h.write(SESSION_D, [userLine('d-early', 'd early', at(99)), ...lines('d', 30, 101, 'd turn')])
     const r = h.returnTo(d, SESSION_C, 200)
@@ -300,13 +294,11 @@ describe('ChatTimelineService with a session shared across segments', () => {
       ...Array.from({ length: 40 }, (_, i) => [`r turn ${i}`, r] as const),
     ]
 
-    // A fresh service is the view after a kernel restart; pages are small to cross every boundary.
     const restarted = await readAll(h.timeline(), h.nodeId, 7)
     expect(restarted.segments.map((s) => s.kind)).toEqual(['launch', 'handoff', 'return'])
     expectOwners(restarted.items, expected)
     expect(restarted.pages.slice(0, -1).every((page) => page.items.length > 0)).toBe(true)
 
-    // A refresh (unsubscribe + subscribe) and a second subscriber see the same ids.
     const timeline = h.timeline()
     const first = await readAll(timeline, h.nodeId, 50)
     await timeline.unsubscribe(h.nodeId)
@@ -396,7 +388,6 @@ describe('ChatTimelineService with a session shared across segments', () => {
     const d = h.handoff(SESSION_D, SESSION_C, 100)
     h.write(SESSION_D, lines('d', 2, 101, 'd turn'))
     const r = h.returnTo(d, SESSION_C, 200)
-    // More than three 2 MiB read windows of return entries lie between the end and C's entries.
     const big = 'x'.repeat(90 * 1024)
     h.write(
       SESSION_C,
@@ -420,12 +411,10 @@ describe('ChatTimelineService with a session shared across segments', () => {
     h.write(SESSION_C, lines('c', 4, 1, 'c turn'))
     const d = h.handoff(SESSION_D, SESSION_C, 100)
     h.write(SESSION_D, lines('d', 2, 101, 'd turn'))
-    // Subscribed after the handoff: D is active and has no live divider of its own.
     const timeline = h.timeline()
     await timeline.subscribe(h.nodeId)
     const failed = h.returnTo(d, SESSION_C, 200)
     await vi.advanceTimersByTimeAsync(1200)
-    // The predecessor wrote one entry before it died.
     h.write(SESSION_C, [userLine('crash', 'written before exit', at(201))])
     await vi.advanceTimersByTimeAsync(1200)
     h.events.length = 0
@@ -444,7 +433,6 @@ describe('ChatTimelineService with a session shared across segments', () => {
       }
     }
 
-    // The renderer re-subscribes on the reset: it gets the same view a kernel restart builds.
     const live = await readAll(timeline, h.nodeId, 3)
     const restarted = await readAll(h.timeline(), h.nodeId, 3)
     expect(live.segments.map((s) => s.id)).toEqual([c.id, d.id])
@@ -457,7 +445,6 @@ describe('ChatTimelineService with a session shared across segments', () => {
     expectOwners(restarted.items, expected)
     expect(live.items.some((item) => item.segment_id === failed.id)).toBe(false)
 
-    // D keeps tailing, and a retry partitions the shared session again.
     h.write(SESSION_D, [userLine('d-late', 'd after revert', at(300))])
     await vi.advanceTimersByTimeAsync(1200)
     const retried = h.returnTo(d, SESSION_C, 400)

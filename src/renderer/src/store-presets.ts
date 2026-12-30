@@ -2,13 +2,10 @@ import { useSyncExternalStore } from 'react'
 import type { CommandPreset } from '../../shared/types.ts'
 import { api } from './api.ts'
 
-/** Passive mount refreshes within this window reuse the previous login-shell PATH probe. */
 export const PRESET_AUTO_REFRESH_MIN_MS = 3000
 
 export interface PresetRefreshSink {
-  /** Revision token captured right before the RPC starts. */
   readonly captureToken: () => number
-  /** Applies the probe result only when `token` is still current (no newer WS `presets` event landed). */
   readonly apply: (presets: CommandPreset[], token: number) => void
 }
 
@@ -16,15 +13,9 @@ export interface PresetRefreshController {
   readonly refresh: (options?: { force?: boolean }) => Promise<boolean>
   readonly isRefreshing: () => boolean
   readonly subscribe: (listener: () => void) => () => void
-  /** Registers `sink` and returns an unbind that never clears a newer sink. */
   readonly setSink: (sink: PresetRefreshSink) => () => void
 }
 
-/**
- * Coordinates `preset.list({ refresh: true })` across all open pickers and Settings: concurrent
- * callers share one in-flight probe, passive callers respect `minIntervalMs`, and `force` (manual
- * refresh button or `cli_not_installed` rejection) bypasses the interval but still joins in-flight.
- */
 export const createPresetRefreshController = (deps: {
   listPresets: (input?: { refresh?: boolean }) => Promise<CommandPreset[]>
   now?: () => number
@@ -88,7 +79,6 @@ const controller = createPresetRefreshController({
   listPresets: (input) => api.listPresets(input),
 })
 
-/** Studio store registers here so refreshed presets bump the `presets` revision (stale snapshots lose). */
 export const bindPresetRefreshSink = (sink: PresetRefreshSink): (() => void) =>
   controller.setSink(sink)
 

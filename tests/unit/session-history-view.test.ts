@@ -168,7 +168,6 @@ describe('history entry presentation', () => {
   })
 
   it('shows legacy handoffs as early records without a guessed predecessor or stored text', () => {
-    // Legacy labels may embed a raw custom startup command; nothing but kind/presets/times shows.
     const leaked = 'API_KEY=sk-fixture my-wrapper --flag → Claude Code'
     const legacy = entry(3, { kind: 'handoff', from_preset_id: 'codex', note: leaked })
     expect(isLegacyHandoff(legacy)).toBe(true)

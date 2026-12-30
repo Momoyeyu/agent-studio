@@ -6,7 +6,6 @@ import type {
 } from '../shared/types.ts'
 import { utf8Slice } from './chat-parser-utils.ts'
 
-// The plain-paste fallback can enter a single canonical TTY line on macOS.
 export const HANDOFF_PROMPT_BYTES = 960
 export const HANDOFF_OVERVIEW_BYTES = 3072
 export const HANDOFF_NOTE_BYTES = 960
@@ -48,7 +47,6 @@ export interface HandoffPromptContext {
   handoffNote: string | null
   handoffFilePath?: string | null
   frozenTerminalPath?: string | null
-  /** An earlier handoff precedes this one on the node, so `studio history` can reach its sources. */
   hasOlderHandoffs?: boolean
   context?: HandoffContext
 }
@@ -63,7 +61,6 @@ export const excerpt = (raw: string, bytes: number): string => {
   const room = bytes - Buffer.byteLength(' … ')
   if (room < 8) return ''
   const start = Math.ceil(room * 0.6)
-  // Bound temporary character arrays even when a record contains a very large public message.
   return `${utf8Slice(text.slice(0, start + 1), start)} … ${utf8Slice(text.slice(-room - 1), room - start, true)}`
 }
 
@@ -96,7 +93,6 @@ export const describeTurn = (turn: HandoffTurn): string => {
 const wasAssistant = (turn: HandoffTurn) =>
   turn.kind === 'progress' || turn.kind === 'reply' || turn.kind === 'final'
 
-// Keep public turns in source order. A previous final can belong to an older request.
 export const selectEvidence = (context: HandoffContext): Evidence[] => {
   const turns = context.turns ?? []
   const requests = turns.filter((turn) => turn.kind === 'user')
@@ -137,7 +133,6 @@ export const selectEvidence = (context: HandoffContext): Evidence[] => {
 }
 
 const renderEvidence = (items: Evidence[], budget: number, perItem: number): string[] => {
-  // Reserve a readable excerpt for the latest ask and result before allocating older details.
   const selected = new Map<Evidence, number>()
   let remaining = budget
   for (const item of items.toSorted((a, b) => a.priority - b.priority)) {
@@ -161,7 +156,6 @@ const renderEvidence = (items: Evidence[], budget: number, perItem: number): str
   })
 }
 
-// Scope affects which excerpts are inlined, never the decision to act or wait.
 const hasExplicitScope = (note: string): boolean =>
   /\bscope\s*:\s*\S/i.test(note) ||
   /\b(?:stand[ -]?by|wait for|await(?:ing)? (?:the |a )?(?:user|approval|decision|instructions)|no (?:further |pending |open )?(?:action|work|tasks?|requests?)|context only|inherit only|do not (?:resume|start|continue|act))\b/i.test(
@@ -215,7 +209,6 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
       add(briefLocator(ctx.handoffFilePath), noteReserve)
     }
   }
-  // A source pointer like the brief link: it only uses room beyond the note and preview reserves.
   if (ctx.hasOlderHandoffs) add(OLDER_HANDOFFS, previewReserve + noteReserve)
   if (note) {
     if (scoped) add('Use the handoff note for scope. History is optional.', noteReserve)

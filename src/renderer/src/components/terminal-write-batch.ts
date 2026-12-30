@@ -11,8 +11,6 @@ export interface TerminalBootOffsets {
   queuedEndOffset: number
 }
 
-// A new kernel process restarts per-node char offsets from 0; reset local dedup offsets on boot
-// change so post-restart chunks aren't dropped as already consumed, and signal rehydration.
 export const syncTerminalBootId = (
   offsets: TerminalBootOffsets,
   bootId: string | null | undefined
@@ -38,8 +36,6 @@ export const takeNewChunkText = (
   return chunk.data.slice(skipChars)
 }
 
-// During cold recovery, hold the hydrated disk-tail frame until the respawned CLI's first output
-// arrives so the terminal doesn't flash blank while the transcript loads; offsets still advance.
 export const writeTerminalBatch = (
   gate: TerminalResetGate,
   batch: string,

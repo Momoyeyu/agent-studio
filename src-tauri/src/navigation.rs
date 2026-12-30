@@ -262,7 +262,6 @@ mod tests {
         ));
         assert!(!guard_navigation(&url("file:///etc/passwd"), &PROD));
         assert!(!guard_navigation(&url("javascript:alert(1)"), &PROD));
-        // The other platform's app origin is denied without opening a browser.
         let other_origin = if cfg!(windows) {
             "tauri://localhost/"
         } else {

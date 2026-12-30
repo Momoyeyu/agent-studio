@@ -176,7 +176,6 @@ fn probe_candidates(
         if requires_existing_path(&candidate) && !host.path_exists(&candidate) {
             continue;
         }
-        // Rust spawns `.cmd`/`.bat` through `cmd.exe /c`, unlike Node `execFile` which rejects them.
         if is_windows && has_extension(&candidate, b".cmd")
             || is_windows && has_extension(&candidate, b".bat")
         {
@@ -229,7 +228,6 @@ pub(crate) fn trim_js_whitespace(value: &str) -> &str {
 }
 
 fn parse_node_major(stdout: &str) -> u32 {
-    // Deliberately stricter than JS `Number()` for non-Node output (`0x18`, `Infinity`, `24.5`).
     let Ok(value) = trim_js_whitespace(stdout).parse::<f64>() else {
         return 0;
     };
@@ -326,7 +324,6 @@ fn wait_until_exit(child: &mut Child, timeout: Duration) -> Option<std::process:
                 return None;
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            // The child may already be reaped elsewhere; never signal a possibly recycled PID.
             Err(_) => return None,
         }
     }

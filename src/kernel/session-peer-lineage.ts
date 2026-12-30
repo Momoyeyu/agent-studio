@@ -40,7 +40,6 @@ export const createPeerLineageInspector = () => {
         !verdict.peerLineageMatch &&
         shouldYieldLineageToPeer(self.state, peer.state, selfLineageMatch, now)
       ) {
-        // Wake the rightful owner so it binds its own continuation on this tick.
         peer.flushNow?.()
         verdict.peerLineageMatch = true
       }

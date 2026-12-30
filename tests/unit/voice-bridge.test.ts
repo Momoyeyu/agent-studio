@@ -286,7 +286,6 @@ describe('createVoiceCommands', () => {
       status: 'recording',
       capReached: true,
     })
-    // A stray `capReached` outside `recording` is normalized away.
     const idleCapped = createCommands(() => ({
       sessionId: null,
       status: 'idle',

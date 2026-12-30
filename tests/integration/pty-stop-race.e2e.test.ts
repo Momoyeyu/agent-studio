@@ -111,7 +111,6 @@ describe('PTY real-exit stop vs respawn overlap (BUG-V079-03)', () => {
     expect(isPidAlive(firstPid)).toBe(false)
     expect(isPidAlive(secondPid)).toBe(true)
     expect(firstExitObservedAt - startedStopAt).toBeGreaterThanOrEqual(750)
-    // Polling can observe exit late on a busy machine. Check the real boundary directly.
     expect(predecessorAliveAtSpawn).toEqual([false])
   })
 
@@ -137,14 +136,10 @@ describe('PTY real-exit stop vs respawn overlap (BUG-V079-03)', () => {
     if (!pid || !Number.isInteger(pid) || pid <= 1 || pid === process.pid) return
     try {
       process.kill(-pid, 'SIGKILL')
-    } catch {
-      // Already gone.
-    }
+    } catch {}
     try {
       process.kill(pid, 'SIGKILL')
-    } catch {
-      // Already gone.
-    }
+    } catch {}
   }
 
   const expectRestartKillsStuckGroup = async (config: {

@@ -104,8 +104,6 @@ describe('interrupt safety: stop_timeout_ms & delayed idle', () => {
     await expect(purePending).resolves.toBe('interrupted')
     expect(slowOk.written).toEqual(['\u001b'])
 
-    // With stop_timeout_ms=600 the first wait expires at 600ms while still busy, triggering one
-    // conditional retry; when the CLI then turns idle at 1000ms the retry wait delivers.
     screen = SCREENS.claudeBusy
     const shortFirstWait = createHarness(withCaps('claude', 600), () => screen)
     const urgent = deliverUrgentPrompt({
@@ -130,7 +128,6 @@ describe('interrupt safety: stop_timeout_ms & delayed idle', () => {
   it('skips the conditional second Esc if the screen is no longer busy right before retry', async () => {
     const startedAt = Date.now()
     const harness = createHarness(withCaps('claude', 400), () =>
-      // Flip to a non-busy, non-ready repaint frame just before the 400ms wait times out.
       Date.now() - startedAt >= 600 ? 'Waiting for upstream response' : SCREENS.claudeBusy
     )
     const pending = deliverUrgentPrompt({

@@ -119,7 +119,6 @@ export class PtyReadinessMonitor {
     } else {
       settled = await this.screen.syncInputScreen(liveNode)
     }
-    // Settle synchronously so callers' `interaction_after` already reflects the keys.
     if (settled) this.applyParsedScreenStatus(nodeId, liveNode, 'quiet')
     else this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
   }
@@ -196,13 +195,9 @@ export class PtyReadinessMonitor {
       liveNode.headless.write('', () => {
         try {
           this.applyParsedScreenStatus(nodeId, liveNode, mode)
-        } catch {
-          // Headless terminal or database may already be disposed during teardown.
-        }
+        } catch {}
       })
-    } catch {
-      // Headless terminal may already be disposing.
-    }
+    } catch {}
   }
 
   private applyParsedScreenStatus(
@@ -213,7 +208,6 @@ export class PtyReadinessMonitor {
     if (!this.isActive(liveNode)) return
     const screen = extractHeadlessViewportText(liveNode.headless)
     const { prompt, busy, ready, claudeWaiting } = analyzeInputScreen(screen, liveNode.capabilities)
-    // Require two matching prompt or ready frames during continuous redraws.
     const key = mode === 'active' && (prompt || ready) ? (interactionKey(prompt) ?? 'ready') : null
     if (key && key === liveNode.sampledInteractionKey) this.setInteraction(nodeId, liveNode, prompt)
     liveNode.sampledInteractionKey = key
@@ -255,7 +249,6 @@ export class PtyReadinessMonitor {
 
     if (mode === 'quiet') this.setInteraction(nodeId, liveNode, prompt)
     if (liveNode.claudeWaiting) this.setStatus(nodeId, currentStatus)
-    // Cold-start drafts can suppress readiness before the first turn starts.
     if (!prompt && hasDraftBeforeFirstTurn(liveNode)) {
       this.setStatus(nodeId, 'idle', currentStatus === 'starting' ? null : undefined)
       return
@@ -305,8 +298,6 @@ export class PtyReadinessMonitor {
       const task = node ? this.db.getTask(node.task_id) : undefined
       if (!node || !task) continue
 
-      // Shutdown freezes glob-based capture: persist only the already-confirmed session_id (or an
-      // explicit session flag in startup_command).
       if (!node.session_id) {
         const captured = extractSessionIdFromCommand(node.startup_command)
         if (captured && claimNodeSession(this.db, nodeId, captured).ok) {
@@ -331,7 +322,6 @@ export class PtyReadinessMonitor {
         })
       )
     }
-    // Nodes still awaiting the cwd lock / env / spawn have no live screen yet, but are launching.
     for (const nodeId of this.lifecycle?.startingNodeIds() ?? []) {
       if (this.live.has(nodeId)) continue
       const node = this.db.getNode(nodeId)

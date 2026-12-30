@@ -64,7 +64,6 @@ export type KernelRpcCall = <T>(
   options?: { signal?: AbortSignal }
 ) => Promise<T>
 
-/** Only these 3 validated recovery fields reach Kernel via `settings.update`. */
 export const pickRecoverySettings = (
   settings: Partial<RecoverySettings> | null | undefined
 ): Partial<RecoverySettings> => {
@@ -243,11 +242,6 @@ const createLlmVoiceApi = (call: KernelRpcCall) => ({
     call<{ cancelled: boolean }>('voice.cancelPolish', { request_id: requestId }),
 })
 
-/**
- * The 77 Kernel HTTP RPC members of `AgentStudioBridge` (76 pass-through routes + whitelisted
- * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
- * Kernel control RPC contract exactly; reports and unconfirmed-message routes keep camelCase keys.
- */
 export const createKernelHttpApi = (deps: KernelHttpApiDeps) => ({
   ...createProjectTaskApi(deps.call),
   ...createNodeApi(deps.call),

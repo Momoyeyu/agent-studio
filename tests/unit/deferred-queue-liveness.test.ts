@@ -123,8 +123,6 @@ describe('deferred prompt liveness on an idle, empty composer', () => {
 
   it('delivers an agent send after Cmd+Left + typing + deleting back to an empty composer', async () => {
     const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
-    // xterm.js maps Cmd+Left to Ctrl+A (\x01), which drops cursor tracking; deleting the draft
-    // afterwards must not leave `userTyping` latched forever on a visibly empty composer.
     pty.writeInput(worker.id, '\x01')
     pty.writeInput(worker.id, '跑呗')
     pty.writeInput(worker.id, '\x7f')
@@ -219,7 +217,6 @@ describe('deferred prompt liveness on an idle, empty composer', () => {
     expect(written).toEqual([])
     expect(pty.getDeferredPromptCount(worker.id)).toBe(1)
 
-    // Clearing the recalled draft flushes the queued agent send.
     pty.writeInput(worker.id, '\x15')
     await renderScreen(EMPTY_SCREEN)
     await vi.advanceTimersByTimeAsync(2500)
@@ -228,8 +225,6 @@ describe('deferred prompt liveness on an idle, empty composer', () => {
 
   it('releases a tracked draft deleted with Option+Backspace so Chat sends are not wedged', async () => {
     const { pty, service, task, worker, written, renderScreen } = await createHarness()
-    // macOS Option+Backspace sends ESC DEL, deleting a whole word in the CLI; the tracker cannot
-    // count that span, so it must re-sync against the visibly empty composer.
     pty.writeInput(worker.id, 'hello world')
     pty.writeInput(worker.id, '\u001b\u007f')
     pty.writeInput(worker.id, '\u001b\u007f')
@@ -286,7 +281,6 @@ describe('deferred prompt liveness on an idle, empty composer', () => {
     expect(pty.getDeferredPromptCount(worker.id)).toBe(1)
     expect(live.flushTimer).not.toBeNull()
 
-    // Even if the blocking state clears without any tracker/keys hook firing, the queue recovers.
     live.hasUnsubmittedPaste = false
     await vi.advanceTimersByTimeAsync(4000)
     expect(written.some((chunk) => chunk.includes('queued behind protected input'))).toBe(true)

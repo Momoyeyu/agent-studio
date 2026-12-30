@@ -27,17 +27,33 @@ export const ComposerUnconfirmedCard = ({
     <div
       role="status"
       data-testid="composer-unconfirmed-notice"
-      className="mb-2 flex items-center gap-2 rounded-as-md border border-warning/30 bg-warning/5 px-2.5 py-1.5 text-[12px]"
+      className="mb-2 grid grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0.5 rounded-as-md border border-warning/30 bg-warning/5 px-2.5 py-1.5 text-[12px] @max-[420px]/chat:grid-cols-[auto_minmax(0,1fr)_auto_auto] @max-[256px]/chat:grid-cols-[minmax(0,1fr)_auto_auto] @max-[256px]/chat:gap-x-1"
     >
       <CircleAlert
         size={14}
         strokeWidth={1.75}
         aria-hidden="true"
-        className="shrink-0 text-warning"
+        className="shrink-0 text-warning @max-[256px]/chat:hidden"
       />
-      <span className="min-w-0 flex-1 truncate text-warning select-text" title={message.body}>
-        {describeSilentLoss(message)}：{summarizeUnconfirmedBody(message.body)}
-        {remaining}
+      <span className="flex min-w-0 items-center gap-1 font-medium text-warning">
+        <span className="truncate">{describeSilentLoss(message)}</span>
+        {remaining && (
+          <span className="shrink-0">
+            <span className="@max-[320px]/chat:sr-only">{remaining}</span>
+            <span
+              aria-hidden="true"
+              className="hidden rounded-as-xs bg-warning/10 px-1.5 tabular-nums @max-[320px]/chat:inline"
+            >
+              {pendingCount}
+            </span>
+          </span>
+        )}
+      </span>
+      <span
+        className="min-w-0 truncate text-muted select-text @max-[420px]/chat:col-span-full @max-[420px]/chat:row-start-2"
+        title={message.body}
+      >
+        {summarizeUnconfirmedBody(message.body)}
       </span>
       <IconButton
         size="xs"

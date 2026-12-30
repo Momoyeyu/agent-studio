@@ -12,9 +12,8 @@ interface SentMessageRow {
 }
 
 const MAX_OUTGOING_LOOKUP_ATTEMPTS = 16
+const NODE_ID = /^n-[a-f0-9]+$/i
 
-// Transcript tool_use is written right before `studio send/report` hits the kernel,
-// so match against the messages table on subsequent polls for exact body and delivery state.
 export class OutgoingDeliveryTracker {
   private readonly claimedMessageIds = new Set<string>()
   private readonly unresolved = new Map<
@@ -30,24 +29,23 @@ export class OutgoingDeliveryTracker {
   ) {}
 
   init(hint: OutgoingStudioHint, item: ChatTimelineItem): ChatOutgoingMessageInfo {
-    const outgoing: ChatOutgoingMessageInfo = {
+    const target = (hint.target ?? (hint.kind === 'report' ? 'parent' : ''))
+      .trim()
+      .replace(/^@+/, '')
+    const targetId = this.resolveRecipient(target, item.created_at ?? Date.now())
+    if (targetId) this.unresolved.set(item.id, { item, targetId, attempts: 0 })
+    return {
       message_id: null,
       to: hint.target ?? (hint.kind === 'report' ? '上级' : ''),
-      to_id: hint.target && /^n-[a-f0-9]+$/i.test(hint.target) ? hint.target : null,
+      to_id: NODE_ID.test(target) ? target : null,
       kind: hint.kind,
       body: '',
       delivery: null,
     }
-    const targetId = this.resolveRecipient(hint)
-    if (targetId) this.unresolved.set(item.id, { item, targetId, attempts: 0 })
-    return outgoing
   }
 
-  private resolveRecipient(hint: OutgoingStudioHint): string | null {
+  private resolveRecipient(target: string, createdAt: number): string | null {
     const db = this.service.db
-    const target = (hint.target ?? (hint.kind === 'report' ? 'parent' : ''))
-      .trim()
-      .replace(/^@+/, '')
     if (!target) return null
     if (target === 'parent') return db.getNode(this.nodeId)?.parent_id ?? null
     if (target === 'self') return this.nodeId
@@ -58,11 +56,13 @@ export class OutgoingDeliveryTracker {
           : db.listNodes(this.taskId).filter((node) => node.id !== this.nodeId)
       return nodes.length === 1 ? (nodes[0]?.id ?? null) : null
     }
-    const direct = db.getNode(target)
-    if (direct?.task_id === this.taskId) return direct.id
-    const matches = db.db
-      .prepare('SELECT id FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE LIMIT 2')
-      .all(this.taskId, target) as { id: string }[]
+    if (db.getNodeTaskId(target) === this.taskId) return target
+    const matches = db
+      .prepare(
+        'SELECT id FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE AND created_at <= ? LIMIT 2'
+      )
+      .all(this.taskId, target, createdAt) as { id: string }[]
+    if (matches.length === 0 && NODE_ID.test(target)) return target
     return matches.length === 1 ? (matches[0]?.id ?? null) : null
   }
 
@@ -74,7 +74,7 @@ export class OutgoingDeliveryTracker {
     const rows =
       this.unresolved.size === 0
         ? []
-        : (this.service.db.db
+        : (this.service.db
             .prepare(
               `SELECT id, to_node_id, kind, body, delivery, created_at FROM messages
            WHERE task_id = ? AND from_node_id = ? AND created_at >= ?
@@ -108,7 +108,7 @@ export class OutgoingDeliveryTracker {
     }
 
     if (this.pendingByMessageId.size === 0) return [...changed.values()]
-    const lookup = this.service.db.db.prepare('SELECT delivery FROM messages WHERE id = ?')
+    const lookup = this.service.db.prepare('SELECT delivery FROM messages WHERE id = ?')
     for (const [messageId, item] of this.pendingByMessageId) {
       const delivery = (
         lookup.get(messageId) as { delivery: SentMessageRow['delivery'] } | undefined

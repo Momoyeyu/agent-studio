@@ -22,99 +22,80 @@ export interface UnconfirmedMessagesState {
   handleDismiss: () => void
 }
 
-/**
- * Loads silently-lost direct user prompts for one node. Querying is automatic; re-sending and
- * dismissing only ever run from an explicit button click.
- */
 export const useUnconfirmedMessages = (nodeId: string): UnconfirmedMessagesState => {
   const toast = useToast()
   const [items, setItems] = useState<UnconfirmedUserMessage[]>([])
   const [isActing, setIsActing] = useState(false)
-  const [loadedNodeId, setLoadedNodeId] = useState(nodeId)
-  if (loadedNodeId !== nodeId) {
-    setLoadedNodeId(nodeId)
-    setItems([])
-    setIsActing(false)
-  }
-  const querySeqRef = useRef(0)
+  const pending = useRef<string | null>(null)
+  const revision = useRef(0)
 
   const refresh = useCallback(async () => {
-    const seq = ++querySeqRef.current
+    const request = ++revision.current
     try {
       const rows = await api.listUnconfirmedMessages({ nodeId })
-      if (seq !== querySeqRef.current) return
-      setItems(selectSilentLossMessages(Array.isArray(rows) ? rows : [], nodeId))
+      if (request === revision.current && Array.isArray(rows)) {
+        setItems(selectSilentLossMessages(rows, nodeId))
+      }
     } catch {
-      // A failed query must never invent a loss notice; the next `messages` event retries.
+      return
     }
   }, [nodeId])
 
   useEffect(() => {
     void refresh()
     const unsubscribeEvents = api.onEvent((event) => {
-      if (!isMessagesChangedEvent(event)) return
-      if (!shouldRefreshUnconfirmed(event, nodeId)) return
-      void refresh()
+      if (isMessagesChangedEvent(event) && shouldRefreshUnconfirmed(event, nodeId)) void refresh()
     })
-    const unsubscribeReconnect = onKernelReconnect(() => {
-      void refresh()
-    })
+    const unsubscribeReconnect = onKernelReconnect(refresh)
     return () => {
-      querySeqRef.current += 1
+      revision.current += 1
+      pending.current = null
       unsubscribeEvents()
       unsubscribeReconnect()
     }
   }, [nodeId, refresh])
 
   const current = items[0] ?? null
-  const removeItem = (messageId: string) => {
-    setItems((prev) => prev.filter((item) => item.message_id !== messageId))
-  }
-
-  const handleResend = () => {
-    if (!current || isActing) return
-    const messageId = current.message_id
+  const act = async (action: 'resend' | 'dismiss') => {
+    if (!current || pending.current) return
+    const id = current.message_id
+    pending.current = id
+    revision.current += 1
     setIsActing(true)
-    void api
-      .resendMessage(messageId)
-      .then((result) => {
-        if (result?.delivery === 'failed') {
+    try {
+      if (action === 'resend') {
+        const result = await api.resendMessage(id)
+        if (pending.current !== id) return
+        if (result.delivery === 'failed') {
           toast.error(describeDeliveryFailure(result))
           return
         }
-        removeItem(messageId)
-        if (result?.delivery === 'queued') {
-          toast.info(describeQueuedDelivery(result))
-          return
-        }
-        toast.success('已重新发送')
-      })
-      .catch(() => {
-        toast.error(DELIVERY_REQUEST_FAILED)
-      })
-      .finally(() => {
+        if (result.delivery === 'queued') toast.info(describeQueuedDelivery(result))
+        else toast.success('已重新发送')
+      } else {
+        await api.dismissMessage(id)
+        if (pending.current !== id) return
+      }
+      revision.current += 1
+      setItems((prev) => prev.filter((item) => item.message_id !== id))
+    } catch {
+      if (pending.current === id) {
+        toast.error(action === 'resend' ? DELIVERY_REQUEST_FAILED : '操作失败，请重试')
+      }
+    } finally {
+      if (pending.current === id) {
+        pending.current = null
         setIsActing(false)
-        void refresh()
-      })
+        if (action === 'resend') void refresh()
+      }
+    }
   }
 
-  const handleDismiss = () => {
-    if (!current || isActing) return
-    const messageId = current.message_id
-    setIsActing(true)
-    void api
-      .dismissMessage(messageId)
-      .then(() => {
-        // Dismiss only clears the notice; it never claims the prompt reached the agent.
-        removeItem(messageId)
-      })
-      .catch(() => {
-        toast.error('操作失败，请重试')
-      })
-      .finally(() => {
-        setIsActing(false)
-      })
+  return {
+    current,
+    pendingCount: items.length,
+    isActing,
+    handleResend: () => void act('resend'),
+    handleDismiss: () => void act('dismiss'),
   }
-
-  return { current, pendingCount: items.length, isActing, handleResend, handleDismiss }
 }

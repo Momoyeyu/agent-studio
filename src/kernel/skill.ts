@@ -181,7 +181,6 @@ const buildSkillArtifacts = (
 
   addHomeTargets(home, true)
 
-  // Also sync into isolated wrapper harness homes (CLAUDE_CONFIG_DIR / custom HOME / harness dirs)
   for (const preset of presets) {
     if (preset.is_builtin) continue
     const brand = resolveBrandForPreset(preset)
@@ -298,8 +297,6 @@ const buildRuntimeStatus = (
   for (const item of buildCliShimArtifacts(effectiveCliEntry, process.platform, effectiveBinDir)) {
     knownArtifacts.set(item.path, item)
   }
-  // Clear per-file sync errors once the file on disk matches again (e.g. the user repaired it
-  // via `studio skill install` in a terminal); keep directory-level errors until the next sync.
   const activeSyncErrors = syncErrors.filter((failure) => {
     const artifact = knownArtifacts.get(failure.path)
     if (!artifact) return true

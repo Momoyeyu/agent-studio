@@ -21,7 +21,6 @@ export const isViewToggleShortcut = (event: {
   return event.code === 'KeyJ' || event.key.toLowerCase() === 'j'
 }
 
-/** Shows the terminal view and asks it to take focus, e.g. to answer a CLI picker there. */
 export const showTerminalView = (): void => {
   void updateUiSettings({ default_node_view: 'terminal' }).catch(() => undefined)
   requestNodeViewFocus('terminal')

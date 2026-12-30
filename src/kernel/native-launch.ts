@@ -21,10 +21,6 @@ const configKeyMatches = (key: string, value: string): boolean => {
   return trimmed.slice(key.length).trimStart().startsWith('=')
 }
 
-/**
- * Drops every spelling of an option with its value (config options only for the same key). Tokens
- * after a `--` end-of-options marker are positional and kept verbatim.
- */
 export const withoutOption = (args: readonly string[], spec: OptionSpec): string[] => {
   const names = [spec.flag, ...(spec.aliases ?? [])]
   const out: string[] = []
@@ -55,13 +51,6 @@ const effortArgs = (spec: OptionSpec, effort: string): string[] => [
   spec.key ? `${spec.key}=${effort}` : effort,
 ]
 
-/**
- * Applies a node's launch settings on top of preset args and env. An intentional node value
- * replaces the same option in the preset instead of being skipped or duplicated. Effort, swarm and
- * an explicit node model apply to every launch, fresh or resumed: node metadata is the launch
- * authority, so a stale native session or global default cannot override it. Without a node model
- * (`null`, follow CLI default), the preset's own model flags stay as configured.
- */
 export const applyNativeLaunch = (
   args: readonly string[],
   env: Record<string, string>,
@@ -84,7 +73,6 @@ export const applyNativeLaunch = (
   return { args: next, env: { ...env, ...swarmEnv } }
 }
 
-/** Effort levels a verified discovery source reported, by CLI brand and model (`*` for any). */
 const effortLevelCache = new Map<string, readonly string[]>()
 
 export const rememberEffortLevels = (
@@ -95,7 +83,6 @@ export const rememberEffortLevels = (
   effortLevelCache.set(`${brand}\u0000${model ?? '*'}`, [...levels])
 }
 
-/** Forget the previous catalogue when a CLI changes or its refreshed data is unavailable. */
 export const clearEffortLevels = (brand: string): void => {
   const prefix = `${brand}\u0000`
   for (const key of effortLevelCache.keys()) {
@@ -114,10 +101,6 @@ const launchError = (reason: string, message: string) =>
 export const nativeCapabilitiesFor = (brand: string): NativeCapabilities | null =>
   PUBLIC_CLI_CAPABILITIES[brand]?.native ?? null
 
-/**
- * Gates launch settings before any task, node or predecessor changes. Values outside a verified
- * level list are refused; without such a list only the value's shape is checked.
- */
 export const validateNativeLaunch = (
   brand: string,
   startupCommand: string | null,
@@ -147,7 +130,6 @@ export const validateNativeLaunch = (
   if (hasSwarm && !native?.swarm) throw launchError('unsupported', `${label} has no swarm setting.`)
 }
 
-/** Validated launch fields for a new node; omitted options become `null` (the CLI default). */
 export const nodeLaunchFields = (
   presets: readonly CommandPreset[],
   presetId: string,
@@ -176,10 +158,6 @@ const inheritedOption = <T>(
   return inherits ? (previous ?? null) : null
 }
 
-/**
- * Launch options of a handoff successor. Explicit input wins (`null` clears); a same-CLI handoff
- * keeps the predecessor's options, and another CLI starts from its own defaults.
- */
 export const nextLaunchOptions = (
   input: Pick<HandoffNodeInput, 'effort' | 'swarm'>,
   previous: Pick<AgentNode, 'effort' | 'swarm'>,

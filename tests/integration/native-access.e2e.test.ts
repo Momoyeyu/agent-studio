@@ -15,7 +15,6 @@ import {
 
 installNativeE2eHooks()
 
-// The wrapper is a POSIX shell script; Windows covers the same paths through tests/unit.
 describe.skipIf(process.platform === 'win32')('native command authorization on real PTYs', () => {
   it('lets agents command their descendants only, while the desktop reaches any node of the task', async () => {
     const sandbox = createSandbox()
@@ -67,7 +66,6 @@ describe.skipIf(process.platform === 'win32')('native command authorization on r
       [child, sibling, 'sibling', 'native_command.permission'],
       [child, root, 'ancestor', 'native_command.permission'],
       [grandchild, child, 'parent', 'native_command.permission'],
-      // An agent's scope is its own task: another task's node does not resolve at all.
       [child, otherRoot, 'other-task', 'native_command.not_found'],
       [null, otherRoot, 'desktop-cross-task', 'native_command.not_found'],
       [otherRoot, root, 'from-other-task', 'native_command.not_found', other.task.id],
@@ -95,7 +93,6 @@ describe.skipIf(process.platform === 'win32')('native command authorization on r
       '[native-command] desktop -> @root /fixture-hello (1 argument withheld)',
     ])
 
-    // Reading a catalog is allowed on yourself; observing types into the PTY, so it is not.
     await expect(
       rpc<NativeCatalog>(kernel, 'node.nativeCommands', { target: child }, child)
     ).resolves.toMatchObject({ node_id: child, brand: 'claude' })

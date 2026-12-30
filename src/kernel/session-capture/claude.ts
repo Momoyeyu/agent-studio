@@ -38,9 +38,7 @@ export const readClaudeSessionHead = (file: string): ClaudeSessionHead => {
         cwd = normalizePathKey(found)
         break
       }
-    } catch {
-      // Skip partial trailing line while the CLI is writing.
-    }
+    } catch {}
   }
   return { cwd }
 }
@@ -78,9 +76,7 @@ const parseTailRecord = (trimmed: string, tail: ClaudeTail, orderedUuids: string
   let parsed: Record<string, unknown> | null = null
   try {
     parsed = JSON.parse(trimmed) as Record<string, unknown>
-  } catch {
-    // Fall back to regex extraction for truncated or oversized records.
-  }
+  } catch {}
   if (parsed) {
     const uuid = asUuid(parsed.uuid)
     const parentUuid = asUuid(parsed.parentUuid)
@@ -116,8 +112,6 @@ const parseTailRecord = (trimmed: string, tail: ClaudeTail, orderedUuids: string
   }
 }
 
-// Reads the tail window, expanding backwards (up to 1MB) when a single trailing tool-result line
-// exceeds the window so its leading uuid/parentUuid still anchor the lineage tip.
 export const readClaudeTail = (file: string, maxBytes = 65536): ClaudeTail => {
   const tail: ClaudeTail = {
     uuids: new Set(),
@@ -133,8 +127,6 @@ export const readClaudeTail = (file: string, maxBytes = 65536): ClaudeTail => {
     for (const rawLine of text.split('\n')) {
       const trimmed = rawLine.trim()
       if (!trimmed.startsWith('{')) continue
-      // Oversized records keep their top-level uuid/parentUuid in the first few KB; scanning the
-      // line head via regex fallback avoids JSON-parsing a multi-hundred-KB tool result.
       const head =
         trimmed.length > maxBytes ? trimmed.slice(0, OVERSIZED_RECORD_HEAD_BYTES) : trimmed
       parseTailRecord(head, tail, orderedUuids)
@@ -153,11 +145,8 @@ const tailContinuesFrom = (candidate: ClaudeTail, bound: ClaudeTail): boolean =>
   }
   for (const record of candidate.recordLinks) {
     if (record.uuid && bound.uuids.has(record.uuid)) continue
-    // Transcripts are immutable once written: only a copy/continuation of `bound` can contain a
-    // record parented directly to bound's tip. Diverged siblings never see each other's tip.
     if (record.parentUuid && record.parentUuid === bound.tipUuid) return true
   }
-  // `claude --resume` copies the transcript verbatim before appending the first new turn.
   return Boolean(candidate.tipUuid && bound.tipUuid && candidate.tipUuid === bound.tipUuid)
 }
 
@@ -169,9 +158,6 @@ export interface ClaudeLineageTracker {
   ) => boolean | null
 }
 
-// Matches only direct continuations of the bound transcript's tail (copy-fork tip, a new turn
-// parented to the bound tip, or a compact summary pointing into the bound tail). Sibling forks
-// share rootUuid and early history but have diverged tails, so rootUuid alone is never sufficient.
 export const createClaudeLineageTracker = (): ClaudeLineageTracker => {
   const cache = new Map<string, { key: string; tail: ClaudeTail }>()
 

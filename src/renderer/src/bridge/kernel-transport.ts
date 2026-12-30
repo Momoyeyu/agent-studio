@@ -40,7 +40,6 @@ export interface KernelTransport {
   readonly call: KernelRpcCall
   readonly getActiveTerminalId: () => string | null
   readonly connect: () => void
-  /** Points HTTP RPC and WS at a restarted kernel and reconnects immediately (re-subscribes active terminal). */
   readonly setEndpoint: (url: string, token: string) => void
   readonly onReconnect: (callback: () => void) => Unsubscribe
   readonly dispose: () => void
@@ -65,7 +64,6 @@ export interface KernelRpcErrorInit {
   installHint?: string
 }
 
-/** Kernel RPC rejection; keeps optional machine `code` / `install_hint` alongside `Error.message`. */
 export class KernelRpcError extends Error {
   readonly status: number
   readonly code?: string
@@ -134,7 +132,6 @@ const createWsMembers = (ctx: {
     if (typeof node_id !== 'string' || typeof data !== 'string' || !node_id || !data) {
       return Promise.resolve()
     }
-    // The kernel caps the raw WS text frame at 1 MiB (JSON escaping expands \x1b 6x), so measure the frame.
     const frame = JSON.stringify({ type: 'terminal_input', node_id, data })
     if (frame.length > MAX_WS_INBOUND_CHARS || !ctx.sendFrame(frame)) {
       void ctx.call('terminal.input', { node_id, data }).catch(() => undefined)
@@ -179,9 +176,7 @@ const bindSocket = (socket: WebSocketLike, handlers: WsSocketHandlers) => {
     if (!handlers.isCurrent(socket)) return
     try {
       socket.close()
-    } catch {
-      // onclose drives reconnect.
-    }
+    } catch {}
   }
   socket.onclose = () => {
     if (handlers.isCurrent(socket)) handlers.onClose(socket)
@@ -191,9 +186,7 @@ const bindSocket = (socket: WebSocketLike, handlers: WsSocketHandlers) => {
 const closeSocketQuietly = (socket: WebSocketLike | null) => {
   try {
     socket?.close()
-  } catch {
-    // Ignore close errors during replacement or teardown.
-  }
+  } catch {}
 }
 
 const createWsEventDispatcher = (
@@ -328,10 +321,6 @@ const createWsClient = (deps: WsClientDeps) => {
   }
 }
 
-/**
- * Direct Kernel HTTP RPC + WebSocket client used by the Tauri renderer bridge.
- * Never logs the token or full WS URL.
- */
 export const createKernelTransport = (options: KernelTransportOptions): KernelTransport => {
   const normalizeUrl = (url: string) => url.replace(/\/+$/, '')
   const endpoint: KernelEndpoint = { url: normalizeUrl(options.url), token: options.token }

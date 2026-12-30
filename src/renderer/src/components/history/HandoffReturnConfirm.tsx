@@ -18,7 +18,6 @@ import { CliIcon } from '../icons.tsx'
 
 export interface HandoffReturnRequest {
   node: Pick<AgentNode, 'id' | 'task_id' | 'name'>
-  /** The handoff destination the user saw; the kernel rejects stale or repeated clicks. */
   segmentId: string
   target: HandoffReturnTarget
 }
@@ -44,7 +43,6 @@ export const HandoffReturnConfirm = ({
 }) => {
   const inFlight = useRef<Promise<void> | null>(null)
   const { node, segmentId, target } = request
-  // The confirmation stacks over the panel or history dialog, where Modal skips focus restore.
   const [trigger] = useState(() =>
     document.activeElement instanceof HTMLElement ? document.activeElement : null
   )
@@ -57,7 +55,6 @@ export const HandoffReturnConfirm = ({
     [trigger]
   )
 
-  // Repeated confirms share one request, so the dialog can never close before it settles.
   const confirm = () => {
     inFlight.current ??= api
       .returnHandoff({ task_id: node.task_id, target: node.id, segment_id: segmentId })
@@ -108,7 +105,6 @@ export const HandoffReturnConfirm = ({
   )
 }
 
-/** The return CTA when available, otherwise the localized reason it is blocked. */
 export const HandoffReturnAction = ({
   availability,
   busy,

@@ -70,7 +70,6 @@ describe('llm-settings-store', () => {
       loaded: true,
     })
 
-    // Subsequent ensure is a no-op once loaded.
     await ensureLlmSettingsLoaded()
     expect(harness.api.getLlmConfig).toHaveBeenCalledTimes(1)
 
@@ -104,7 +103,6 @@ describe('llm-settings-store', () => {
     expect(harness.api.getVoiceSettings).toHaveBeenCalledTimes(1)
     expect(getLlmSettingsSnapshot()).toEqual({
       llm: cleared,
-      // Stored intent is preserved while effective state drops to false.
       voice: { polish_enabled: true, polish_active: false, llm_configured: false },
       loaded: true,
     })

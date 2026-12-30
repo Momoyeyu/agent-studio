@@ -179,7 +179,6 @@ const loadHarness = async (input: HarnessInput) => {
         clipboardData: clipboardData
           ? {
               types: clipboardData.types,
-              // Real DataTransfer returns '' for absent types; `plainText` models WebKit HTML->text.
               getData: (kind: string) =>
                 kind === 'text/plain' && clipboardData.plainText !== undefined
                   ? clipboardData.plainText

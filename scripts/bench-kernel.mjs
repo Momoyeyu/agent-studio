@@ -1,55 +1,4 @@
 #!/usr/bin/env node
-/**
- * Agent Studio Kernel Performance Benchmark (v0.6.1 frozen ruler)
- *
- * Run:
- *   node scripts/bench-kernel.mjs --out baseline.json
- *   node scripts/bench-kernel.mjs --baseline baseline.json --out current.json
- *
- * Metric (frozen before Round 1; higher is faster):
- *   For each of the N=12 kernel paths below, take the median wall time (performance.now())
- *   across `--iters` measured iterations after `--warmup` warmup iterations.
- *     speedup_i = baseline_median_i / current_median_i
- *     score     = (1 / N) * sum_i(speedup_i)        [10.0 == 10x average speedup]
- *   A candidate is kept only when score > best_score * (1 + delta), delta = 0.06
- *   (7 identical-baseline passes on build-host had composite score spread 4.02%), and all gates pass.
- *
- * Frozen baseline medians (ms) — build-host arm64, Node v24.15.0, `--warmup 3 --iters 15`,
- * median of 7 passes of commit 3489b7f (workload SHA256 eb23edec1cbe2d991e7ade247bf8b7e690dabd5842f2ce9e0a2c281182754fdf):
- *   db.crud=6.037  service.snapshot=6.568  service.lifecycle=6.903  service.status=10.670
- *   server.control=33.567  pty.output=2.274  pty.screen=30.063  input.writer=2.157
- *   ansi.text=3.835  session.capture=3.224  model.discovery=1.407  handoff.recovery=9.026
- *
- * Covered kernel paths (equal weight 1/12):
- *   1. db.crud            File-backed SQLite WAL CRUD: getNode, listNodes, getNodeByName,
- *                         updateNode, insertMessage, listMessages, getRecoverySettings.
- *   2. service.snapshot   StudioService.snapshot() full hydration over 300 nodes / 12 tasks /
- *                         8 projects / presets in steady state.
- *   3. service.lifecycle  createTask -> recruit x6 -> renameNode -> moveNode x3 -> status ->
- *                         deleteNode(recursive) -> deleteTask (pty.start/stop stubbed; measures
- *                         kernel DB transactions, static model lookup, manifest & workspace IO).
- *   4. service.status     status() + resolveTargets() + peek() on a 75-node task with real
- *                         on-disk terminal logs.
- *   5. server.control     Real loopback HTTP RPCs (master + node bearer tokens) + WS broadcast
- *                         fan-out (terminal + nodes events) to master and scoped node clients.
- *   6. pty.output         PtyManager output pipeline on a live headless terminal: queueHeadlessWrite,
- *                         appendBufferChunk (256KB ring trimming), offsets, queueTerminalEmit,
- *                         queueLogWrite + flushPendingLogs, getHistory / getBufferTail.
- *   7. pty.screen         PtyManager.evaluateScreenStatus (active + quiet) across busy / idle /
- *                         permission / trust TUI viewports, plus getSnapshotAsync (xterm serialize).
- *   8. input.writer       input-writer + shared/terminal: detectInteractivePrompt, isAgentBusyScreen,
- *                         isPromptReady, encodeTerminalKeySteps, stripTerminalInputControls, key seqs.
- *   9. ansi.text          stripAnsi, stripTerminalQueries, renderCarriageReturns,
- *                         summarizeTerminalTail, sliceSafeUtf8Tail, trimRingBuffer on ~160KB ANSI logs.
- *  10. session.capture    startSessionCapture initial snapshot + flushNow probes (stdout scan,
- *                         glob discovery, transcript tail model extraction) for Claude & Codex,
- *                         plus locateSessionTranscripts.
- *  11. model.discovery    detectStaticNodeModel + discoverPresetModels across all 7 built-in CLIs
- *                         against an isolated fixture HOME with real JSON/TOML config files.
- *  12. handoff.recovery   validateHandoffRequest, extractTranscriptDigest (~1.2MB JSONL),
- *                         createHandoffArtifact, buildHandoffPrompt, and RecoveryManager.getStatus()
- *                         + recovery entry updates over 120 entries.
- */
 
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -171,10 +120,6 @@ const median = (values) => {
   const mid = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }
-
-// ---------------------------------------------------------------------------
-// Deterministic fixtures (terminal output, TUI screens, CLI homes, transcripts)
-// ---------------------------------------------------------------------------
 
 const makeAnsiChunk = (index) => {
   const n = String(index).padStart(5, '0')
@@ -356,10 +301,6 @@ writeFileSync(
 )
 const handoffTerminal = Array.from({ length: 350 }, (_, i) => makeAnsiChunk(i)).join('')
 
-// ---------------------------------------------------------------------------
-// Seed SQLite database, service, recovery, control server, and live PTY entry
-// ---------------------------------------------------------------------------
-
 const db = new StudioDb(join(tmpRoot, 'db', 'studio.sqlite'))
 for (let i = 0; i < 5; i += 1) {
   db.upsertPreset({
@@ -423,7 +364,6 @@ for (let t = 0; t < 12; t += 1) {
   tasks.push(task)
   allNodes.push(rootNode)
 
-  // 10 tasks x 15 nodes + 2 tasks x 75 nodes = 300 nodes total.
   const extra = t < 2 ? 74 : 14
   const parents = [rootNode]
   for (let k = 0; k < extra; k += 1) {
@@ -495,7 +435,6 @@ const service = new StudioService(db, servicePty, {
   presets: noop,
 })
 const recovery = new RecoveryManager(db, servicePty, noop)
-// Warm staticModelProbed once so snapshot() measures steady-state hydration.
 service.snapshot()
 
 const masterToken = 'bench-master-token-not-a-secret'
@@ -527,7 +466,6 @@ const rpc = async (method, body, token) => {
   return json.data
 }
 
-// Build a real LiveNode entry backed by @xterm/headless for PtyManager hot paths.
 const liveNode = bigTaskNodes[1]
 const liveNodeCaps = PUBLIC_CLI_CAPABILITIES.claude
 const headless = new HeadlessTerminal({
@@ -667,10 +605,6 @@ const keySeqSamples = [
   '\x1b[12;4R',
   'plain typed text with \x1b[31mcolor\x1b[0m and \u0007 bell\r\n',
 ]
-
-// ---------------------------------------------------------------------------
-// Benchmark definitions
-// ---------------------------------------------------------------------------
 
 const benches = [
   {
@@ -1059,10 +993,6 @@ const benches = [
     },
   },
 ]
-
-// ---------------------------------------------------------------------------
-// Runner
-// ---------------------------------------------------------------------------
 
 const main = async () => {
   const items = {}

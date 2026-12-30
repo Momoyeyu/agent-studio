@@ -230,7 +230,6 @@ pub(super) fn run_stress_baseline(
     let zh = load_fixture_16k(fixture_dir, "zh.wav");
     let en = load_fixture_16k(fixture_dir, "en.wav");
 
-    // M1 real-time baselines on 3151ea05 incremental LiveSpeechGate, immediate Stop (0 extra settle).
     let realtime_m1_runs = vec![
         run_realtime_named_run(
             dyn_engine.clone(),

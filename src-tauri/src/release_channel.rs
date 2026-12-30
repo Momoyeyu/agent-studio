@@ -124,7 +124,6 @@ pub const fn platform_name() -> &'static str {
     }
 }
 
-// Matches Node `os.homedir()` / `app.getPath('home')` on Windows where `USERPROFILE` wins.
 fn os_home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     for key in ["USERPROFILE", "HOME"] {

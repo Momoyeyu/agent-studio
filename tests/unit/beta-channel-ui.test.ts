@@ -94,7 +94,6 @@ describe('beta channel renderer wiring contracts', () => {
     expect(badgeBody).toContain('if (!shouldShowBetaBadge()) return null')
     expect(badgeBody).toContain('tone="warning"')
     expect(badgeBody).toContain('title={BETA_BADGE_TOOLTIP}')
-    // Settings, task navigation, or the first visible Agent column displays the single badge.
     expect(header.match(/<HeaderBetaBadge \/>/g)).toHaveLength(1)
     expect(sections.match(/<HeaderBetaBadge \/>/g)).toHaveLength(2)
     expect(sections).toContain('!sidebarOpen && <HeaderBetaBadge />')

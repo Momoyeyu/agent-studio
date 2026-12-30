@@ -10,11 +10,6 @@ const notify = () => {
   for (const listener of listeners) listener()
 }
 
-/**
- * Holds the last dictation's raw/polished pair in renderer memory only, keyed per node so a revert
- * never crosses composers and never survives a reload. Nothing is stored when polish was skipped,
- * fell back, or returned the raw transcript unchanged.
- */
 export const retainVoicePolishRevert = (nodeId: string, raw: string, polished: string): void => {
   if (!raw || !polished || raw === polished) return
   retained.set(nodeId, { raw, polished })

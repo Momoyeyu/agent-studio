@@ -77,9 +77,7 @@ export interface NodePresetRef {
   id?: string
   preset_id: string
   startup_command: string | null
-  /** Overrides the latest-segment lookup when probing a node's earlier launch (handoff return). */
   segmentBasePresetId?: string | null
-  /** Already-derived fallback brand (e.g. from `predecessorNode`); consulted before the latest segment. */
   resolved_brand?: string | null
 }
 
@@ -90,23 +88,14 @@ const segmentBaseOf = (db: StudioDb, node: NodePresetRef): string | null => {
   return latestResolvableSegmentBrand(db.db, node.id)
 }
 
-/**
- * Resolves the launch preset for an EXISTING node. When the node's stored `preset_id` is gone from
- * `command_presets` (the user deleted an alias), degrades to its base brand — from the latest
- * session segment, a builtin id, or `startup_command` — so the node still launches with its own
- * model/effort/mode/swarm and `session_id`. Recruit/switch keep calling `resolvePreset` so unknown
- * preset names still fail loudly.
- */
 export const resolveNodePreset = (
   db: StudioDb,
   node: NodePresetRef,
   presets?: readonly CommandPreset[]
 ): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
-  // Ad hoc launch requests have no stored identity and may use a name or full command.
   if (!node.id && !node.resolved_brand && node.segmentBasePresetId === undefined) {
     return resolvePreset(db, node.preset_id, presets)
   }
-  // Persisted IDs must never match another CLI's display name or launch string.
   const stored = presets
     ? presets.find((p) => p.id === node.preset_id)
     : db.getPreset(node.preset_id)
@@ -127,7 +116,6 @@ const missingPresetBrand = (db: StudioDb, node: NodePresetRef, presets: readonly
     startupCommand: node.startup_command,
   })
 
-/** Only missing aliases need a segment lookup. Built-ins are immutable. */
 export const degradedNodeBrand = (
   db: StudioDb,
   node: AgentNode,
@@ -147,10 +135,6 @@ export const nodePresetBrand = (
 ): string =>
   degradedNodeBrand(db, node, presets) ?? resolvePresetFallbackBrand(presets, node.preset_id)
 
-/**
- * Labels reach prompts, handoff files, banners, messages and history, so they never embed a raw
- * startup command (it may carry credentials). The command itself stays in the launch path.
- */
 export const resolvePresetMetadata = (
   db: StudioDb,
   presets: CommandPreset[],
@@ -176,14 +160,11 @@ export const resolvePresetMetadata = (
         brand: resolved.capabilities?.brand ?? resolved.preset.id,
         label: resolved.preset.display_name,
       }
-    } catch {
-      // Fallback when preset was removed after node creation.
-    }
+    } catch {}
   }
   return { preset: null, brand: presetId || 'custom', label: presetId || 'custom' }
 }
 
-/** An unchanged preset degrades gracefully; an explicitly requested target preset stays strict. */
 export const nodePresetMetadata = (
   db: StudioDb,
   presets: CommandPreset[],

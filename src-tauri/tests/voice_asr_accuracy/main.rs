@@ -56,20 +56,11 @@ use wav::load_fixture_16k;
 
 const FIXTURE_DIR_ENV: &str = "AGENT_STUDIO_VOICE_FIXTURE_DIR";
 
-// Reference transcripts for the pinned fixtures above (exact SenseVoiceSmall-int8 output, verified
-// deterministic across repeated runs at num_threads=4), pinned so any accuracy regression or model
-// swap fails loudly. Two known upstream quirks are pinned rather than papered over:
-//   - `en.wav`: the model decodes the final word as "code" (the upstream clip script reads "gold").
-//   - `mixed(zh+300ms+en)`: decoding both languages in one 13 s window drifts slightly from the
-//     monolingual passes ("早9点" vs "早上9点", "5 pieces of good" vs "50 pieces of code"), while
-//     still recognizing both languages in a single pass.
-// Clean attenuation by -20 / -25 dB leaves the monolingual transcripts unchanged.
 const ZH_EXPECTED: &str = "开饭时间早上9点至下午5点。";
 const EN_EXPECTED: &str =
     "The tribal chieftain called for the boy and presented him with 50 pieces of code.";
 const MIXED_EXPECTED: &str = "开饭时间早9点至下午5点 the tribal chieftain called for the boy and presented him with 5 pieces of good.";
 
-// Tolerant comparison: fold full-width ASCII forms, drop whitespace + punctuation, lowercase.
 fn normalize_for_compare(text: &str) -> String {
     text.chars()
         .map(|ch| match ch {
@@ -119,7 +110,6 @@ impl Drop for StubModelDir {
     }
 }
 
-// File/buffer-fed capture: pushes prepared PCM into `CaptureBuffer` and opens zero audio devices.
 struct BufferCapture {
     samples: Vec<f32>,
 }
@@ -178,7 +168,6 @@ fn stop_through_manager(samples: Vec<f32>, engine: Arc<dyn VoiceEngine>) -> (Str
     (transcript.text, transcript.elapsed_ms)
 }
 
-// 3 s of 100 ms frames in a 2 quiet (-50 dBFS) : 1 loud (-20 dBFS) pattern: speech-like dynamics.
 fn speech_like_buffer() -> Vec<f32> {
     const FRAME: usize = 1_600;
     (0..30)
@@ -255,7 +244,7 @@ fn load_reference_clips(fixture_dir: &Path) -> Vec<(String, Vec<f32>, &'static s
     let en = load_fixture_16k(fixture_dir, "en.wav");
     let mut mixed = Vec::with_capacity(zh.len() + en.len() + 4_800);
     mixed.extend_from_slice(&zh);
-    mixed.extend_from_slice(&[0.0_f32; 4_800]); // 300 ms pause at 16 kHz
+    mixed.extend_from_slice(&[0.0_f32; 4_800]);
     mixed.extend_from_slice(&en);
 
     let mut clips = vec![
@@ -283,7 +272,6 @@ fn sensevoice_transcribes_reference_and_attenuated_clips_accurately() {
     let Some((config, fixture_dir)) = resolve_harness_env() else {
         return;
     };
-    // One engine instance so the ~300 ms cold model load is paid once, on the first clip.
     let engine = SenseVoiceEngine::default();
     for (name, samples, expected) in load_reference_clips(&fixture_dir) {
         let stats = measure_speech_activity(&samples);
@@ -302,8 +290,6 @@ fn sensevoice_transcribes_reference_and_attenuated_clips_accurately() {
         );
     }
 
-    // Quiet speaker (-25 dB) padded with 2 s of -45 dBFS room tone on both sides: must clear the
-    // gate and still produce a non-empty transcript (exact wording drifts slightly under noise).
     let zh_quiet = attenuate(&load_fixture_16k(&fixture_dir, "zh.wav"), 25.0);
     let mut padded = pink_noise(32_000, -45.0);
     padded.extend_from_slice(&zh_quiet);
@@ -324,7 +310,6 @@ fn sensevoice_returns_empty_for_room_noise_through_voice_manager() {
     if resolve_harness_env().is_none() {
         return;
     }
-    // `VoiceManager::new` resolves `AGENT_STUDIO_VOICE_MODEL_DIR`; one shared engine loads once.
     let engine = Arc::new(SenseVoiceEngine::default());
     let stop_real = |samples: Vec<f32>| -> String {
         let manager = Arc::new(VoiceManager::new(
@@ -341,8 +326,6 @@ fn sensevoice_returns_empty_for_room_noise_through_voice_manager() {
         assert_eq!(text, "", "{name} must leave the composer empty");
     }
 
-    // A 14 s +/-4 dB pink swell clears the speech gate (dynamic_db ~4.1 dB) and SenseVoice decodes
-    // it to "." — the punctuation-only filter must still leave the composer empty.
     let swell = swelling_pink_noise(14 * DEFAULT_SAMPLE_RATE as usize, -35.0, 4.0);
     let stats = measure_speech_activity(&swell);
     print_stats("swell -35dBFS +/-4dB 14s", &swell, &stats);

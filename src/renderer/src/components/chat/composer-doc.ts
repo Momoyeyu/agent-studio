@@ -39,7 +39,6 @@ const isValidTarget = (value: unknown): value is ReferenceTarget => {
   return false
 }
 
-/** Merges adjacent text runs and drops empty ones so segment lists stay canonical. */
 export const normalizeSegments = (segments: readonly ComposerSegment[]): ComposerSegment[] => {
   const out: ComposerSegment[] = []
   for (const segment of segments) {
@@ -55,7 +54,6 @@ export const normalizeSegments = (segments: readonly ComposerSegment[]): Compose
   return out
 }
 
-/** Parses canonical wire text into text + structured chip segments. Plain `@foo` stays text. */
 export const parseComposerWire = (wire: string): ComposerSegment[] => {
   if (!wire) return []
   const tokens = parseReferenceTokens(wire)
@@ -84,7 +82,6 @@ export const encodeClipboardPayload = (segments: readonly ComposerSegment[]): st
     segments: normalizeSegments(segments),
   } satisfies ReferenceClipboardPayload)
 
-/** Strictly validates the private clipboard flavor; anything malformed returns null. */
 export const decodeClipboardPayload = (raw: string): ComposerSegment[] | null => {
   if (!raw) return null
   try {
@@ -110,10 +107,6 @@ export const decodeClipboardPayload = (raw: string): ComposerSegment[] | null =>
 
 export { REFERENCE_CLIPBOARD_MIME }
 
-/**
- * Builds the outgoing `StudioMessage.body`. Node, file, and folder sentinels travel verbatim; image
- * chips collapse to the existing `[图片 N]` + manifest wire format. Unattached image chips are dropped.
- */
 export const serializeDraftForSend = (
   wire: string,
   attachmentIds: readonly string[],
@@ -145,15 +138,8 @@ export const serializeDraftForSend = (
   return body ? `${body}\n\n${manifest}` : manifest
 }
 
-/**
- * Matches `serializeDraftForSend`: a draft holding only an unattached image chip (left behind by
- * removing an attachment or restoring a persisted draft) serializes to `''`, so it must not enable
- * Send.
- */
 export const hasSendableDraft = (wire: string, attachmentCount: number): boolean => {
   if (attachmentCount > 0) return true
-  // Most edits start with sendable text. Only skip leading orphan image
-  // references, using the same matcher as the serializer.
   for (let i = 0; i < wire.length; ) {
     if (/\s/.test(wire[i] ?? '')) {
       i++
@@ -171,8 +157,4 @@ const IMAGE_MANIFEST_TAIL_RE = new RegExp(
   `(?:^|\\n\\n)${MANIFEST_LABEL_PREFIX}\\d+: [^\\n]+(?:\\n${MANIFEST_LABEL_PREFIX}\\d+: [^\\n]+)*\\n?$`
 )
 
-/**
- * Removes the trailing image-path manifest appended by `serializeDraftForSend` so sent bubbles
- * never render internal clipboard paths. Display-only: the wire body sent to agents keeps it.
- */
 export const stripImageManifest = (text: string): string => text.replace(IMAGE_MANIFEST_TAIL_RE, '')

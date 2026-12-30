@@ -1,10 +1,7 @@
 export type BusyDeliveryMode = 'steer' | 'interrupt'
 
 export interface InterruptCapability {
-  // 'steer': paste into the busy composer and submit with `steer_keys`.
-  // 'interrupt': send `stop_keys`, wait for an idle prompt, then paste + Enter.
   busy_delivery: BusyDeliveryMode
-  // One PTY write per entry; OpenCode drops coalesced `\x1b\x1b` as alt+escape.
   stop_keys: string[]
   stop_key_delay_ms?: number
   steer_keys?: string

@@ -13,11 +13,6 @@ export interface UseAutoStartSelectedNodeInput {
   upsertNode: (node: AgentNode) => void
 }
 
-/**
- * Mounted in App (not WorkspaceStage) so opening Settings never resets the per-visit attempt budget,
- * and every entry path (sidebar, search, notifications, task/project switch, cold start) is covered
- * identically in both Chat and Terminal views.
- */
 export const useAutoStartSelectedNode = ({
   ready,
   selectedNodeId,

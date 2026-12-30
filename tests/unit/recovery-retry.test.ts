@@ -16,9 +16,7 @@ afterEach(() => {
   for (const db of dbs.splice(0)) {
     try {
       db.close()
-    } catch {
-      // Already closed.
-    }
+    } catch {}
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -215,7 +213,6 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     expect(db1.getRecoveryEntry(root.id)?.state).toBe('failed')
     expect(driver1.calls.start).toBe(2)
 
-    // Clean shutdown preserves unresolved failed entries; the node was not live at shutdown.
     db1.replaceRecoveryEntries([], { preserveUnresolvedFailed: true })
     db1.close()
 

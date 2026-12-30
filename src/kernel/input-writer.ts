@@ -66,7 +66,6 @@ export interface WaitForPromptOptions {
   timeoutMs?: number
   strictReady?: boolean
   settleMs?: number
-  // Only queued prompt submissions opt in; recovery/wake readiness waits are never preempted.
   preemptible?: boolean
   queuedEpoch?: number
   onBlockerChange?: (reason: string | null) => void
@@ -78,7 +77,6 @@ export interface SubmitPromptNowOptions {
   resolveSubmitKey?: (
     screen: ReturnType<NodeInputWriter['screenState']>
   ) => string | Promise<string>
-  // Check for interactive dialogs before paste and before the submit key without the verify sleep.
   guardBlocker?: boolean
   beforePaste?: (screen: ReturnType<NodeInputWriter['screenState']>) => string | null
   beforeSubmit?: (screen: ReturnType<NodeInputWriter['screenState']>) => string | null
@@ -86,7 +84,6 @@ export interface SubmitPromptNowOptions {
 
 export interface SubmitPromptNowResult {
   blockedBy: string | null
-  // True once prompt bytes were written to the PTY, so callers must not blindly re-paste.
   pasted?: boolean
   submitted?: boolean
 }
@@ -126,7 +123,6 @@ export class NodeInputWriter {
     return this.queuedWork > 0
   }
 
-  // Lets an urgent interrupt jump ahead of a queued ordinary send that is polling waitForPrompt().
   preemptWaits(): void {
     this.waitEpoch += 1
   }
@@ -139,8 +135,6 @@ export class NodeInputWriter {
     return this.userInputSeq
   }
 
-  // True when human keystrokes arrived during the last submitPromptNow() (buffered across
-  // paste -> Enter or typed during verifySubmit), so markSubmitted() must keep their draft state.
   consumeUserTypedInLastSubmit(): boolean {
     const typed = this.userTypedInLastSubmit
     this.userTypedInLastSubmit = false
@@ -295,8 +289,6 @@ export class NodeInputWriter {
         return
       }
 
-      // Only fall back early on unknown/custom CLIs without a known prompt_ready rule,
-      // and NEVER while an interactive trust/login/migration blocker or busy spinner is visible.
       if (!hasExplicitPromptRule && !blocker && elapsed >= softFallbackMs) {
         if (!busy && hasContent) {
           throwIfPreempted()
@@ -321,7 +313,6 @@ export class NodeInputWriter {
   screenState(submitting = false) {
     const { text, preRendered } = this.readRendered()
     const state = analyzeInputScreen(text, this.capabilities, preRendered)
-    // The fallback covers both paste and Enter, without blocking an explicit Esc interrupt.
     const fallback = submitting ? state.modalBlocker : null
     const blocker = state.prompt?.label ?? (state.localMenu ? LOCAL_MENU : fallback)
     return {
@@ -428,7 +419,6 @@ export class NodeInputWriter {
     const payload = bracketed ? clean : clean.replace(/(?:\r\n?|\n)+/g, '  ')
     const baseline = this.target.getOutputLength()
 
-    // Buffer human keys until the paste either submits or stops at a blocker.
     this.submitDepth += 1
     let beforeEnterLen: number
     let pasted = false
@@ -537,11 +527,8 @@ export class NodeInputWriter {
       if (!this.target.isAlive()) return 'not_running'
       let state = await this.settledScreenState()
       if (!this.target.isAlive()) return 'not_running'
-      // Never inject Esc into trust/permission/question dialogs (it can deny or exit the CLI).
       if (state.blocker) return 'blocked'
       if (!hasTurnToInterrupt(state) && options.assumeBusy?.()) {
-        // A fast turn may have finished before its busy frame painted; wait briefly for busy
-        // evidence so an already-idle prompt never receives Esc (or OpenCode's double Esc).
         const deadline = Date.now() + IDLE_FAST_TURN_GRACE_MS
         while (this.target.isAlive() && !hasTurnToInterrupt(state) && Date.now() < deadline) {
           await sleep(40)
@@ -549,9 +536,6 @@ export class NodeInputWriter {
           if (state.blocker) return 'blocked'
         }
       }
-      // An open `/` or `@` autocomplete suppresses `ready` while the CLI sits idle at its composer;
-      // sending Esc there would only dismiss the popup and misreport `interrupted`. A running turn
-      // may just be in a busy-detection gap (spinner redraw or scrolled off), so still Esc it.
       const idleAtComposer =
         state.ready || (options.hasRunningTurn?.() !== true && state.promptRegion)
       if (!hasTurnToInterrupt(state) && idleAtComposer) return 'already_idle'

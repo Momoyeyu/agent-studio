@@ -27,7 +27,6 @@ installNativeE2eHooks()
 
 const TEST_TIMEOUT_MS = 120_000
 
-/** Every file under the roots with its content hash, size and mtime (a rewrite counts too). */
 const snapshotFiles = (roots: string[]): Map<string, string> => {
   const files = new Map<string, string>()
   const walk = (dir: string) => {
@@ -50,7 +49,6 @@ const changedPaths = (before: Map<string, string>, after: Map<string, string>) =
     .filter((path) => before.get(path) !== after.get(path))
     .sort()
 
-/** Starts the next launch of a node through an RPC and returns its argv and env. */
 const relaunch = async (
   kernel: Kernel,
   sandbox: Sandbox,
@@ -62,7 +60,6 @@ const relaunch = async (
   return nextLaunch(kernel, sandbox, nodeId, count)
 }
 
-// The wrapper is a POSIX shell script; Windows covers the same paths through tests/unit.
 describe.skipIf(process.platform === 'win32')(
   'native launch options over time on real PTYs',
   () => {
@@ -85,7 +82,6 @@ describe.skipIf(process.platform === 'win32')(
         expect(kernel.db.getNode(kimi)).toMatchObject({ effort: null, swarm: true })
         const start = (target: string) => () =>
           rpc(kernel, 'node.start', { task_id: team.task.id, target })
-        // The explicit model and effort both apply to every launch, fresh or resumed.
         expect((await relaunch(kernel, sandbox, root, start(root))).argv).toEqual([
           '--model',
           'opus-x',
@@ -96,7 +92,6 @@ describe.skipIf(process.platform === 'win32')(
         ])
         expect((await relaunch(kernel, sandbox, kimi, start(kimi))).env.KIMI_CODE_SWARM).toBe('1')
 
-        // A handoff to another CLI starts from that CLI's options...
         let handoff: HandoffNodeResult | undefined
         const successor = await relaunch(kernel, sandbox, root, async () => {
           handoff = await rpc<HandoffNodeResult>(kernel, 'node.handoff', {
@@ -116,7 +111,6 @@ describe.skipIf(process.platform === 'win32')(
         await waitFor(() => linesOf(sandbox, root).length > 0, 'handoff prompt delivery')
         await waitIdle(kernel, root, 'successor')
 
-        // ...and the one-step return brings the predecessor's session and options back.
         let returned: HandoffReturnResult | undefined
         const predecessor = await relaunch(kernel, sandbox, root, async () => {
           returned = await rpc<HandoffReturnResult>(kernel, 'node.returnHandoff', {
@@ -155,10 +149,8 @@ describe.skipIf(process.platform === 'win32')(
         const sandbox = createSandbox()
         const kernel = await bootKernel(sandbox)
         const homes = [sandbox.home, sandbox.claudeDir, sandbox.codexDir, sandbox.kimiDir]
-        // Studio's skill sync for the presets already ran at boot; only later writes count.
         const presetsBefore = JSON.stringify(kernel.db.listPresets())
         const filesBefore = snapshotFiles(homes)
-        // Session records are the CLIs' own writes (the fixture's), never Studio's.
         const isCliRecord = (path: string) =>
           path.startsWith(`${join(sandbox.claudeDir, 'projects')}${sep}`) ||
           path.startsWith(`${join(sandbox.codexDir, 'sessions')}${sep}`)
@@ -208,7 +200,6 @@ describe.skipIf(process.platform === 'win32')(
         expect(JSON.stringify(kernel.db.listPresets())).toBe(presetsBefore)
         const changed = changedPaths(filesBefore, snapshotFiles(homes))
         expect(changed.filter((path) => !isCliRecord(path))).toEqual([])
-        // The exclusion is not vacuous: the CLIs did write their own session records meanwhile.
         expect(changed.filter(isCliRecord).length).toBeGreaterThan(0)
       },
       TEST_TIMEOUT_MS
@@ -226,7 +217,6 @@ describe.skipIf(process.platform === 'win32')(
         const workerSession = await boundSession(kernel, sandbox, worker)
         const codexSession = await boundSession(kernel, sandbox, codex)
 
-        // Real `studio command` from root: a confirmed Claude switch becomes launch authority.
         const sent = await runStudio(kernel, team.rootId, [
           'command',
           '--allow-persistent',
@@ -242,7 +232,6 @@ describe.skipIf(process.platform === 'win32')(
           detected_model_source: 'session',
         })
 
-        // A rejected Codex switch leaves follow-CLI-default (`null`) untouched.
         await waitIdle(kernel, codex)
         expect(await team.command(codex, '/model gpt-missing')).toMatchObject({
           status: 'rejected',
@@ -254,7 +243,6 @@ describe.skipIf(process.platform === 'win32')(
           'rejected /model write-back'
         )
 
-        // The header `/model` action confirms through Codex's switch notice.
         await rpc(kernel, 'node.sendModelCommand', {
           task_id: team.task.id,
           node_id: codex,
@@ -262,7 +250,6 @@ describe.skipIf(process.platform === 'win32')(
         })
         await waitFor(() => kernel.db.getNode(codex)?.model === 'gpt-fake-2', 'codex write-back')
 
-        // Warm restart and cold kernel recovery both launch with the persisted model.
         const warm = await relaunch(kernel, sandbox, worker, () =>
           rpc(kernel, 'node.restart', { task_id: team.task.id, target: worker })
         )

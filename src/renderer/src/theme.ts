@@ -25,9 +25,7 @@ export const useTheme = () => {
     applyTheme(theme)
     try {
       window.localStorage.setItem(STORAGE_KEY, theme)
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
+    } catch {}
     if (IS_WINDOWS) void api.syncTheme(theme).catch(() => undefined)
   }, [theme])
 

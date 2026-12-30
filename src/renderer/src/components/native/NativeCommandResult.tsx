@@ -34,7 +34,6 @@ const STATUS_COLOR: Record<NativeCommandStatus, string> = {
   blocked: 'text-muted',
 }
 
-/** What the kernel observed after a command: status, reason, bounded CLI lines, side effects. */
 export const NativeCommandResultCard = ({
   result,
   brand,

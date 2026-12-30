@@ -14,8 +14,6 @@ interface MessageExcerpt {
   created_at: number
 }
 
-// Fetch the opening assignment and newest changes separately. Reports can otherwise
-// displace every request from the ordinary inbox window. Reading here never marks mail read.
 const readMessages = (db: StudioDb, node: AgentNode): MessageExcerpt[] => {
   const read = (filter: string, order: 'ASC' | 'DESC', limit: number) =>
     db

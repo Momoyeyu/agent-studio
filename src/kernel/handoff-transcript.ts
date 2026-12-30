@@ -163,8 +163,6 @@ const readRange = (fd: number, offset: number, length: number): Buffer => {
   return chunk.subarray(0, readSync(fd, chunk, 0, length, offset))
 }
 
-// A suffix of a Gemini document isn't valid JSON. Walk backwards from the array end,
-// skipping quoted braces, to recover complete public messages within the tail budget.
 const trailingMessages = (tail: string): unknown[] => {
   const messages: unknown[] = []
   let depth = 0
@@ -242,9 +240,7 @@ const readNative = (file: string, { brand, sessionId }: DigestInput) => {
         if (!line.trim()) continue
         try {
           items.push(...parseLine(brand, parser, line))
-        } catch {
-          // An incomplete record must not discard other valid turns in the same window.
-        }
+        } catch {}
       }
     }
     return { items, sampled }
@@ -301,9 +297,7 @@ export const extractTranscriptDigest = (input: DigestInput): TranscriptDigest =>
       sampled ||= result.sampled
       turns.unshift(...visible)
       if (!split) break
-    } catch {
-      // A missing, locked or malformed candidate can have a readable companion.
-    }
+    } catch {}
   }
   return retain(turns, input, sourceFile, sampled)
 }

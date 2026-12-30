@@ -31,8 +31,6 @@ export interface CaptureSetup {
   seenOpenCodeIds: Set<string>
 }
 
-// Snapshot pre-existing session files and indexes synchronously BEFORE the child writes anything,
-// so probes only accept sessions created or updated after startup.
 export const prepareSessionCapture = (input: SessionCaptureInput): CaptureSetup => {
   const { spec, cwd } = input
   const brand = input.brand ?? resolveBrandForPreset(input.preset)
@@ -114,9 +112,6 @@ export class SessionBindingState {
 
   private locateInitialBoundFile() {
     const { brand, seenFiles } = this.setup
-    // Standard rollout filenames already carry the session UUID; only read file headers
-    // when no filename matches (e.g. wrapper/custom names). Prefer the newest rollout
-    // when a logical thread spans multiple physical files (e.g. Codex rollouts).
     let bestFile: string | null = null
     let bestMtime = -1
     for (const [file, seenMtime] of seenFiles) {

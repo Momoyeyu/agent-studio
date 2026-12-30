@@ -79,7 +79,6 @@ const createStdoutScanner = (
   return (): string | null => {
     const totalLength = input.getOutputLength?.()
     if (totalLength !== undefined && totalLength <= scannedOffset) return null
-    // Overlap 512 raw chars (>= 128 stripped chars in typical TUI output) across probes.
     const raw = readCaptureOutput(input, Math.max(0, scannedOffset - 512), totalLength)
     if (totalLength !== undefined) scannedOffset = totalLength
     const slice = stripAnsi(raw)
@@ -93,7 +92,6 @@ const createStdoutScanner = (
       if (!latest) continue
       if (hooks.shouldDeferNewSession) {
         const bound = isBound()
-        // Terminal text is untrusted (a `cat` or echoed log can contain another cwd's resume hint).
         if (!bound || CWD_VERIFIED_STDOUT_BRANDS.has(brand)) {
           const verified = findSessionTranscripts({
             brand,
@@ -125,8 +123,6 @@ const createCoalescedProbe = (
   signal: AbortSignal,
   pass: (fresh: boolean) => string | null
 ) => {
-  // Same-cwd peers wake each other via flushNow() during lineage checks and onCapture; coalesce
-  // re-entrant flushes into one follow-up pass instead of recursing across N sibling nodes.
   let probing = false
   let pendingFresh = false
   return (fresh = false): string | null => {

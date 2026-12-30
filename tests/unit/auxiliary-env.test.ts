@@ -11,7 +11,6 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-// An agent PTY's launch environment: Studio control variables plus host session markers.
 const agentEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   PATH: process.env.PATH ?? '/usr/bin:/bin',
   HOME: '/home/example',
@@ -38,7 +37,6 @@ const PRESENCE_KEYS = [
   'CODEX_HOME',
 ]
 
-// Redacted view: whether each variable reached the process, never its value.
 const presence = (env: NodeJS.ProcessEnv) =>
   Object.fromEntries(PRESENCE_KEYS.map((key) => [key, Boolean(env[key])]))
 
@@ -88,8 +86,6 @@ describe('auxiliary probe environment', () => {
         `#!/bin/sh\n{\n${checks}\n} > '${report}'\necho 'Usage: codex [--no-daemon]'\n`
       )
       chmodSync(fixture, 0o755)
-      // A newly written executable can take several seconds to start on a busy
-      // host. This fixture checks the inherited environment, not probe latency.
       const probe = new CodexNoDaemonProbe({ timeoutMs: 10_000 })
       expect(await probe.supportsNoDaemon(fixture, agentEnv())).toBe(true)
       const seen = Object.fromEntries(

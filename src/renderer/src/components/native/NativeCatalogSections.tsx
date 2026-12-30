@@ -98,7 +98,6 @@ const ModelLevels = ({ models }: { models: NonNullable<NativeCatalog['models']> 
   )
 }
 
-/** Current launch settings, each control's exact syntax, known values and where they came from. */
 export const NativeLaunchSummary = ({ catalog }: { catalog: NativeCatalog }) => (
   <section aria-label="启动参数" className="space-y-2">
     <SectionTitle>启动参数</SectionTitle>
@@ -184,7 +183,6 @@ const UnavailableNotes = ({ catalog, observed }: { catalog: NativeCatalog; obser
   )
 }
 
-/** Known commands with origin and persistence, plus the explicit live observation. */
 export const NativeCommandList = ({
   catalog,
   brand,

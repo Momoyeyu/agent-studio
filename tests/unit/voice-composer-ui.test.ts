@@ -239,7 +239,6 @@ const createRange = (container: FakeNode, offset: number) => {
   return range
 }
 
-// Minimal contentEditable host: [Text('hello '), Chip(@Router), Text(' world')].
 const createComposerHost = () => {
   const before = makeText('hello ')
   const chip = makeElement(['data-as-ref'], [makeText('@Router')])
@@ -319,13 +318,14 @@ const createComposerHost = () => {
       )
     },
     setVoicePartial: vi.fn(),
-    commitVoicePartial: (text, targetRange) => {
+    commitVoicePartial: (text, targetRange, raw) => {
       insertTextAtSavedCaret(
         host as unknown as HTMLElement,
         text,
         targetRange,
         insertSegments as never
       )
+      if (raw) retainVoicePolishRevert('n-1', raw, text)
     },
     clearVoicePartial: vi.fn(),
     hasVoicePartial: vi.fn(() => false),
@@ -334,7 +334,6 @@ const createComposerHost = () => {
   return { host, before, chip, after, selection, handle }
 }
 
-// Drains the host IPC hop plus the real `ensureLlmSettingsLoaded()` chain inside `runVoicePolish`.
 const flush = async () => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve()
 }
@@ -459,7 +458,6 @@ describe('composer voice input UX', () => {
   })
 
   it('records, shows m:ss timer, and inserts the transcript at the saved caret without clobbering text or @ chips', async () => {
-    // Caret sits inside the trailing text node at offset 2: ' w|orld' (NOT at the end).
     composer.selection.addRange(createRange(composer.after, 2))
     expect(render()).toContain('data-voice-state="idle"')
 
@@ -471,7 +469,6 @@ describe('composer voice input UX', () => {
     expect(recordingHtml).toContain('取消录音')
     expect(recordingHtml).toContain('aria-label="停止录音（⌘⇧M）"')
 
-    // Neither the mic toggle nor Cancel may steal focus (and the caret) out of the contentEditable.
     for (const id of ['composer-voice-action', 'composer-voice-cancel']) {
       const preventDefault = vi.fn()
       harness.mouseDowns.get(id)?.({ preventDefault })
@@ -489,7 +486,6 @@ describe('composer voice input UX', () => {
     })
     expect(render()).toContain('0:07')
 
-    // Clicking the mic button blurs the composer, dropping the live selection.
     composer.selection.removeAllRanges()
     harness.clicks.get('composer-voice-action')?.()
     expect(render()).toContain('data-voice-state="transcribing"')
@@ -511,7 +507,6 @@ describe('composer voice input UX', () => {
     render()
     harness.clicks.get('composer-voice-action')?.()
     await flush()
-    // Simulate a DOM rebuild (draft restore / node switch) replacing and detaching every child.
     for (const child of composer.host.childNodes) child.parentNode = null
     const rebuilt = makeText('rebuilt')
     rebuilt.parentNode = composer.host
@@ -576,7 +571,6 @@ describe('composer voice input UX', () => {
     expect(setPartial.mock.calls[0]?.[0]).toBe('实时')
     expect(render()).toContain('data-voice-state="recording"')
 
-    // Duplicate identical partial on the next tick does not re-trigger DOM work.
     voice.emit({
       sessionId: 'vs-1',
       status: 'recording',
@@ -589,7 +583,6 @@ describe('composer voice input UX', () => {
     expect(setPartial).toHaveBeenCalledTimes(1)
 
     harness.clicks.get('composer-voice-action')?.()
-    // Span stays on screen during the final decode instead of blanking the composer.
     expect(render()).toContain('data-voice-state="transcribing"')
     expect(setPartial).toHaveBeenCalledTimes(1)
     await flush()
@@ -608,8 +601,6 @@ describe('composer voice input UX', () => {
     expect(harness.keydownListeners.size).toBe(0)
   })
 
-  // `use-voice-input.ts` only passes `polish` once Dev-Lead wires the bridge, so stub the hook to
-  // render the `'polishing'` / `'transcribing'` phases directly.
   const renderStubbedPhase = async (phase: 'polishing' | 'transcribing') => {
     const skipPolish = vi.fn()
     vi.resetModules()
@@ -625,7 +616,6 @@ describe('composer voice input UX', () => {
       }),
     }))
     try {
-      // Non-literal specifier: `tsconfig.node.json` has no `--jsx`, so TS must not resolve `.tsx`.
       const specifier = '../../src/renderer/src/components/chat/ComposerVoiceAction.tsx'
       const { ComposerVoiceAction: StubbedAction } = (await import(specifier)) as {
         ComposerVoiceAction: typeof ComposerVoiceAction
@@ -651,7 +641,6 @@ describe('composer voice input UX', () => {
     expect(html).not.toContain('motion-safe:animate-spin')
     expect(harness.clicks.has('composer-voice-action')).toBe(false)
 
-    // The skip control is an icon button, so it stays usable below the 345px status-text cutoff.
     expect(html).toContain('data-testid="composer-voice-skip-polish"')
     expect(html).toContain('aria-label="跳过润色"')
     const preventDefault = vi.fn()
@@ -697,7 +686,6 @@ describe('composer voice input UX', () => {
       expect(html).toContain('data-testid="composer-voice-revert"')
       expect(html).toContain('aria-label="恢复原文"')
       expect(html).toContain('title="恢复原文"')
-      // A native `<button type="button">` keeps Tab focus and Enter/Space activation intact.
       expect(html).toMatch(/<button[^>]*type="button"[^>]*data-testid="composer-voice-revert"/)
 
       const preventDefault = vi.fn()
@@ -711,9 +699,11 @@ describe('composer voice input UX', () => {
       expect(render()).not.toContain('composer-voice-revert')
     })
 
-    it('hides once the user edits the polished text out of the draft', () => {
-      setChatDraft('n-1', '已经改成别的内容')
+    it('hides immediately when the editor invalidates the insertion, even if the same text remains', () => {
+      setChatDraft('n-1', POLISHED)
       retainVoicePolishRevert('n-1', RAW, POLISHED)
+      expect(render()).toContain('composer-voice-revert')
+      clearVoicePolishRevert('n-1')
       expect(render()).not.toContain('composer-voice-revert')
     })
 
@@ -736,7 +726,6 @@ describe('composer voice input UX', () => {
       expect(render()).toContain('data-voice-state="recording"')
       expect(render()).not.toContain('composer-voice-revert')
 
-      // A new dictation clears retention on start; re-retain to isolate the phase gate.
       retainVoicePolishRevert('n-1', RAW, POLISHED)
       expect((await renderStubbedPhase('transcribing')).html).not.toContain('composer-voice-revert')
       expect((await renderStubbedPhase('polishing')).html).not.toContain('composer-voice-revert')

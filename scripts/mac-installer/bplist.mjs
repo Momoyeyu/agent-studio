@@ -1,19 +1,14 @@
-// Minimal binary property list (`bplist00`) codec used for Finder `.DS_Store` view options.
-// Pure Node with zero dependencies so packaging stays deterministic and unit-testable.
-
 const HEADER = Buffer.from('bplist00', 'ascii')
 const TRAILER_SIZE = 32
 
 const INT_TAG = Symbol('plistInt')
 const REAL_TAG = Symbol('plistReal')
 
-/** Explicit integer wrapper: JS `1` and `1.0` are indistinguishable, but Finder cares. */
 export const plistInt = (value) => {
   if (!Number.isSafeInteger(value)) throw new Error(`plistInt requires a safe integer: ${value}`)
   return { [INT_TAG]: value }
 }
 
-/** Explicit 64-bit float wrapper for Finder keys typed as `<real>`. */
 export const plistReal = (value) => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new Error(`plistReal requires a finite number: ${value}`)
@@ -90,7 +85,6 @@ const writeRefs = (refs, width) => {
   return buf
 }
 
-/** Flattens a JS value tree into a post-order object table (children before parents). */
 const flatten = (value, table) => {
   if (value === null || value === undefined) {
     table.push({ kind: 'null' })
@@ -215,7 +209,6 @@ const readCount = (buf, lowNibble, offset) => {
   return { count: value, next }
 }
 
-/** Decodes a `bplist00` buffer back into plain JS values (used by tests and verification). */
 export const decodeBinaryPlist = (buf) => {
   if (!buf.subarray(0, 8).equals(HEADER)) throw new Error('Not a bplist00 buffer')
   const trailer = buf.subarray(buf.length - TRAILER_SIZE)

@@ -15,8 +15,6 @@ import {
 
 const EMPTY_BUFFER = Buffer.alloc(0)
 
-// Large records often contain a short public answer alongside a large image.
-// Only extract message text, never the raw payload or hidden model fields.
 const oversizedMessage = (line: string): ParsedChatItem[] => {
   const record = safeJsonParse(line)
   if (!record || record.isApiErrorMessage) return extractOversizedLineHint(line)
@@ -68,9 +66,7 @@ export const parseChunkLines = (buffer: Buffer, parser: ChatBrandParser): Parsed
     try {
       const isOversized = Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES
       out.push(...(isOversized ? oversizedMessage(line) : parser.parseLine(line)))
-    } catch {
-      // Skip a single unparseable line without dropping the rest of the window.
-    }
+    } catch {}
   }
   return out
 }
@@ -86,8 +82,6 @@ export class JsonlLineBuffer {
     this.droppingPartial = unaligned
   }
 
-  // The history reader already materialized a valid final JSON record, even without a newline.
-  // Keep only unfinished bytes so the first append can complete that record without a duplicate.
   seed(buffer: Buffer, reachedStart: boolean): void {
     const lastNewline = buffer.lastIndexOf(10)
     if (lastNewline === -1 && !reachedStart) {
@@ -103,8 +97,6 @@ export class JsonlLineBuffer {
     }
   }
 
-  // Some CLIs end a turn with a complete JSON object but no newline. Wait
-  // for a quiet poll so an in-flight split write still follows normal framing.
   flushComplete(): ParsedChatItem[] {
     if (!this.partial.length || !safeJsonParse(this.partial.toString('utf8'))) return []
     const complete = this.partial

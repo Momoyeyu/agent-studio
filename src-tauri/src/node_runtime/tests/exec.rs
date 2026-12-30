@@ -26,7 +26,6 @@ impl TempDir {
         fs::write(&path, source).expect("write script");
         fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod");
         if mode & 0o111 != 0 {
-            // Absorb macOS first-exec assessment of new scripts so probe timings stay deterministic.
             let _ = Command::new(&path).arg("__warm__").status();
         }
         path

@@ -1,6 +1,3 @@
-// Minimal RIFF/WAVE reader + 16 kHz loader for the ASR harness. No WAV crate is in `Cargo.lock`
-// and all gates run `--locked`, so parsing lives here with zero dependency changes.
-
 use std::path::Path;
 
 use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
@@ -11,8 +8,6 @@ struct WavClip {
     samples: Vec<f32>,
 }
 
-// Walks RIFF chunks so extra `LIST`/`fact` metadata is skipped; accepts PCM16 and float32 and
-// downmixes multi-channel audio to mono by frame mean.
 fn parse_wav(bytes: &[u8]) -> Result<WavClip, String> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("not a RIFF/WAVE file".to_string());
@@ -40,7 +35,7 @@ fn parse_wav(bytes: &[u8]) -> Result<WavClip, String> {
             b"data" => data = Some(&bytes[start..end]),
             _ => {}
         }
-        offset = end + (size % 2); // RIFF chunks are word-aligned
+        offset = end + (size % 2);
     }
     let (tag, channels, sample_rate, bits) =
         format.ok_or_else(|| "missing fmt chunk".to_string())?;
@@ -86,7 +81,6 @@ fn read_le<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], String> {
     Ok(out)
 }
 
-// Same resampling path as `voice/capture.rs`: 16 kHz clips pass through untouched.
 pub(super) fn load_fixture_16k(dir: &Path, name: &str) -> Vec<f32> {
     let path = dir.join(name);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -141,7 +135,6 @@ mod tests {
 
     #[test]
     fn wav_parser_decodes_pcm16_float32_and_downmixes_to_mono() {
-        // Stereo PCM16: frames (32767, -32768) -> ~0.0 and (16384, 16384) -> 0.5.
         let mut pcm_data = Vec::new();
         for sample in [32767_i16, -32768, 16384, 16384] {
             pcm_data.extend_from_slice(&sample.to_le_bytes());
@@ -153,7 +146,6 @@ mod tests {
         assert!(clip.samples[0].abs() < 1e-4);
         assert!((clip.samples[1] - 0.5).abs() < 1e-4);
 
-        // Mono float32 with an odd-sized metadata chunk (word-aligned) before `data`.
         let f32_wav = build_wav(
             3,
             1,
@@ -167,7 +159,7 @@ mod tests {
         assert_eq!(clip.samples, vec![0.25]);
 
         assert!(parse_wav(b"not a wav").is_err());
-        let a_law = build_wav(6, 1, 16_000, 16, &[], &pcm_data); // unsupported format tag
+        let a_law = build_wav(6, 1, 16_000, 16, &[], &pcm_data);
         assert!(parse_wav(&a_law).is_err());
     }
 }

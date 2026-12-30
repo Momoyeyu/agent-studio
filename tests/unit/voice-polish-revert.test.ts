@@ -132,7 +132,6 @@ const polishedResult = (text: string, polished = true): VoicePolishResult => ({
   elapsed_ms: 40,
 })
 
-/** Mounts `useVoicePartialHandle` against the fake composer DOM so revert runs its real DOM replacement. */
 const mountRevertComposer = (
   nodeId: string,
   segments: ComposerSegment[],
@@ -189,6 +188,12 @@ const mountRevertComposer = (
     composingRef,
     render,
     handlers,
+    commitAt: (index: number, offset: number) => {
+      const range = doc.createRange()
+      range.setStart(host.childNodes[index]!, offset)
+      range.collapse(true)
+      render().commitVoicePartial(POLISHED, range as unknown as Range, RAW)
+    },
     onReplaced,
     onUserRemove,
     setNodeId: (next: string) => {
@@ -212,6 +217,7 @@ const mountPolishController = (
     capReached: options.capReached ?? false,
   })
   const inserted: string[] = []
+  const composer = mountRevertComposer(nodeId, [])
   const polish = vi.fn(async () => {
     if (polishResult instanceof Error) throw polishResult
     return polishResult
@@ -220,7 +226,10 @@ const mountPolishController = (
     bridge,
     isDisabled: () => false,
     captureCaret: () => null,
-    insertTranscript: (text) => inserted.push(text),
+    insertTranscript: (text, caret, raw) => {
+      inserted.push(text)
+      composer.render().commitVoicePartial(text, caret, raw)
+    },
     setPartialText: vi.fn(),
     toast: mocks.toast,
     polish: {
@@ -229,10 +238,7 @@ const mountPolishController = (
       cancelPolish: vi.fn(async () => undefined),
       createRequestId: () => 'req-1',
     },
-    revert: {
-      retain: (raw, polished) => retainVoicePolishRevert(nodeId, raw, polished),
-      clear: () => clearVoicePolishRevert(nodeId),
-    },
+    clearRevert: () => clearVoicePolishRevert(nodeId),
   })
   controller.mount()
   const dictate = async () => {
@@ -340,10 +346,11 @@ describe('voice polish revert retention', () => {
 describe('in-place polished → raw swap', () => {
   it('restores exact raw text while preserving surrounding text and @ chips', () => {
     const c = mountRevertComposer('n-1', [
-      { type: 'text', text: `前缀 ${POLISHED} ` },
+      { type: 'text', text: '前缀  ' },
       { type: 'ref', target: FILE_REF },
       { type: 'text', text: ' 后缀' },
     ])
+    c.commitAt(0, 3)
     expect(c.render().revertVoicePolish).toBeTypeOf('function')
     c.render().revertVoicePolish(POLISHED, RAW)
     expect(c.segments()).toEqual([
@@ -356,11 +363,8 @@ describe('in-place polished → raw swap', () => {
   })
 
   it('maps around chip cushions inside the text node', () => {
-    const c = mountRevertComposer('n-1', [
-      { type: 'ref', target: FILE_REF },
-      { type: 'text', text: POLISHED },
-    ])
-    // `syncChipCushions` leaves a leading zero-width cushion in the adjacent text node.
+    const c = mountRevertComposer('n-1', [{ type: 'ref', target: FILE_REF }])
+    c.render().commitVoicePartial(POLISHED, null, RAW)
     expect(c.wire()).toBe(
       serializeComposerSegments([
         { type: 'ref', target: FILE_REF },
@@ -383,6 +387,37 @@ describe('in-place polished → raw swap', () => {
     expect(c.wire()).toBe('我们明天开个会')
   })
 
+  it('reverts only the middle dictation when identical text surrounds it', () => {
+    const c = mountRevertComposer('n-1', [{ type: 'text', text: POLISHED.repeat(2) }])
+    c.commitAt(0, POLISHED.length)
+    expect(c.wire()).toBe(POLISHED.repeat(3))
+    c.render().revertVoicePolish(POLISHED, RAW)
+    expect(c.wire()).toBe(`${POLISHED}${RAW}${POLISHED}`)
+  })
+
+  it('releases the original when an edit removes the insertion, even with a duplicate left', () => {
+    const c = mountRevertComposer('n-1', [{ type: 'text', text: POLISHED }])
+    c.render().commitVoicePartial(POLISHED, null, RAW)
+    expect(getVoicePolishRevert('n-1')).not.toBeNull()
+    c.host.childNodes.at(-1)?.remove()
+    c.render().detectExternalRemoval(c.asHost)
+    expect(getVoicePolishRevert('n-1')).toBeNull()
+    c.render().revertVoicePolish(POLISHED, RAW)
+    expect(c.wire()).toBe(POLISHED)
+  })
+
+  it('offers revert only after an IME-deferred dictation actually lands', () => {
+    const c = mountRevertComposer('n-1', [])
+    c.composingRef.current = true
+    c.render().commitVoicePartial(POLISHED, null, RAW)
+    c.render().clearVoicePartial()
+    expect(getVoicePolishRevert('n-1')).toBeNull()
+    c.handlers().onCompositionEnd({} as never)
+    expect(getVoicePolishRevert('n-1')).toEqual({ raw: RAW, polished: POLISHED })
+    c.render().revertVoicePolish(POLISHED, RAW)
+    expect(c.wire()).toBe(RAW)
+  })
+
   it('never rewrites a live provisional voice span that happens to hold the same text', () => {
     const c = mountRevertComposer('n-1', [{ type: 'text', text: '别的草稿' }])
     const span = c.doc.createElement('span')
@@ -397,7 +432,8 @@ describe('in-place polished → raw swap', () => {
 
 describe('revert respects IME deferral and D1 span-removal detection', () => {
   it('defers a revert during IME composition and applies it after syncFromDom on compositionend', () => {
-    const c = mountRevertComposer('n-1', [{ type: 'text', text: `前${POLISHED}后` }])
+    const c = mountRevertComposer('n-1', [{ type: 'text', text: '前后' }])
+    c.commitAt(0, 1)
     c.composingRef.current = true
     c.render().revertVoicePolish(POLISHED, RAW)
     expect(c.onReplaced).not.toHaveBeenCalled()
@@ -412,14 +448,16 @@ describe('revert respects IME deferral and D1 span-removal detection', () => {
   })
 
   it('flushes a deferred revert on blur and drops it on node switch', () => {
-    const blurred = mountRevertComposer('n-1', [{ type: 'text', text: POLISHED }])
+    const blurred = mountRevertComposer('n-1', [])
+    blurred.render().commitVoicePartial(POLISHED, null, RAW)
     blurred.composingRef.current = true
     blurred.render().revertVoicePolish(POLISHED, RAW)
     blurred.handlers().onBlur()
     expect(blurred.wire()).toBe(RAW)
     expect(blurred.onUserRemove).not.toHaveBeenCalled()
 
-    const switched = mountRevertComposer('n-1', [{ type: 'text', text: POLISHED }])
+    const switched = mountRevertComposer('n-1', [])
+    switched.render().commitVoicePartial(POLISHED, null, RAW)
     switched.composingRef.current = true
     switched.render().revertVoicePolish(POLISHED, RAW)
     switched.setNodeId('n-2')

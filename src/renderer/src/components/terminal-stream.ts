@@ -73,10 +73,6 @@ export const useKernelBootSync = (
   }, [bootId, sessionsRef, activeIdRef, hydrateActiveRef, syncActiveSizeRef])
 }
 
-/**
- * Same-boot WS reconnect (Tauri): `terminal` frames emitted during the gap are lost, so re-pull the
- * active session's snapshot and mark inactive cached sessions stale for their next attach.
- */
 export const resyncSessionsAfterReconnect = (
   sessions: Map<string, TerminalSession>,
   activeId: string | null,

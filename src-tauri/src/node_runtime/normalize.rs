@@ -121,7 +121,6 @@ fn normalize_windows(path: &str) -> String {
     format!("{}{tail}", root.device)
 }
 
-// Node CVE-2024-36139 guard: keep relative tails from turning into drive/ADS paths on Windows.
 fn needs_dot_prefix(path: &[u8], tail: &str) -> bool {
     let tail_bytes = tail.as_bytes();
     if tail_bytes.len() >= 2 && tail_bytes[0].is_ascii_alphabetic() && tail_bytes[1] == b':' {

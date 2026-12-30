@@ -154,7 +154,7 @@ describe('pinned cache validation', () => {
     name: 'blob.bin',
     bytes: 4,
     sha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-  } // "test"
+  }
 
   it('reports missing, size mismatch, sha256 mismatch and ok', () => {
     const dir = makeTempDir()
@@ -265,12 +265,8 @@ describe('pinned cache validation', () => {
   })
 
   it('--check reports missing without touching the network', () => {
-    // The script resolves .voice-model from its own location, so a copy in a scratch
-    // tree sees an empty cache deterministically.
     const dir = makeTempDir()
     mkdirSync(join(dir, 'scripts'))
-    // realpathSync: macOS temp dirs are symlinked (/var -> /private/var), and the script's
-    // isMainModule compares import.meta.url (resolved) against argv[1] verbatim.
     copyFileSync(
       join(REPO_ROOT, 'scripts', 'fetch-voice-model.mjs'),
       join(dir, 'scripts', 'fetch-voice-model.mjs')

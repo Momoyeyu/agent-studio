@@ -247,7 +247,6 @@ describe('BootErrorView retry affordance and main.tsx wiring', () => {
     expect(main).toContain('<App key={generation} />')
     expect(main).toContain('<KernelErrorOverlay error={kernelError} onRecovered={onRecovered} />')
     expect(main).toContain('initialError: parseKernelBootError(err)')
-    // `ui_load_failed` is a renderer crash, not a kernel boot failure: it must not offer boot retry.
     const uiLoadFailed = main.match(/<BootErrorView\s+title="界面加载失败"[\s\S]*?\/>/)?.[0]
     expect(uiLoadFailed).toContain('code="ui_load_failed"')
     expect(uiLoadFailed).not.toContain('onRetry')

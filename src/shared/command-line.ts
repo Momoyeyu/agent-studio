@@ -22,8 +22,6 @@ export const splitCommandLine = (input: string): string[] => {
 
     if (ch === '\\') {
       const afterNext = text[i + 2]
-      // Preserve Windows UNC prefixes (\\server\share, \\wsl$\...). Outside quotes, only escape
-      // whitespace, quotes, and backslashes so unquoted paths like C:\Users\foo keep backslashes.
       if (current === '' && next === '\\' && afterNext && !/[\s\\]/.test(afterNext)) {
         current += '\\\\'
         hasToken = true
@@ -77,8 +75,6 @@ export const normalizeExecutableName = (token: string | undefined): string | nul
   return segment.toLowerCase().replace(/\.(cmd|bat|exe|ps1)$/u, '')
 }
 
-// Skip leading `env` options (`-u NAME`, `-i`, `-0`, ...) and `KEY=VALUE` assignments so
-// `env -u FOO BAR=2 <wrapper> claude` resolves `<wrapper>` instead of treating `-u` as the executable.
 export const skipCommandEnvPrefix = (
   tokens: string[],
   inlineEnv?: Record<string, string>

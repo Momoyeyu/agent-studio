@@ -31,9 +31,7 @@ export const shouldShowJumpToLatest = (
 
 export interface FollowIntent {
   following: boolean
-  /** Scroll event matches an offset the app wrote itself. */
   programmatic: boolean
-  /** A smooth jump is still animating toward the tail. */
   settling: boolean
   geometry: ScrollGeometry
   previous: ScrollGeometry | null

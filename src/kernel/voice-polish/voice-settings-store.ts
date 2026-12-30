@@ -35,10 +35,6 @@ export const getVoiceSettings = (db: StudioDb): VoiceSettings => {
 export const getVoiceSettingsView = (db: StudioDb): VoiceSettingsView =>
   toVoiceSettingsView(getVoiceSettings(db), isLlmConfigured(getLlmProviderConfig(db)))
 
-/**
- * Writes voice settings only. Enabling polish requires a complete BYOK config; clearing BYOK later
- * never rewrites this row — `VoiceSettingsView.polish_active` reflects the effective state instead.
- */
 export const updateVoiceSettings = (db: StudioDb, patch: VoiceSettingsPatch): VoiceSettingsView => {
   const current = getVoiceSettings(db)
   const llmConfigured = isLlmConfigured(getLlmProviderConfig(db))

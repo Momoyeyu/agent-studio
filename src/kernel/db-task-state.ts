@@ -17,7 +17,6 @@ const readTask = (db: TaskStateDb, id: string, row: Row | undefined): Task => {
 
 export const setTaskPinned = (db: TaskStateDb, id: string, pinned: boolean): Task => {
   const now = Date.now()
-  // Allocate the next pin in the same statement so rapid or concurrent pins sort reliably.
   const row = db
     .prepare(
       `UPDATE tasks
@@ -38,7 +37,6 @@ export const setTaskArchived = (
   expectedArchivedAt?: number
 ): Task => {
   const now = Date.now()
-  // The task revision also makes successive archives distinguishable within one millisecond.
   const row = db
     .prepare(
       `UPDATE tasks

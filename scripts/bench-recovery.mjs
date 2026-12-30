@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-/**
- * v0.6.3 recovery ruler (Route A cold restore + Route B1 daemon reattach + protocol fallback).
- *
- * Usage:
- *   node scripts/bench-recovery.mjs --runs 1 --total 45 --same-cwd 30 --busy 12 \
- *     --commit "$(git rev-parse --short HEAD)" --out $TD/perf-v063/baseline-recovery.raw.json
- */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { arch, cpus, hostname, loadavg, platform, totalmem } from 'node:os'

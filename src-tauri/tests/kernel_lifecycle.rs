@@ -37,7 +37,6 @@ impl Drop for ChildGuard {
     }
 }
 
-// Kills an orphaned kernel by exact PID only if a failed assertion leaves it running.
 struct KernelPidGuard(Arc<AtomicU32>);
 
 impl Drop for KernelPidGuard {
@@ -174,7 +173,6 @@ fs.writeFileSync({report}, JSON.stringify(present))
     assert!(token
         .bytes()
         .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-    // Channel is a compile-time constant; runtime AGENT_STUDIO_CHANNEL must not flip it.
     assert_eq!(
         ready["channel"],
         agent_studio_lib::release_channel::ReleaseIdentity::current()
@@ -210,7 +208,6 @@ fs.writeFileSync({report}, JSON.stringify(present))
     ] {
         assert_eq!(probe[kept], true, "{kept} missing from kernel");
     }
-    // G1 build identity is shell-injected from compile-time identity, overriding inherited `beta`.
     assert_eq!(probe["build"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         probe["build"]["channel"],

@@ -3,27 +3,22 @@ export type ReferenceKind = 'node' | 'file' | 'folder' | 'image'
 export interface NodeReference {
   kind: 'node'
   nodeId: string
-  /** Captured at creation time; shown only when the node is absent from the live directory. */
   fallbackName: string
 }
 
 export interface FileReference {
   kind: 'file'
-  /** Path relative to the composer's node cwd, POSIX separators. */
   path: string
 }
 
 export interface FolderReference {
   kind: 'folder'
-  /** Directory path relative to the composer's node cwd, POSIX separators, no trailing slash. */
   path: string
 }
 
 export interface ImageReference {
   kind: 'image'
-  /** Stable attachment id (`ChatAttachment.filePath`). Null only for legacy index-only tokens. */
   attachmentId: string | null
-  /** 1-based attachment index; resolved live from `attachmentId` whenever it is set. */
   index: number
 }
 
@@ -31,13 +26,11 @@ export type ReferenceTarget = NodeReference | FileReference | FolderReference | 
 
 export interface ReferenceToken {
   target: ReferenceTarget
-  /** Exact source slice. Never rewritten except by an explicit serializer. */
   raw: string
   start: number
   end: number
 }
 
-/** Private clipboard flavor carrying structured segments losslessly between in-app composers. */
 export const REFERENCE_CLIPBOARD_MIME = 'application/x-agent-studio-refs'
 
 const NODE_TOKEN_RE = /^@\[node:([A-Za-z0-9_-]+) "((?:[^"\\\n]|\\.)*)"\]/
@@ -62,10 +55,6 @@ export const fileBaseName = (path: string): string => {
   return normalized.slice(normalized.lastIndexOf('/') + 1) || path
 }
 
-/**
- * Canonical wire form. Plain typed `@worker` or `@src/main.ts` never matches this grammar, so a
- * chip can only come from an explicit pick, an image `@` button, or a chip-bearing paste.
- */
 export const formatReferenceToken = (target: ReferenceTarget): string => {
   if (target.kind === 'node') {
     return `@[node:${target.nodeId} "${escapeQuoted(target.fallbackName)}"]`
@@ -76,7 +65,6 @@ export const formatReferenceToken = (target: ReferenceTarget): string => {
   return `@[${imageRefLabel(target.index)}]`
 }
 
-/** Stable identity key for React lists and chip reconciliation. */
 export const referenceIdentity = (target: ReferenceTarget): string => {
   if (target.kind === 'node') return `node:${target.nodeId}`
   if (target.kind === 'file') return `file:${target.path}`
@@ -87,10 +75,6 @@ export const referenceIdentity = (target: ReferenceTarget): string => {
 export const isSameReference = (a: ReferenceTarget, b: ReferenceTarget): boolean =>
   referenceIdentity(a) === referenceIdentity(b)
 
-/**
- * Resolves an image chip's live 1-based index. Returns null when the attachment is gone (or the
- * legacy positional index is out of range), which callers render as the invalid chip state.
- */
 export const resolveImageIndex = (
   target: ImageReference,
   attachmentIds: readonly string[]
@@ -148,11 +132,6 @@ const matchImageIndexToken = (
   return { target: { kind: 'image', attachmentId: null, index }, raw: match[0] }
 }
 
-/**
- * Matches a canonical reference sentinel at `text[i]`. Structured sentinels match at any offset
- * (CJK prose has no spaces before a chip); ordinary `@name` / `@path` text never matches.
- * Callers remain responsible for skipping code spans and fenced code blocks.
- */
 export const matchReferenceToken = (text: string, i: number): ReferenceToken | null => {
   const ch = text[i]
   if (ch !== '@' && ch !== '[') return null
@@ -177,7 +156,6 @@ export const parseReferenceTokens = (text: string): ReferenceToken[] => {
   return tokens
 }
 
-/** Serializes a node reference's display label from the live directory, falling back when gone. */
 export const nodeReferenceLabel = (
   target: NodeReference,
   liveName: string | undefined
@@ -193,7 +171,6 @@ export const REF_ID_ATTR = 'data-as-ref-id'
 export const REF_NAME_ATTR = 'data-as-ref-name'
 export const REF_INDEX_ATTR = 'data-as-ref-index'
 
-/** Shared by React chips and imperative composer chips so `text/html` clipboard round-trips. */
 export const referenceDataAttributes = (target: ReferenceTarget): Record<string, string> => {
   if (target.kind === 'node') {
     return {
@@ -212,7 +189,6 @@ export const referenceDataAttributes = (target: ReferenceTarget): Record<string,
   return attrs
 }
 
-/** Inverse of `referenceDataAttributes`; returns null for foreign or malformed elements. */
 export const readReferenceDataAttributes = (
   getAttr: (name: string) => string | null
 ): ReferenceTarget | null => {

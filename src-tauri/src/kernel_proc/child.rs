@@ -60,7 +60,6 @@ impl ChildSlot {
             .and_then(|status| status.code())
     }
 
-    // Returns true while the child is still running; reaping here always wakes `wait_for_exit`.
     fn is_running_or_record(&self, child: &mut Child) -> bool {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -106,8 +105,6 @@ impl ChildSlot {
         }
     }
 
-    // Only ever kills through the owned `Child` handle (std refuses once reaped), so a recycled
-    // PID can never be signaled. Windows runs `taskkill /T` while the kernel is still alive.
     pub fn force_kill(&self, deadline: Instant) {
         if let Ok(mut child) = self.child.lock() {
             #[cfg(windows)]
@@ -144,9 +141,6 @@ impl ChildSlot {
     }
 }
 
-// Graceful stop within `deadline`: ready kernels get `/rpc/shutdown` -> stdin EOF (+ POSIX SIGTERM)
-// -> recomputed grace wait -> exact-PID kill; pre-ready kernels are killed directly because their
-// stdin/SIGTERM handlers are not installed yet.
 pub(super) fn stop_slot(slot: &ChildSlot, deadline: Instant) {
     if slot.has_exited() {
         return;
@@ -214,8 +208,6 @@ pub(super) struct StopPlan {
     pub kill_reserve: Duration,
 }
 
-// Sizes the shutdown RPC so the kernel keeps up to `TERMINATE_GRACE` (its self-exit is 8.5s)
-// plus a kill reserve inside `remaining`; the actual grace wait is recomputed after the RPC.
 pub(super) fn plan_stop_budget(remaining: Duration, is_windows: bool) -> StopPlan {
     let kill_reserve = if is_windows {
         Duration::from_millis(1500)

@@ -24,7 +24,6 @@ describe('classifyNativeOutcome', () => {
     expect(
       classifyNativeOutcome('claude', '/effort', ['Set effort level to max is session-only'], null)
     ).toMatchObject({ status: 'applied', side_effects: [] })
-    // Another command's confirmation is not evidence for this one.
     expect(classifyNativeOutcome('claude', '/effort', ['Set model to opus'], null)).toMatchObject({
       status: 'sent',
       reason: null,
@@ -87,7 +86,6 @@ describe('classifyNativeOutcome', () => {
     expect(classifyNativeOutcome('claude', '/model', ['Set model to opus'], picker).status).toBe(
       'awaiting_input'
     )
-    // An explicit refusal still wins; the interaction itself travels with the result.
     expect(
       classifyNativeOutcome('codex', '/x', ["Unrecognized command '/x'."], picker).status
     ).toBe('rejected')
@@ -105,7 +103,6 @@ describe('classifyNativeOutcome', () => {
     expect(classifyNativeOutcome('kimi', '/swarm', ['Alt+S'], null).status).toBe('sent')
   })
 
-  // QA F2: the input analyzer reports these as a local menu and raises no interaction.
   it.each([
     [
       'plain',
@@ -148,7 +145,6 @@ describe('classifyNativeOutcome', () => {
   })
 
   it('never borrows another CLI wording and reports plain delivery as sent', () => {
-    // Kimi turns unknown commands into prompts, so a model reply may contain any text.
     expect(classifyNativeOutcome('kimi', '/x', ['Unknown command: /x'], null).status).toBe('sent')
     expect(classifyNativeOutcome('gemini', '/model', ['Set model to x'], null).status).toBe('sent')
     expect(classifyNativeOutcome('claude', '/model', [], null)).toEqual({

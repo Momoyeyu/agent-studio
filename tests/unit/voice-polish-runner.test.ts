@@ -140,7 +140,6 @@ describe('runVoicePolish', () => {
     expect(deps.cancelPolish).toHaveBeenCalledWith('req-1')
     await expect(handle.promise).resolves.toEqual(rawOutcome())
 
-    // A late resolution from the aborted request must not change the committed text.
     hung.resolve(polishedResult('迟到的润色结果'))
     await flush()
     await expect(handle.promise).resolves.toEqual(rawOutcome())
@@ -163,7 +162,6 @@ describe('runVoicePolish', () => {
     expect(deps.cancelPolish).toHaveBeenCalledTimes(1)
     await expect(handle.promise).resolves.toEqual(rawOutcome())
 
-    // A late rejection from the aborted request must not surface as an unhandled rejection.
     hung.reject(new Error('aborted'))
     await flush()
   })
@@ -173,7 +171,6 @@ describe('runVoicePolish', () => {
     const { deps } = createDeps({ isPolishActive: vi.fn(() => gate.promise) })
     const handle = runVoicePolish(RAW, deps)
     handle.skip()
-    // Must settle before `gate` resolves: a stalled settings read cannot trap Escape.
     await expect(handle.promise).resolves.toEqual(rawOutcome())
     gate.resolve(true)
     await flush()

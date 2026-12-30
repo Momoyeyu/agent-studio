@@ -1,10 +1,5 @@
 import AppKit
 
-// AppKit layout regression tests for the installer window. Compile with InstallerCore.swift,
-// InstallerTheme.swift, InstallerControls.swift, InstallerView.swift, and Localization.swift.
-// Guards against clipped multi-line copy (measuring with cell metrics, never boundingRect),
-// buttons overflowing their pills, cards escaping the action area, and unflipped containers
-// inverting the vertical order.
 
 private var failures: [String] = []
 
@@ -35,7 +30,6 @@ private func allStates() -> [(String, InstallerViewState)] {
   return states
 }
 
-/// Collects every visible descendant of `view`, skipping hidden labels (e.g. an unused hint).
 private func visibleDescendants(of view: NSView) -> [NSView] {
   var result: [NSView] = []
   for child in view.subviews where !child.isHidden {
@@ -148,7 +142,6 @@ private func runLayoutMatrix(resourcesPath: String) {
   }
 }
 
-/// Regression guard for the two-line English `running.body` string that clipped at 498f210.
 private func testRunningBodyWrapsWithoutClipping(resourcesPath: String) {
   let strings = makeStrings(resourcesPath: resourcesPath, locale: .en)
   let card = NoticeCardView(
@@ -179,8 +172,6 @@ private func testRunningBodyWrapsWithoutClipping(resourcesPath: String) {
   )
 }
 
-/// Verifies the confirm sheets: Return must never trigger a downgrade, and the downgrade
-/// button must be visually distinct (`hasDestructiveAction`).
 private func testConfirmAlertButtons(resourcesPath: String) {
   for locale in InstallerLocale.allCases {
     let strings = makeStrings(resourcesPath: resourcesPath, locale: locale)
