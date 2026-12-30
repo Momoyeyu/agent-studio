@@ -322,6 +322,7 @@ const createComposerHost = () => {
     },
     clearVoicePartial: vi.fn(),
     hasVoicePartial: vi.fn(() => false),
+    revertVoicePolish: vi.fn(),
   }
   return { host, before, chip, after, selection, handle }
 }

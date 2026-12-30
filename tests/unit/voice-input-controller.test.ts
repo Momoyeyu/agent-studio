@@ -633,7 +633,7 @@ describe('voice polish integration', () => {
   // The polish chain (`polish().catch` → `Promise.race` → `handle.promise` → `runVoiceStop`)
   // needs a few more microtask ticks than the 3-tick `flush` above.
   const flushPolish = async () => {
-    for (let tick = 0; tick < 8; tick += 1) await Promise.resolve()
+    for (let tick = 0; tick < 10; tick += 1) await Promise.resolve()
   }
 
   const startAndStop = async (h: ReturnType<typeof createHarness>, partial = '临时') => {

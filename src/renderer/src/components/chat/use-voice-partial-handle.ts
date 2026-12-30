@@ -12,12 +12,15 @@ export interface VoicePartialHandleOptions {
   nodeId?: string
   /** Fired when the user removed the provisional span from the composer (not a host re-render). */
   onUserRemove?: () => void
+  /** Swaps `needle` back to `replacement` in the host DOM; returns false when it is no longer there. */
+  replaceText?: (host: HTMLElement, needle: string, replacement: string) => boolean
 }
 
 type PendingVoiceWrite =
   | { kind: 'partial'; text: string; caret: Range | null }
   | { kind: 'commit'; text: string; caret: Range | null }
   | { kind: 'clear' }
+  | { kind: 'revert'; polished: string; raw: string }
 
 /**
  * Binds the provisional voice span controller to a composer host ref. The span stays live through
@@ -35,7 +38,7 @@ export const useVoicePartialHandle = (
   syncHeight: () => void,
   options: VoicePartialHandleOptions = {}
 ) => {
-  const { composingRef, nodeId, onUserRemove } = options
+  const { composingRef, nodeId, onUserRemove, replaceText } = options
   const [hasVoicePartial, setHasVoicePartial] = useState(false)
   const pendingRef = useRef<PendingVoiceWrite | null>(null)
   const nodeIdRef = useRef(nodeId)
@@ -43,8 +46,8 @@ export const useVoicePartialHandle = (
     nodeIdRef.current = nodeId
     pendingRef.current = null
   }
-  const latest = useRef({ editable, insertSegments, closePicker, syncHeight, onUserRemove })
-  latest.current = { editable, insertSegments, closePicker, syncHeight, onUserRemove }
+  const latest = useRef({ editable, insertSegments, closePicker, syncHeight, onUserRemove, replaceText })
+  latest.current = { editable, insertSegments, closePicker, syncHeight, onUserRemove, replaceText }
   const controller = useMemo(
     () =>
       createVoicePartialController({
@@ -70,6 +73,11 @@ export const useVoicePartialHandle = (
         return
       }
       if (!latest.current.editable) return
+      // A revert only rewrites committed draft text; it never touches a provisional span.
+      if (write.kind === 'revert') {
+        latest.current.replaceText?.(host, write.polished, write.raw)
+        return
+      }
       // Belt-and-braces: never re-attach or fall back to caret insertion for a span the user deleted.
       if (controller.syncExternalRemoval(host)) return
       if (write.kind === 'partial') {
@@ -121,6 +129,11 @@ export const useVoicePartialHandle = (
 
   const clearVoicePartial = useCallback(() => runOrDefer({ kind: 'clear' }), [runOrDefer])
 
+  const revertVoicePolish = useCallback(
+    (polished: string, raw: string) => runOrDefer({ kind: 'revert', polished, raw }),
+    [runOrDefer]
+  )
+
   const detectExternalRemoval = useCallback(
     (host: HTMLElement | null) => (host ? controller.syncExternalRemoval(host) : false),
     [controller]
@@ -137,6 +150,7 @@ export const useVoicePartialHandle = (
     setVoicePartial,
     commitVoicePartial,
     clearVoicePartial,
+    revertVoicePolish,
     detectExternalRemoval,
     flushVoiceWrites,
   }

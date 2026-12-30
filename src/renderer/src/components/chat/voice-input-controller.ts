@@ -9,7 +9,11 @@ import {
   type VoiceStartAttempt,
   type VoiceToastSink,
 } from './voice-input-lifetime.ts'
-import { runVoicePolish, type VoicePolishRunnerDeps } from './voice-polish-runner.ts'
+import {
+  runVoicePolish,
+  type VoicePolishOutcome,
+  type VoicePolishRunnerDeps,
+} from './voice-polish-runner.ts'
 
 export { type VoiceToastSink, voiceErrorToast } from './voice-input-lifetime.ts'
 
@@ -39,6 +43,11 @@ export interface VoiceInputDeps<TRange> {
   toast: VoiceToastSink
   /** Optional post-stop LLM polish; omitted commits raw ASR with no `polishing` phase. */
   polish?: VoicePolishRunnerDeps
+  /** Optional per-node raw/polished retention; cleared on dictation start and dispose. */
+  revert?: {
+    retain: (raw: string, polished: string) => void
+    clear: () => void
+  }
 }
 
 export interface VoiceEscapeEvent extends ImeKeyEventLike {
@@ -215,16 +224,21 @@ const runVoiceStop = async <TRange>(
       deps.toast.info(EMPTY_TRANSCRIPT_TOAST)
       return
     }
-    let text = transcript.text
+    let outcome: VoicePolishOutcome = {
+      text: transcript.text,
+      raw: transcript.text,
+      polished: false,
+    }
     if (deps.polish) {
       emitPendingPhase(store, 'polishing')
-      const handle = runVoicePolish(text, deps.polish)
+      const handle = runVoicePolish(transcript.text, deps.polish)
       session.skipPolish = handle.skip
-      text = await handle.promise
+      outcome = await handle.promise
       if (session.skipPolish === handle.skip) session.skipPolish = null
       if (session.disposed || session.revision !== revision) return
     }
-    deps.insertTranscript(text, session.caret)
+    deps.insertTranscript(outcome.text, session.caret)
+    if (outcome.polished) deps.revert?.retain(outcome.raw, outcome.text)
   } catch (err) {
     if (session.disposed || session.revision !== revision) return
     reportVoiceError(deps.toast, parseVoiceError(err))
@@ -239,6 +253,7 @@ const runVoiceStart = async <TRange>(
   session: VoiceSessionState<TRange>
 ) => {
   if (session.disposed || store.getSnapshot().phase !== 'idle' || deps.isDisabled()) return
+  deps.revert?.clear()
   const attempt: VoiceStartAttempt = { sessionId: null, stopRequested: false }
   session.startAttempt = attempt
   session.revision += 1
@@ -341,6 +356,7 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
       session.disposed = true
       session.skipPolish?.()
       session.skipPolish = null
+      deps.revert?.clear()
       unsubscribe?.()
       unsubscribe = null
       const activeId = store.getSessionId()

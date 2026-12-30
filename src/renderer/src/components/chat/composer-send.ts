@@ -15,6 +15,7 @@ import {
   setChatDraftSnapshot,
   settleChatEcho,
 } from '../../store-chat.ts'
+import { clearVoicePolishRevert } from '../../voice-polish-revert.ts'
 import { serializeDraftForSend } from './composer-doc.ts'
 
 export interface ChatSendMessageInput {
@@ -62,6 +63,7 @@ export const submitChatDraft = async ({
   if (!body) return false
   const clearedDraft = { text: '', attachments: [] }
   setChatDraftSnapshot(nodeId, clearedDraft)
+  clearVoicePolishRevert(nodeId)
   // ChatView hides the timeline (and echoes) for these capabilities; an echo here would stay
   // invisible and resurface as a ghost bubble if the capability later becomes readable.
   const { capability } = getNodeChatState(nodeId)
