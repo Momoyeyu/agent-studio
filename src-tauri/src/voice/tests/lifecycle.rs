@@ -146,6 +146,107 @@ fn shutdown_releases_stream_without_emitting() {
     assert_eq!(events.lock().expect("events").len(), count);
 }
 
+#[test]
+fn cancel_active_releases_stream_emits_idle_and_allows_immediate_restart() {
+    let capture = FakeCapture::ok();
+    let (manager, events, _dir) = harness(Arc::clone(&capture), FakeEngine::ok("x"));
+    let started = manager.start().expect("start");
+    assert_eq!(manager.state().status, VoiceStatus::Recording);
+
+    manager.cancel_active();
+    assert!(
+        capture.is_released(),
+        "stream must be dropped on hide cancel"
+    );
+    assert_eq!(manager.state().status, VoiceStatus::Idle);
+    assert_eq!(manager.state().session_id, None);
+    let last = events
+        .lock()
+        .expect("events")
+        .last()
+        .cloned()
+        .expect("idle event");
+    assert_eq!(last.status, VoiceStatus::Idle);
+    assert_eq!(
+        last.session_id.as_deref(),
+        Some(started.session_id.as_str())
+    );
+    assert_eq!(last.error, None);
+    assert!(last.partial_text.is_empty());
+
+    let count = events.lock().expect("events").len();
+    manager.cancel_active();
+    assert_eq!(
+        events.lock().expect("events").len(),
+        count,
+        "hide cancel when already idle must not emit"
+    );
+
+    let restarted = manager.start().expect("next mic start must succeed");
+    assert_ne!(restarted.session_id, started.session_id);
+    assert_eq!(manager.state().status, VoiceStatus::Recording);
+    manager.cancel(&restarted.session_id).expect("cleanup");
+}
+
+#[test]
+fn cancel_active_during_transcription_emits_idle_and_discards_result() {
+    let capture = FakeCapture::ok();
+    let (engine, entered_rx, release_tx) = FakeEngine::gated();
+    let (manager, events, _dir) = harness(Arc::clone(&capture), engine);
+    let started = manager.start().expect("start");
+    capture.push_audio(8_000);
+
+    let stopper = {
+        let manager = Arc::clone(&manager);
+        let session_id = started.session_id.clone();
+        std::thread::spawn(move || manager.stop(&session_id))
+    };
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("engine entered");
+    assert_eq!(manager.state().status, VoiceStatus::Transcribing);
+
+    manager.cancel_active();
+    assert_eq!(manager.state().status, VoiceStatus::Idle);
+    let last = events
+        .lock()
+        .expect("events")
+        .last()
+        .cloned()
+        .expect("idle event");
+    assert_eq!(last.status, VoiceStatus::Idle);
+    assert_eq!(
+        last.session_id.as_deref(),
+        Some(started.session_id.as_str())
+    );
+    assert_eq!(last.error, None);
+
+    release_tx.send(()).expect("release engine");
+    let error = stopper.join().expect("stop thread").expect_err("cancelled");
+    assert_eq!(error.code, VoiceErrorCode::EngineFailed);
+    let idle_events = events
+        .lock()
+        .expect("events")
+        .iter()
+        .filter(|event| event.status == VoiceStatus::Idle)
+        .count();
+    assert_eq!(idle_events, 1, "cancelled stop must not emit a second idle");
+}
+
+#[test]
+fn cancel_active_when_idle_or_after_shutdown_does_not_emit() {
+    let capture = FakeCapture::ok();
+    let (manager, events, _dir) = harness(Arc::clone(&capture), FakeEngine::ok("x"));
+    manager.cancel_active();
+    assert!(events.lock().expect("events").is_empty());
+
+    manager.start().expect("start");
+    manager.shutdown();
+    let count = events.lock().expect("events").len();
+    manager.cancel_active();
+    assert_eq!(events.lock().expect("events").len(), count);
+}
+
 fn amplitude_for_dbfs(dbfs: f32) -> f32 {
     10.0_f32.powf(dbfs / 20.0)
 }
