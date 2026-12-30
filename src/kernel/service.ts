@@ -652,7 +652,7 @@ export class StudioService {
     taskId: string,
     target: string,
     options: { recursive?: boolean; callerId?: string | null; cleanupWorktrees?: boolean } = {}
-  ): Promise<{ deleted_ids: string[] }> {
+  ): Promise<{ deleted_ids: string[]; preserved_messages: number }> {
     const task = this.requireTask(taskId)
     const node = this.resolveNode(taskId, target, options.callerId)
     const plan = planNodeDeletion(task, node, this.db.listNodes(taskId), options.recursive)
@@ -660,10 +660,11 @@ export class StudioService {
       await this.stopRemovedNode(item.id)
     }
     finalizeNodeDeletion(this.db, task, plan)
+    const preservedMessages = this.db.countMessagesForNodes(taskId, plan.orderedIds)
     this.emit.nodes(taskId, this.syncTaskManifest(task))
     if (plan.anchorRemoved) this.emit.tasks(this.requireTask(taskId).project_id)
     if (options.cleanupWorktrees) cleanupManagedWorktrees(plan.toDelete)
-    return { deleted_ids: plan.orderedIds }
+    return { deleted_ids: plan.orderedIds, preserved_messages: preservedMessages }
   }
 
   status(taskId: string, target?: string, callerId?: string | null) {
