@@ -118,6 +118,42 @@ describe('acceptPolishOutput', () => {
     expect(evaluatePolishOutput('<output>5 个</output>', '3 个，不对，5 个')).toBe('5 个')
   })
 
+  it('rejects output that alters, splits, or drops an identifier-like token from raw', () => {
+    expect(acceptPolishOutput('src/main.js', 'src/main.ts')).toBe(false)
+    expect(acceptPolishOutput('src main ts', 'src/main.ts')).toBe(false)
+    expect(acceptPolishOutput('use state', 'useState')).toBe(false)
+    expect(acceptPolishOutput('UseState', 'useState')).toBe(false)
+    expect(acceptPolishOutput('foo bar', 'foo_bar')).toBe(false)
+    expect(acceptPolishOutput('foobar', 'foo_bar')).toBe(false)
+    expect(acceptPolishOutput('force', '--force')).toBe(false)
+    expect(acceptPolishOutput('api/v3/users', 'api/v2/users')).toBe(false)
+    // Unspaced CJK dictation still has its embedded identifier protected.
+    expect(acceptPolishOutput('改一下 src/main.js 里的 bug。', '改一下src/main.ts里的bug')).toBe(
+      false
+    )
+
+    expect(evaluatePolishOutput('<output>把 use state 改掉</output>', '把useState改掉')).toBeNull()
+  })
+
+  it('allows prose, trailing punctuation, preserved abbreviations, and CJK-spaced identifiers', () => {
+    expect(acceptPolishOutput('明天下午三点开会。', '嗯明天下午三点开会')).toBe(true)
+    expect(acceptPolishOutput('检查一下 work。', '检查一下 work.')).toBe(true)
+    expect(acceptPolishOutput('好。', '好.')).toBe(true)
+    expect(acceptPolishOutput('例如 e.g. 这样。', '例如 e.g. 这样')).toBe(true)
+    expect(acceptPolishOutput('改一下 src/main.ts 里的 bug。', '改一下src/main.ts里的bug')).toBe(
+      true
+    )
+    expect(acceptPolishOutput('开启 --force 模式。', '开启--force模式')).toBe(true)
+    expect(acceptPolishOutput('5 个', '3 个，不对，5 个')).toBe(true)
+
+    expect(
+      evaluatePolishOutput(
+        '<output>改一下 src/main.ts 里的 bug。</output>',
+        '改一下src/main.ts里的bug'
+      )
+    ).toBe('改一下 src/main.ts 里的 bug。')
+  })
+
   it('evaluatePolishOutput combines cleaning and acceptance', () => {
     expect(evaluatePolishOutput('<output>明天下午三点开会。</output>', '嗯明天下午三点开会')).toBe(
       '明天下午三点开会。'
