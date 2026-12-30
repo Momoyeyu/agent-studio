@@ -8,7 +8,9 @@ use super::types::{VoiceModelConfig, DEFAULT_SAMPLE_RATE};
 // Silero VAD v5 at 16 kHz consumes exact 512-sample (32 ms) windows; sherpa-onnx mis-computes its
 // recurrent state on any other chunk length, so `ChunkedVad` re-frames arbitrary callback sizes.
 pub(super) const SILERO_WINDOW_SAMPLES: usize = 512;
-// Tuned with `tests/voice_asr_accuracy` (D7) against the bundled SenseVoiceSmall model.
+// Tuned with `tests/voice_asr_accuracy` (D7) against the bundled SenseVoiceSmall model: 0.35
+// matched 0.50 on every non-speech and quiet-recall case, while 0.25 let a -35 dB melodic sweep
+// emit false partials. 0.50 is also Silero's upstream default.
 const SILERO_THRESHOLD: f32 = 0.5;
 const SILERO_MIN_SILENCE_SECONDS: f32 = 0.3;
 const SILERO_MIN_SPEECH_SECONDS: f32 = 0.1;

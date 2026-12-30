@@ -185,9 +185,11 @@ impl VoiceModelConfig {
     }
 
     // Preflighted before opening the mic so a missing bundle fails fast as `model-missing`
-    // instead of recording audio that can never be decoded.
+    // instead of recording audio that can never be decoded. `vad_path()` is deliberately not
+    // required: a missing or corrupt VAD model degrades to the energy gate instead of failing
+    // voice input.
     pub fn check_files(&self) -> Result<(), VoiceError> {
-        for path in [self.model_path(), self.tokens_path(), self.vad_path()] {
+        for path in [self.model_path(), self.tokens_path()] {
             if !path.is_file() {
                 return Err(VoiceError::model_missing(format!(
                     "Voice model file missing: {}",

@@ -1,17 +1,20 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cpal::ErrorKind;
 
+use super::{harness_with, FakeCapture, FakeEngine};
 use crate::voice::capture::{
     map_cpal_error, measure_speech_activity, normalize_rms, record_stream_error, rms_dbfs,
     TransientErrorWindow, MAX_RECORDING_SAMPLES, MIN_SPEECH_DYNAMIC_DB, MIN_SPEECH_FRAME_DBFS,
 };
 use crate::voice::types::resolve_model_dir;
 use crate::voice::{
-    samples_to_ms, CaptureBuffer, VoiceError, VoiceErrorCode, VoiceModelConfig, VoiceStartResult,
-    VoiceStateEvent, VoiceTranscript,
+    samples_to_ms, CaptureBuffer, SenseVoiceEngine, SpeechDetector, VoiceEngine, VoiceError,
+    VoiceErrorCode, VoiceModelConfig, VoiceStartResult, VoiceStateEvent, VoiceTranscript,
 };
 
 #[test]
@@ -186,13 +189,83 @@ fn model_dir_prefers_env_override_then_resource_dir() {
 }
 
 #[test]
-fn check_files_requires_the_vad_model_before_opening_the_mic() {
+fn check_files_does_not_require_the_optional_vad_model() {
     let dir = super::TempModelDir::populated();
     let config = VoiceModelConfig::in_dir(dir.path.clone());
     assert!(config.check_files().is_ok());
     std::fs::remove_file(config.vad_path()).expect("remove vad stub");
-    let error = config.check_files().expect_err("missing vad must fail");
-    assert_eq!(error.code, VoiceErrorCode::ModelMissing);
+    assert!(
+        config.check_files().is_ok(),
+        "a missing silero_vad.onnx must degrade to the energy gate, not block voice start"
+    );
+}
+
+// Runs the real `SenseVoiceEngine` VAD loader while stubbing decode, so the missing/corrupt
+// `silero_vad.onnx` fallback is exercised end to end without loading SenseVoice weights.
+struct VadProbingEngine {
+    vad: SenseVoiceEngine,
+    decode: Arc<FakeEngine>,
+}
+
+impl VoiceEngine for VadProbingEngine {
+    fn transcribe(&self, config: &VoiceModelConfig, samples: &[f32]) -> Result<String, VoiceError> {
+        self.decode.transcribe(config, samples)
+    }
+
+    fn create_speech_detector(&self, config: &VoiceModelConfig) -> Option<Box<dyn SpeechDetector>> {
+        self.vad.create_speech_detector(config)
+    }
+
+    // Keep partial polls off the stub so `decode.calls` counts only final Stop decodes.
+    fn try_transcribe(
+        &self,
+        _config: &VoiceModelConfig,
+        _samples: &[f32],
+    ) -> Result<Option<String>, VoiceError> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn missing_or_corrupt_vad_model_degrades_to_energy_gate_without_failing_voice() {
+    for case in ["missing", "truncated", "garbage"] {
+        let capture = FakeCapture::ok();
+        let decode = FakeEngine::ok("fallback transcript");
+        let engine = Arc::new(VadProbingEngine {
+            vad: SenseVoiceEngine::default(),
+            decode: Arc::clone(&decode),
+        });
+        let (manager, _events, dir) = harness_with(Arc::clone(&capture), engine);
+        let config = VoiceModelConfig::in_dir(dir.path.clone());
+        match case {
+            "missing" => std::fs::remove_file(config.vad_path()).expect("remove vad"),
+            "truncated" => std::fs::write(config.vad_path(), [0x08, 0x01]).expect("truncate vad"),
+            _ => std::fs::write(config.vad_path(), vec![0x5a; 4_096]).expect("corrupt vad"),
+        }
+        assert!(
+            SenseVoiceEngine::default()
+                .create_speech_detector(&config)
+                .is_none(),
+            "{case}: unusable VAD must report None so the caller falls back"
+        );
+
+        let started = manager.start().expect("start must succeed without VAD");
+        capture.push_audio(16_000);
+        let transcript = manager
+            .stop(&started.session_id)
+            .expect("stop must succeed");
+        assert_eq!(transcript.text, "fallback transcript", "{case}");
+        assert_eq!(decode.calls.load(Ordering::SeqCst), 1, "{case}");
+
+        let started = manager.start().expect("restart must succeed");
+        capture.push_samples(&vec![0.0; 16_000]);
+        let transcript = manager.stop(&started.session_id).expect("stop silence");
+        assert_eq!(
+            transcript.text, "",
+            "{case}: energy gate must still block silence"
+        );
+        assert_eq!(decode.calls.load(Ordering::SeqCst), 1, "{case}");
+    }
 }
 
 fn feed_runtime_errors(kinds: &[ErrorKind], offsets_ms: &[u64]) -> CaptureBuffer {
