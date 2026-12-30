@@ -36,7 +36,7 @@ impl VoiceEngine for MockInner {
         _s: &[f32],
     ) -> Result<Option<String>, VoiceError> {
         let n = self.partial_calls.fetch_add(1, Ordering::SeqCst);
-        if n % 2 == 0 {
+        if n.is_multiple_of(2) {
             Ok(None)
         } else {
             Ok(Some("部分".to_string()))

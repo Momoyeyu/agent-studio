@@ -249,7 +249,7 @@ fn lcp_char_count(a: &str, b: &str) -> usize {
 
 fn trim_trailing_punct_for_stability(text: &str) -> String {
     text.trim()
-        .trim_end_matches(|c: char| matches!(c, '，' | ',' | '、' | '。' | '.' | ' '))
+        .trim_end_matches(['，', ',', '、', '。', '.', ' '])
         .to_string()
 }
 
