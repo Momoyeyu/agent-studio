@@ -86,17 +86,24 @@ export const resendUserMessage = async (
   service.assertTaskWritable(row.task_id)
   if (row.delivery !== 'failed') throw new Error('Only an undelivered message can be resent')
   const target = service.db.getNode(row.to_node_id)
-  if (!target) throw new Error('Target agent no longer exists')
+  if (target?.task_id !== row.task_id) throw new Error('Target agent no longer exists')
   resetUserMessageForResend(service.db, messageId)
-  const result = await service.pty.wakes.deliverMessage({
-    target,
-    messageId: row.id,
-    payload: row.body,
-    fromNode: null,
-    kind: 'user',
-    autoStart: true,
-  })
-  return { task_id: row.task_id, result }
+  let result: MessageDeliveryResult | undefined
+  try {
+    result = await service.pty.wakes.deliverMessage({
+      target,
+      messageId: row.id,
+      payload: row.body,
+      fromNode: null,
+      kind: 'user',
+      autoStart: true,
+    })
+    return { task_id: row.task_id, result }
+  } finally {
+    if (!result || result.delivery === 'failed') {
+      service.db.setMessageDelivery(row.id, 'failed', row.delivery_reason)
+    }
+  }
 }
 
 export const interruptNodes = async (

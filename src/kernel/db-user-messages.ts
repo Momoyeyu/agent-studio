@@ -11,15 +11,17 @@ export interface UserMessageRow {
   delivery: MessageDelivery
   delivery_reason: string | null
   created_at: number
+  attempted_at: number
 }
 
-const COLUMNS = 'id, task_id, to_node_id, body, delivery, delivery_reason, created_at'
+const COLUMNS = `id, task_id, to_node_id, body, delivery, delivery_reason, created_at,
+                  COALESCE(resent_at, created_at) AS attempted_at`
 
 export const getUserMessage = (db: StudioDb, messageId: string): UserMessageRow | undefined =>
   db
     .prepare(
       `SELECT ${COLUMNS} FROM messages
-       WHERE id = ? AND kind = 'user' AND from_node_id IS NULL`
+       WHERE id = ? AND kind = 'user' AND from_node_id IS NULL AND dismissed_at IS NULL`
     )
     .get(messageId) as UserMessageRow | undefined
 
@@ -35,7 +37,7 @@ export const listUnconfirmedUserMessages = (
     .prepare(
       `SELECT ${COLUMNS} FROM messages
        WHERE ${scope} AND kind = 'user' AND from_node_id IS NULL
-         AND delivery = 'failed' AND dismissed_at IS NULL AND created_at >= ?
+         AND delivery = 'failed' AND dismissed_at IS NULL AND COALESCE(resent_at, created_at) >= ?
        ORDER BY created_at ASC, id ASC`
     )
     .all(scopeId, now - UNCONFIRMED_USER_MESSAGE_WINDOW_MS) as unknown as UserMessageRow[]
@@ -57,11 +59,15 @@ export const listUserMessagesToReconcile = (
 ): UserMessageRow[] =>
   db
     .prepare(
-      `SELECT ${COLUMNS} FROM messages
-       WHERE kind = 'user' AND from_node_id IS NULL AND dismissed_at IS NULL
-         AND delivery IN ('pending', 'unconfirmed', 'delivered') AND created_at >= ?
-       ORDER BY created_at ASC, id ASC
-       LIMIT ?`
+      `SELECT * FROM (
+         SELECT ${COLUMNS} FROM messages
+         WHERE kind = 'user' AND from_node_id IS NULL AND dismissed_at IS NULL
+           AND delivery IN ('pending', 'unconfirmed', 'delivered')
+           AND COALESCE(resent_at, created_at) >= ?
+           AND EXISTS (SELECT 1 FROM nodes WHERE nodes.id = messages.to_node_id AND nodes.task_id = messages.task_id)
+         ORDER BY delivery = 'delivered', attempted_at DESC, rowid DESC
+         LIMIT ?
+       ) ORDER BY attempted_at ASC, id ASC`
     )
     .all(since, limit) as unknown as UserMessageRow[]
 
@@ -71,7 +77,7 @@ export const dismissUserMessage = (
   now = Date.now()
 ): { task_id: string; node_id: string } | null => {
   const row = getUserMessage(db, messageId)
-  if (!row) return null
+  if (!row || row.delivery !== 'failed') return null
   db.prepare('UPDATE messages SET dismissed_at = ? WHERE id = ? AND dismissed_at IS NULL').run(
     now,
     messageId
@@ -82,7 +88,7 @@ export const dismissUserMessage = (
 export const resetUserMessageForResend = (db: StudioDb, messageId: string): void => {
   db.prepare(
     `UPDATE messages
-     SET delivery = 'pending', delivered_at = NULL, delivery_reason = NULL, dismissed_at = NULL
+     SET delivery = 'pending', delivered_at = NULL, delivery_reason = NULL, resent_at = ?
      WHERE id = ?`
-  ).run(messageId)
+  ).run(Date.now(), messageId)
 }

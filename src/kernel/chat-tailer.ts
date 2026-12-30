@@ -88,6 +88,7 @@ export interface HistoryWindow {
   windowStart: number
   nextOffset: number
   reachedStart: boolean
+  readFailed?: true
 }
 
 export const readJsonlWindowBackwards = (
@@ -101,7 +102,14 @@ export const readJsonlWindowBackwards = (
     const start = Math.max(0, end - maxBytes)
     return { start, buffer: readUpTo(fd, start, end - start) }
   })
-  if (!win) return { items: [], windowStart: endOffset, nextOffset: 0, reachedStart: true }
+  if (!win)
+    return {
+      items: [],
+      windowStart: endOffset,
+      nextOffset: 0,
+      reachedStart: true,
+      readFailed: true,
+    }
   const { start, buffer } = win
   if (start === 0) {
     const items = parseChunkLines(buffer, parser)
