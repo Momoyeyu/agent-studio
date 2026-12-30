@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatNodeState } from '../../src/kernel/chat-node-state.ts'
 import { parseClaudeLine } from '../../src/kernel/chat-parser-claude.ts'
 import { parseCodexLine } from '../../src/kernel/chat-parser-codex.ts'
@@ -16,6 +16,7 @@ const TS = '2026-12-15T12:00:00.000Z'
 const openDbs: StudioDb[] = []
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const db of openDbs.splice(0)) db.close()
 })
 
@@ -145,6 +146,7 @@ describe('outgoing studio commands', () => {
 })
 
 const createOutgoingHarness = () => {
+  vi.setSystemTime(Date.parse(TS))
   const db = new StudioDb(':memory:')
   openDbs.push(db)
   const project = db.createProject({ name: 'p', root_dir: '/tmp' })
@@ -264,6 +266,44 @@ describe('ChatNodeState outgoing delivery matching', () => {
     state.refreshOutgoingDeliveries()
     expect(parentTool.outgoing?.message_id).toBe(parent.id)
     expect(explicitTool.outgoing?.message_id).toBe(explicit.id)
+  })
+
+  it.each([
+    'send',
+    'report',
+  ] as const)('recovers a preserved %s by explicit deleted node ID on cold replay', (kind) => {
+    const { db, state, addNode, send, tool } = createOutgoingHarness()
+    const target = 'n-acab1234'
+    addNode(target, 'Departed')
+    const msg = send(target, kind, 'kept in task history')
+    db.setMessageDelivery(msg.id, 'delivered')
+    db.deleteNode(target)
+    const item = tool(
+      'history',
+      kind === 'send' ? `studio send @${target} --stdin` : `studio report --to ${target} --stdin`
+    )
+    expect(state.refreshOutgoingDeliveries()).toBe(true)
+    expect(item.outgoing).toMatchObject({
+      message_id: msg.id,
+      to_id: target,
+      body: 'kept in task history',
+      delivery: 'delivered',
+    })
+  })
+
+  it('does not attach a later namesake’s message to the deleted recipient’s tool call', () => {
+    const { db, state, addNode, send, tool, toolTime } = createOutgoingHarness()
+    addNode('n-dead0001', 'Review')
+    send('n-dead0001', 'send', 'original')
+    db.deleteNode('n-dead0001')
+    addNode('n-dead0002', 'Review')
+    db.db
+      .prepare('UPDATE nodes SET created_at = ? WHERE id = ?')
+      .run(toolTime + 60000, 'n-dead0002')
+    send('n-dead0002', 'send', 'later message', 61000)
+    const item = tool('old-name', 'studio send @Review --stdin')
+    state.refreshOutgoingDeliveries()
+    expect(item.outgoing).toMatchObject({ message_id: null, body: '', delivery: null })
   })
 
   it('tracks an already matched pending ID after it falls out of the recent candidate window', () => {
