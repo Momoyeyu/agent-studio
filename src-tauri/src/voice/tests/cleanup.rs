@@ -174,6 +174,134 @@ fn keeps_two_to_four_repeated_cjk_chars() {
 }
 
 #[test]
+fn collapses_whitelisted_cjk_onset_stutters() {
+    assert_eq!(clean_transcript("它就一一直就是"), "它就一直就是");
+    assert_eq!(postprocess_asr_text("它就一一直就是"), "它就一直就是");
+    assert_eq!(
+        clean_transcript("它就一一直就是那个voxt"),
+        "它就一直就是那个 voxt"
+    );
+    assert_eq!(clean_transcript("那个voxt"), "那个 voxt");
+
+    for (stutter, expected) in [
+        ("一一直", "一直"),
+        ("就就是", "就是"),
+        ("我我们", "我们"),
+        ("他他们", "他们"),
+        ("你你们", "你们"),
+        ("这这个", "这个"),
+        ("那那个", "那个"),
+        ("这这样", "这样"),
+        ("那那样", "那样"),
+        ("可可以", "可以"),
+        ("应应该", "应该"),
+        ("因因为", "因为"),
+        ("所所以", "所以"),
+        ("但但是", "但是"),
+        ("如如果", "如果"),
+        ("已已经", "已经"),
+        ("还还是", "还是"),
+        ("不不是", "不是"),
+        ("没没有", "没有"),
+        ("什什么", "什么"),
+        ("怎怎么", "怎么"),
+        ("有有点", "有点"),
+        ("觉觉得", "觉得"),
+        ("知知道", "知道"),
+        ("时时候", "时候"),
+        ("然然后", "然后"),
+        ("其其实", "其实"),
+        ("可可能", "可能"),
+        ("或或者", "或者"),
+        ("而而且", "而且"),
+    ] {
+        assert_eq!(clean_transcript(stutter), expected, "{stutter}");
+        let embedded = format!("我觉得{stutter}没问题");
+        assert_eq!(
+            clean_transcript(&embedded),
+            format!("我觉得{expected}没问题"),
+            "{embedded}"
+        );
+    }
+}
+
+#[test]
+fn collapses_repeated_and_chained_onset_stutters() {
+    assert_eq!(clean_transcript("一一一直"), "一直");
+    assert_eq!(clean_transcript("我我我们"), "我们");
+    assert_eq!(clean_transcript("就就就是这么"), "就是这么");
+    assert_eq!(clean_transcript("没没有有点"), "没有点");
+    assert_eq!(clean_transcript("我我们就就就是这么"), "我们就是这么");
+}
+
+#[test]
+fn keeps_legitimate_reduplication_and_normal_text() {
+    for raw in [
+        "看看",
+        "想想",
+        "缓缓",
+        "看看书",
+        "想一想",
+        "缓缓地说",
+        "一一对应",
+        "一一列举",
+        "研究研究",
+        "讨论讨论",
+        "干干净净",
+        "整整齐齐",
+        "明明白白",
+        "考虑考虑",
+        "商量商量",
+        "也就是说",
+        "一般来说",
+        "一直都在",
+        "一直都有",
+        "我们我们",
+        "一直一直",
+        "就是就是",
+        "统一一下",
+        "访问问题",
+        "提问问题",
+        "发现现在",
+        "那个方案",
+    ] {
+        assert_eq!(clean_transcript(raw), raw, "{raw}");
+    }
+}
+
+#[test]
+fn onset_stutter_respects_protected_spans() {
+    for raw in ["「一一直」", "“就就是”", "`一一直`"] {
+        assert_eq!(clean_transcript(raw), raw, "{raw}");
+    }
+    assert_eq!(
+        clean_transcript("看「一一直」和一一直"),
+        "看「一一直」和一直"
+    );
+}
+
+#[test]
+fn onset_stutter_handles_string_and_punctuation_boundaries() {
+    assert_eq!(clean_transcript("一一直就是那个"), "一直就是那个");
+    assert_eq!(
+        clean_transcript("我觉得这个方案可可以"),
+        "我觉得这个方案可以"
+    );
+    assert_eq!(clean_transcript("，一一直，"), "一直，");
+    assert_eq!(
+        clean_transcript("它就，一一直，就是那个。"),
+        "它就，一直，就是那个。"
+    );
+    assert_eq!(clean_transcript("一一直。"), "一直。");
+    assert_eq!(clean_transcript("（一一直）"), "（一直）");
+    assert_eq!(
+        clean_transcript("嗯，它就一一直就是那个"),
+        "它就一直就是那个"
+    );
+    assert_eq!(clean_transcript("第3版一一直失败"), "第 3 版一直失败");
+}
+
+#[test]
 fn loop_collapse_does_not_cross_newlines() {
     assert_eq!(clean_transcript("a a a\na a a"), "a a a\na a a");
 }
@@ -288,6 +416,11 @@ fn cleanup_is_idempotent() {
         "1 1 1 1 1",
         "a\n  b\n\nc",
         "嗯，。",
+        "它就一一直就是那个",
+        "一一一直",
+        "没没有有点",
+        "我我我们就就就是这么",
+        "看「一一直」和一一直",
     ] {
         let once = postprocess_asr_text(raw);
         assert_eq!(postprocess_asr_text(&once), once, "not idempotent: {raw:?}");
@@ -303,6 +436,8 @@ fn pathological_long_inputs_stay_linear_time() {
         "嗯,".repeat(20_000),
         "x ".repeat(50_000),
         "`".repeat(50_000),
+        "一".repeat(50_000),
+        "一一直".repeat(20_000),
     ];
     for input in cases {
         let started = Instant::now();

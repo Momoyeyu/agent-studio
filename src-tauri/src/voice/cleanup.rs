@@ -11,6 +11,42 @@ const FILLER_BOUNDARY: [char; 12] = [
 ];
 const MIN_LOOP_REPEATS: usize = 5;
 const MAX_LOOP_TOKEN_CHARS: usize = 16;
+// Closed whitelist of high-frequency two-character function words prone to onset stuttering
+// (`X` + `XY` -> `XY`, e.g. `一一直` -> `一直`). Words whose first character commonly ends a
+// preceding word (`一下` in `统一一下`, `问题` in `访问问题`, `现在` in `发现现在`) stay excluded
+// so normal text is never rewritten.
+const CJK_ONSET_STUTTER_WORDS: [(char, char); 30] = [
+    ('一', '直'),
+    ('就', '是'),
+    ('我', '们'),
+    ('他', '们'),
+    ('你', '们'),
+    ('这', '个'),
+    ('那', '个'),
+    ('这', '样'),
+    ('那', '样'),
+    ('可', '以'),
+    ('应', '该'),
+    ('因', '为'),
+    ('所', '以'),
+    ('但', '是'),
+    ('如', '果'),
+    ('已', '经'),
+    ('还', '是'),
+    ('不', '是'),
+    ('没', '有'),
+    ('什', '么'),
+    ('怎', '么'),
+    ('有', '点'),
+    ('觉', '得'),
+    ('知', '道'),
+    ('时', '候'),
+    ('然', '后'),
+    ('其', '实'),
+    ('可', '能'),
+    ('或', '者'),
+    ('而', '且'),
+];
 
 pub(crate) fn postprocess_asr_text(raw: &str) -> String {
     drop_punctuation_only(clean_transcript(raw))
@@ -158,11 +194,13 @@ fn is_path(token: &str) -> bool {
     windows_drive || token.contains('/')
 }
 
-// Collapses decode loops only: >= 5 identical space-separated tokens or >= 5 identical adjacent
-// CJK characters. Two to four repeats are legitimate emphasis and stay untouched.
+// Collapses decode loops (>= 5 identical space-separated tokens or >= 5 identical adjacent CJK
+// characters) and whitelisted CJK onset stutters (`X` + `XY` -> `XY`). Two to four repeats and
+// non-whitelisted reduplication are legitimate emphasis and stay untouched.
 fn collapse_repeats(text: &str) -> String {
     let tokens = collapse_token_loops(text, &protected_spans(text));
-    collapse_cjk_loops(&tokens, &protected_spans(&tokens))
+    let cjk = collapse_cjk_loops(&tokens, &protected_spans(&tokens));
+    collapse_onset_stutter(&cjk, &protected_spans(&cjk))
 }
 
 fn collapse_token_loops(text: &str, spans: &[Span]) -> String {
@@ -224,6 +262,38 @@ fn collapse_cjk_loops(text: &str, spans: &[Span]) -> String {
             count += 1;
         }
         let keep = if count >= MIN_LOOP_REPEATS { 1 } else { count };
+        for _ in 0..keep {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+// Collapses onset stutters only: a run of >= 2 identical CJK characters `X` immediately followed
+// by `Y` where `XY` is in `CJK_ONSET_STUTTER_WORDS` collapses to a single `X`, leaving `Y` for the
+// next scan step so chained stutters (`没没有有点` -> `没有点`) stay idempotent in one pass.
+// Bare `XX`, AABB, ABAB, `XYXY`, and non-whitelisted words (`一一对应`, `一直都在`) stay untouched.
+fn collapse_onset_stutter(text: &str, spans: &[Span]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        if !is_cjk(ch) || in_span(spans, start) {
+            out.push(ch);
+            continue;
+        }
+        let mut count = 1;
+        while let Some(&(idx, next)) = chars.peek() {
+            if next != ch || in_span(spans, idx) {
+                break;
+            }
+            chars.next();
+            count += 1;
+        }
+        let is_stutter = count >= 2
+            && chars.peek().is_some_and(|&(idx, next)| {
+                !in_span(spans, idx) && CJK_ONSET_STUTTER_WORDS.contains(&(ch, next))
+            });
+        let keep = if is_stutter { 1 } else { count };
         for _ in 0..keep {
             out.push(ch);
         }
