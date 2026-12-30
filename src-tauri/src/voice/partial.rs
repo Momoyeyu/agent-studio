@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::capture::{lock_buffer, CaptureBuffer, LiveSpeechGate};
+use super::capture::{lock_buffer, CaptureBuffer};
 use super::cleanup::postprocess_asr_text;
 use super::session::{sleep_unless_stopped, Phase};
+use super::vad::{lock_detector, SharedDetector};
 use super::{
     VoiceEngine, VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
     MIN_TRANSCRIBE_SAMPLES,
@@ -43,6 +44,7 @@ pub(super) fn spawn(
     manager: &Arc<VoiceManager>,
     generation: u64,
     buffer: Arc<Mutex<CaptureBuffer>>,
+    detector: SharedDetector,
     config: VoiceModelConfig,
     stop: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
@@ -51,7 +53,9 @@ pub(super) fn spawn(
         let mut wait = POLL_INTERVAL;
         let mut audio = PartialAudio::default();
         while sleep_unless_stopped(&stop, wait) {
-            match run_once(&manager, generation, &buffer, &config, &mut audio, &stop) {
+            match run_once(
+                &manager, generation, &buffer, &detector, &config, &mut audio, &stop,
+            ) {
                 Step::Stop => return,
                 Step::PollSoon => wait = POLL_INTERVAL,
                 Step::Backoff => wait = MIN_PARTIAL_INTERVAL,
@@ -75,7 +79,6 @@ enum Step {
 #[derive(Default)]
 struct PartialAudio {
     samples: Vec<f32>,
-    gate: LiveSpeechGate,
     last_decoded: usize,
 }
 
@@ -83,6 +86,7 @@ fn run_once(
     manager: &VoiceManager,
     generation: u64,
     buffer: &Arc<Mutex<CaptureBuffer>>,
+    detector: &SharedDetector,
     config: &VoiceModelConfig,
     audio: &mut PartialAudio,
     stop: &AtomicBool,
@@ -100,7 +104,7 @@ fn run_once(
         audio.samples.reserve(end - audio.samples.len());
         lock_buffer(buffer).copy_since(&mut audio.samples, end);
     }
-    if !audio.gate.detect(&audio.samples) {
+    if !lock_detector(detector).accept(&audio.samples) {
         return Step::PollSoon;
     }
     if stop.load(Ordering::Acquire) {
@@ -160,11 +164,13 @@ pub(super) fn publish(
 mod tests {
     use super::*;
     use crate::voice::capture::measure_speech_activity;
+    use crate::voice::vad::{EnergySpeechDetector, SpeechDetector};
 
     #[test]
-    fn incremental_audio_matches_the_whole_recording_across_frame_boundaries() {
+    fn incremental_energy_detector_matches_the_whole_recording_across_frame_boundaries() {
         let mut buffer = CaptureBuffer::default();
         let mut audio = PartialAudio::default();
+        let mut detector = EnergySpeechDetector::default();
         let mut reference = Vec::new();
         let mut heard = false;
         for (i, length) in [
@@ -184,8 +190,9 @@ mod tests {
             buffer.copy_since(&mut audio.samples, end);
             assert_eq!(reference, audio.samples);
             let expected = measure_speech_activity(&reference).is_speech;
-            assert_eq!(audio.gate.detect(&audio.samples), expected);
-            assert_eq!(audio.gate.detect(&audio.samples), expected);
+            assert_eq!(detector.accept(&audio.samples), expected);
+            assert_eq!(detector.accept(&audio.samples), expected);
+            assert_eq!(detector.finish(), expected);
             heard |= expected;
         }
         assert!(heard);

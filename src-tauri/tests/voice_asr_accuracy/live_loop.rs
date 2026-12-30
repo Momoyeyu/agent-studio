@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use agent_studio_lib::voice::types::{
     VoiceError, VoiceModelConfig, VoiceTranscript, DEFAULT_SAMPLE_RATE,
 };
-use agent_studio_lib::voice::{VoiceEngine, VoiceManager, VoiceStateEvent, VoiceStatus};
+use agent_studio_lib::voice::{
+    SpeechDetector, VoiceEngine, VoiceManager, VoiceStateEvent, VoiceStatus,
+};
 use serde::Serialize;
 
 use super::metrics::{
@@ -44,6 +46,11 @@ impl VoiceEngine for RecordingEngine {
 
     fn prewarm(&self, config: &VoiceModelConfig) {
         self.inner.prewarm(config);
+    }
+
+    // Must forward: the live loop's partial and Stop gates come from the wrapped engine's VAD.
+    fn create_speech_detector(&self, config: &VoiceModelConfig) -> Option<Box<dyn SpeechDetector>> {
+        self.inner.create_speech_detector(config)
     }
 
     fn try_transcribe(

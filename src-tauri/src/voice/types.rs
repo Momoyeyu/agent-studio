@@ -11,6 +11,7 @@ pub const DEFAULT_SAMPLE_RATE: u32 = 16_000;
 const DEFAULT_MODEL_SUBDIR: [&str; 3] = ["runtime", "voice", "sensevoice"];
 const DEFAULT_MODEL_FILE: &str = "model.int8.onnx";
 const DEFAULT_TOKENS_FILE: &str = "tokens.txt";
+const DEFAULT_VAD_FILE: &str = "silero_vad.onnx";
 const DEFAULT_NUM_THREADS: i32 = 4;
 const DEFAULT_LANGUAGE: &str = "auto";
 const DEFAULT_USE_ITN: bool = true;
@@ -138,6 +139,7 @@ pub struct VoiceModelConfig {
     pub model_dir: PathBuf,
     pub model_file: String,
     pub tokens_file: String,
+    pub vad_file: String,
     pub sample_rate: u32,
     pub num_threads: i32,
     pub language: String,
@@ -158,6 +160,7 @@ impl VoiceModelConfig {
             model_dir,
             model_file: DEFAULT_MODEL_FILE.to_string(),
             tokens_file: DEFAULT_TOKENS_FILE.to_string(),
+            vad_file: DEFAULT_VAD_FILE.to_string(),
             sample_rate: DEFAULT_SAMPLE_RATE,
             num_threads: DEFAULT_NUM_THREADS,
             language: DEFAULT_LANGUAGE.to_string(),
@@ -174,10 +177,14 @@ impl VoiceModelConfig {
         self.model_dir.join(&self.tokens_file)
     }
 
+    pub fn vad_path(&self) -> PathBuf {
+        self.model_dir.join(&self.vad_file)
+    }
+
     // Preflighted before opening the mic so a missing bundle fails fast as `model-missing`
     // instead of recording audio that can never be decoded.
     pub fn check_files(&self) -> Result<(), VoiceError> {
-        for path in [self.model_path(), self.tokens_path()] {
+        for path in [self.model_path(), self.tokens_path(), self.vad_path()] {
             if !path.is_file() {
                 return Err(VoiceError::model_missing(format!(
                     "Voice model file missing: {}",

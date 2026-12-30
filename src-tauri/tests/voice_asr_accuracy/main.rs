@@ -108,6 +108,7 @@ impl StubModelDir {
         std::fs::create_dir_all(&model_dir).expect("create stub model dir");
         std::fs::write(model_dir.join("model.int8.onnx"), b"stub").expect("write model");
         std::fs::write(model_dir.join("tokens.txt"), b"stub").expect("write tokens");
+        std::fs::write(model_dir.join("silero_vad.onnx"), b"stub").expect("write vad");
         Self(root)
     }
 }

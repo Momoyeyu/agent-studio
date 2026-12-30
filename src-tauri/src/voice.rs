@@ -5,6 +5,7 @@ mod partial;
 mod session;
 mod ticker;
 pub mod types;
+mod vad;
 
 #[cfg(test)]
 mod tests;
@@ -21,9 +22,11 @@ pub use types::{
     VoiceError, VoiceErrorCode, VoiceModelConfig, VoiceStartResult, VoiceStateEvent, VoiceStatus,
     VoiceTranscript, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV,
 };
+pub use vad::SpeechDetector;
 
 use capture::{lock_buffer, measure_speech_activity};
 use session::{millis, new_session_id, ActiveRecording, Detached, Phase};
+use vad::{lock_detector, EnergySpeechDetector, SharedDetector};
 
 pub const VOICE_STATE_EVENT: &str = "host://voice-state";
 
@@ -125,6 +128,13 @@ impl VoiceManager {
         };
         model_config.check_files()?;
         partial::spawn_prewarm(Arc::clone(&self.engine), model_config.clone());
+        // One detector per recording session; built outside `inner` so model load never blocks
+        // `state()` / `cancel()`.
+        let detector: SharedDetector = Arc::new(Mutex::new(
+            self.engine
+                .create_speech_detector(&model_config)
+                .unwrap_or_else(|| Box::new(EnergySpeechDetector::default())),
+        ));
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let session_id = new_session_id(generation);
         self.reserve_start(&session_id, generation)?;
@@ -138,7 +148,7 @@ impl VoiceManager {
         });
         let buffer = Arc::new(Mutex::new(CaptureBuffer::default()));
         match self.capture.start(Arc::clone(&buffer)) {
-            Ok(stream) => self.finish_start(session_id, generation, buffer, stream),
+            Ok(stream) => self.finish_start(session_id, generation, buffer, stream, detector),
             Err(error) => Err(self.fail_start(&session_id, generation, error)),
         }
     }
@@ -167,6 +177,11 @@ impl VoiceManager {
             error: None,
         });
         let activity = measure_speech_activity(&samples);
+        let (is_speech, vad_backend, vad_summary) = {
+            let mut detector = lock_detector(&recording.detector);
+            detector.accept(&samples);
+            (detector.finish(), detector.backend(), detector.summary())
+        };
         eprintln!(
             "[voice] stop samples={} duration_ms={duration_ms} rms_dbfs={:.1} frame_p50_dbfs={:.1} frame_p95_dbfs={:.1} dynamic_db={:.1} speech={}",
             samples.len(),
@@ -174,9 +189,10 @@ impl VoiceManager {
             activity.frame_p50_dbfs,
             activity.frame_p95_dbfs,
             activity.dynamic_db(),
-            activity.is_speech,
+            is_speech,
         );
-        if samples.len() < MIN_TRANSCRIBE_SAMPLES || !activity.is_speech {
+        eprintln!("[voice] vad backend={vad_backend} {vad_summary}");
+        if samples.len() < MIN_TRANSCRIBE_SAMPLES || !is_speech {
             return self.finish_transcript(
                 session_id,
                 generation,
@@ -261,6 +277,7 @@ impl VoiceManager {
         generation: u64,
         buffer: Arc<Mutex<CaptureBuffer>>,
         stream: Box<dyn CaptureStream>,
+        detector: SharedDetector,
     ) -> Result<VoiceStartResult, VoiceError> {
         let mut inner = self.lock_inner();
         if !matches!(inner.phase, Phase::Starting { generation: active, .. } if active == generation)
@@ -280,6 +297,7 @@ impl VoiceManager {
             self,
             generation,
             Arc::clone(&buffer),
+            Arc::clone(&detector),
             inner.model_config.clone(),
             Arc::clone(&worker_stop),
         );
@@ -288,6 +306,7 @@ impl VoiceManager {
             generation,
             buffer,
             stream,
+            detector,
             worker_stop,
             vec![ticker, partials],
         ));

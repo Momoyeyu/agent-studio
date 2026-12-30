@@ -173,6 +173,18 @@ fn model_dir_prefers_env_override_then_resource_dir() {
     assert_eq!(config.language, "auto");
     assert!(config.use_itn);
     assert_eq!(config.provider, "cpu");
+    assert_eq!(config.vad_file, "silero_vad.onnx");
+    assert_eq!(config.vad_path(), config.model_dir.join("silero_vad.onnx"));
+}
+
+#[test]
+fn check_files_requires_the_vad_model_before_opening_the_mic() {
+    let dir = super::TempModelDir::populated();
+    let config = VoiceModelConfig::in_dir(dir.path.clone());
+    assert!(config.check_files().is_ok());
+    std::fs::remove_file(config.vad_path()).expect("remove vad stub");
+    let error = config.check_files().expect_err("missing vad must fail");
+    assert_eq!(error.code, VoiceErrorCode::ModelMissing);
 }
 
 fn feed_runtime_errors(kinds: &[ErrorKind], offsets_ms: &[u64]) -> CaptureBuffer {

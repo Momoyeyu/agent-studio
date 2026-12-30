@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::capture::{lock_buffer, CaptureBuffer, CaptureStream};
 use super::types::DEFAULT_SAMPLE_RATE;
+use super::vad::SharedDetector;
 
 pub(super) enum Phase {
     Idle,
@@ -25,6 +26,7 @@ pub(super) struct ActiveRecording {
     pub(super) session_id: String,
     pub(super) generation: u64,
     pub(super) buffer: Arc<Mutex<CaptureBuffer>>,
+    pub(super) detector: SharedDetector,
     pub(super) partial_text: String,
     started_at: Instant,
     stream: Option<Box<dyn CaptureStream>>,
@@ -38,6 +40,7 @@ impl ActiveRecording {
         generation: u64,
         buffer: Arc<Mutex<CaptureBuffer>>,
         stream: Box<dyn CaptureStream>,
+        detector: SharedDetector,
         worker_stop: Arc<AtomicBool>,
         workers: Vec<JoinHandle<()>>,
     ) -> Self {
@@ -45,6 +48,7 @@ impl ActiveRecording {
             session_id,
             generation,
             buffer,
+            detector,
             partial_text: String::new(),
             started_at: Instant::now(),
             stream: Some(stream),

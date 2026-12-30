@@ -89,6 +89,7 @@ pub(super) fn mock_resource_dir() -> std::path::PathBuf {
         std::fs::create_dir_all(&model_dir).expect("create preflight dir");
         std::fs::write(model_dir.join("model.int8.onnx"), b"mock").expect("write mock model");
         std::fs::write(model_dir.join("tokens.txt"), b"mock\n").expect("write mock tokens");
+        std::fs::write(model_dir.join("silero_vad.onnx"), b"mock").expect("write mock vad");
         dir
     })
     .clone()

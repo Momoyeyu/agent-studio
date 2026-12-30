@@ -70,6 +70,49 @@ fn recording_engine_counts_attempts_skips_completions_and_delegates_nonblocking(
     assert!(s.partial_decode_ms_sum < 5); // non-blocking inner calls did not block on sleep
 }
 
+#[test]
+fn recording_engine_forwards_create_speech_detector_to_inner() {
+    use agent_studio_lib::voice::SpeechDetector;
+
+    struct MarkerDetector;
+    impl SpeechDetector for MarkerDetector {
+        fn accept(&mut self, _samples: &[f32]) -> bool {
+            true
+        }
+        fn finish(&mut self) -> bool {
+            true
+        }
+        fn backend(&self) -> &'static str {
+            "marker"
+        }
+        fn summary(&self) -> String {
+            String::new()
+        }
+    }
+
+    struct VadInner;
+    impl VoiceEngine for VadInner {
+        fn transcribe(&self, _c: &VoiceModelConfig, _s: &[f32]) -> Result<String, VoiceError> {
+            Ok(String::new())
+        }
+        fn create_speech_detector(&self, _c: &VoiceModelConfig) -> Option<Box<dyn SpeechDetector>> {
+            Some(Box::new(MarkerDetector))
+        }
+    }
+
+    let cfg = VoiceModelConfig::in_dir(std::path::PathBuf::from("/nonexistent"));
+    let (wrapper, _) = RecordingEngine::new(Arc::new(VadInner));
+    let detector = wrapper
+        .create_speech_detector(&cfg)
+        .expect("wrapper must forward the inner detector");
+    assert_eq!(detector.backend(), "marker");
+    let (no_vad, _) = RecordingEngine::new(Arc::new(MockInner {
+        partial_calls: AtomicUsize::new(0),
+        prewarm_calls: AtomicUsize::new(0),
+    }));
+    assert!(no_vad.create_speech_detector(&cfg).is_none());
+}
+
 struct SeqPartialInner {
     calls: AtomicUsize,
 }
