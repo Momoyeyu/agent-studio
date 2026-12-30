@@ -9,7 +9,11 @@ import { ChatErrorRow } from './ChatErrorRow.tsx'
 import { ChatCopyButton, ChatMarkdown } from './ChatMarkdown.tsx'
 import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
 import { ChatProcessGroup } from './ChatProcessGroup.tsx'
-import { ChatEchoSteerButton, PromptActions } from './ChatPromptActions.tsx'
+import {
+  ChatEchoInterruptButton,
+  ChatEchoSteerButton,
+  PromptActions,
+} from './ChatPromptActions.tsx'
 import { SegmentDivider } from './ChatSegmentDivider.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
 import { ChatThinkingIndicator } from './ChatThinkingIndicator.tsx'
@@ -27,6 +31,7 @@ import {
 import { timelineDividerData } from './chat-segment-divider.ts'
 import { buildChatTurns, type ChatTurn, flattenTurnEntries } from './chat-turns.ts'
 import { stripImageManifest } from './composer-doc.ts'
+import { canInterruptPendingEcho } from './interrupt-pending.ts'
 import { canSteerQueuedEcho } from './steer-queued.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
@@ -56,14 +61,14 @@ const ClipboardImageThumb = ({ filePath }: { filePath: string }) => {
 const UserBubble = memo(function UserBubble({
   text,
   status,
-  steerAction,
+  echoAction,
   clipboardScope,
   brand,
   onEditPrompt,
 }: {
   text: string
   status?: LocalChatEcho['status']
-  steerAction?: ReactNode
+  echoAction?: ReactNode
   clipboardScope: ClipboardPreviewScope
   brand: ChatBrandProfile
   onEditPrompt?: (text: string) => void
@@ -105,7 +110,7 @@ const UserBubble = memo(function UserBubble({
           <PromptActions
             text={displayText}
             status={status}
-            steerAction={steerAction}
+            echoAction={echoAction}
             onEditPrompt={onEditPrompt}
           />
         </div>
@@ -123,7 +128,7 @@ const UserBubble = memo(function UserBubble({
       <PromptActions
         text={displayText}
         status={status}
-        steerAction={steerAction}
+        echoAction={echoAction}
         onEditPrompt={onEditPrompt}
       />
     </div>
@@ -306,6 +311,15 @@ export const ChatTimeline = memo(function ChatTimeline({
   const showTurnIndicator = shouldShowTurnIndicator(flattenTurnEntries(turns), turnActive)
   let lastSegmentId: string | null = null
 
+  const renderEchoAction = (echo: LocalChatEcho): ReactNode => {
+    if (!nodeId) return undefined
+    if (canSteerQueuedEcho(echo)) return <ChatEchoSteerButton nodeId={nodeId} echo={echo} />
+    if (canInterruptPendingEcho(echo)) {
+      return <ChatEchoInterruptButton taskId={clipboardScope.taskId} nodeId={nodeId} />
+    }
+    return undefined
+  }
+
   return (
     <ChatNodeScopeContext.Provider value={nodeId ?? null}>
       <div className="space-y-4 select-text" data-chat-brand={brand.family}>
@@ -336,11 +350,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             key={echo.local_id}
             text={echo.text}
             status={echo.status}
-            steerAction={
-              nodeId && canSteerQueuedEcho(echo) ? (
-                <ChatEchoSteerButton nodeId={nodeId} echo={echo} />
-              ) : undefined
-            }
+            echoAction={renderEchoAction(echo)}
             clipboardScope={clipboardScope}
             brand={brand}
             onEditPrompt={echo.status === 'queued' ? undefined : onEditPrompt}
