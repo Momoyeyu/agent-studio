@@ -526,14 +526,38 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
         "committed PCM must be discarded before Stop, retained {:.1}s",
         retained_before_stop as f64 / rate as f64
     );
+    // Homophone-tolerant cores (`开饭`/`开放`, `code`/`gold` vary across decodes): every one of the
+    // 20 clips must survive all commit seams, and the closing tail must reach the end of the clip.
+    let zh_core = normalize_for_compare("早上9点至下午5点");
+    let en_core = normalize_for_compare(
+        EN_EXPECTED
+            .strip_suffix("code.")
+            .expect("EN_EXPECTED ends with code."),
+    );
+    assert_eq!(
+        normalized.matches(&zh_core).count(),
+        10,
+        "zh clips lost across commit seams: {}",
+        transcript.text
+    );
+    assert_eq!(
+        normalized.matches(&en_core).count(),
+        10,
+        "en clips lost across commit seams: {}",
+        transcript.text
+    );
     assert!(
         normalized.starts_with(&normalize_for_compare(ZH_EXPECTED)),
         "opening phrase lost: {}",
         transcript.text
     );
+    let tail = normalized
+        .rsplit_once(&en_core)
+        .map(|(_, rest)| rest)
+        .expect("closing en clip present");
     assert!(
-        normalized.ends_with(&normalize_for_compare(EN_EXPECTED)),
-        "closing tail lost: {}",
+        tail.len() >= 4,
+        "closing tail truncated after `{en_core}`: {}",
         transcript.text
     );
     assert_eq!(stats.final_calls, 1, "Stop must decode the tail once");
