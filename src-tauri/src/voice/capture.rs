@@ -110,32 +110,33 @@ pub fn rms_dbfs(samples: &[f32]) -> f32 {
     (20.0 * rms.log10()) as f32
 }
 
-pub(super) fn split_at_pauses(samples: &[f32]) -> impl Iterator<Item = &[f32]> {
+pub(super) fn phrase_boundaries(samples: &[f32]) -> impl Iterator<Item = usize> + '_ {
     const QUIET_DBFS: f32 = -48.0;
     const PAUSE_FRAMES: usize = 800 / SPEECH_FRAME_MS;
 
     let (frames, _) = samples.as_chunks::<SPEECH_FRAME_SAMPLES>();
     let mut previous_end = None;
     let mut pending_cut = None;
+    frames.iter().enumerate().filter_map(move |(index, frame)| {
+        let level = rms_dbfs(frame);
+        let speech = level >= MIN_SPEECH_FRAME_DBFS;
+        if level < QUIET_DBFS || (!speech && previous_end.is_none()) {
+            return None;
+        }
+        let end = previous_end.replace(index + 1)?;
+        if index - end >= PAUSE_FRAMES {
+            pending_cut = Some(end.midpoint(index) * SPEECH_FRAME_SAMPLES);
+        }
+        if !speech {
+            return None;
+        }
+        pending_cut.take()
+    })
+}
+
+pub(super) fn split_at_pauses(samples: &[f32]) -> impl Iterator<Item = &[f32]> {
     let mut start = 0;
-    frames
-        .iter()
-        .enumerate()
-        .filter_map(move |(index, frame)| {
-            let level = rms_dbfs(frame);
-            let speech = level >= MIN_SPEECH_FRAME_DBFS;
-            if level < QUIET_DBFS || (!speech && previous_end.is_none()) {
-                return None;
-            }
-            let end = previous_end.replace(index + 1)?;
-            if index - end >= PAUSE_FRAMES {
-                pending_cut = Some(end.midpoint(index) * SPEECH_FRAME_SAMPLES);
-            }
-            if !speech {
-                return None;
-            }
-            pending_cut.take()
-        })
+    phrase_boundaries(samples)
         .chain(std::iter::once(samples.len()))
         .map(move |end| {
             let phrase = &samples[start..end];

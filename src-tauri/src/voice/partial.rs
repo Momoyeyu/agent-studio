@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::capture::{lock_buffer, CaptureBuffer};
+use super::capture::{lock_buffer, phrase_boundaries, CaptureBuffer};
 use super::cleanup::{join_segments, postprocess_asr_text};
 use super::session::{
     lock_committed, sleep_unless_stopped, CommittedSegments, Phase, SharedCommitted,
@@ -20,10 +20,6 @@ const MIN_PARTIAL_INTERVAL: Duration = Duration::from_millis(700);
 const MAX_PARTIAL_INTERVAL: Duration = Duration::from_secs(5);
 const MIN_NEW_SAMPLES: usize = MIN_TRANSCRIBE_SAMPLES;
 
-// Segment commits freeze `[committed_end..cut)` once the uncommitted tail reaches
-// `COMMIT_MIN_TAIL_SECONDS` and a pause boundary is available, so per-tick and Stop decodes stay
-// O(tail). Without a pause, force-cut the quietest 32 ms frame at `FORCE_CUT_SECONDS`, keeping
-// `FORCE_CUT_KEEP_TAIL_SECONDS` of the newest audio out of the cut.
 const COMMIT_MIN_TAIL_SECONDS: usize = 15;
 const FORCE_CUT_SECONDS: usize = 20;
 const FORCE_CUT_KEEP_TAIL_SECONDS: usize = 2;
@@ -47,6 +43,7 @@ struct SessionHandles {
     detector: SharedDetector,
     committed: SharedCommitted,
     config: VoiceModelConfig,
+    stop: Arc<AtomicBool>,
 }
 
 pub(super) fn spawn(
@@ -64,13 +61,14 @@ pub(super) fn spawn(
         detector,
         committed,
         config,
+        stop,
     };
     std::thread::spawn(move || {
         let mut next_poll = Instant::now() + POLL_INTERVAL;
         let mut audio = PartialAudio::default();
         loop {
             let wait = next_poll.saturating_duration_since(Instant::now());
-            if !sleep_unless_stopped(&stop, wait.min(POLL_INTERVAL)) {
+            if !sleep_unless_stopped(&handles.stop, wait.min(POLL_INTERVAL)) {
                 return;
             }
             if Instant::now() < next_poll
@@ -78,7 +76,7 @@ pub(super) fn spawn(
             {
                 continue;
             }
-            let delay = match run_once(&manager, generation, &handles, &mut audio, &stop) {
+            let delay = match run_once(&manager, generation, &handles, &mut audio) {
                 Step::Stop => return,
                 Step::PollSoon => POLL_INTERVAL,
                 Step::Backoff => MIN_PARTIAL_INTERVAL,
@@ -134,7 +132,6 @@ impl PartialAudio {
     }
 }
 
-// Picks the absolute sample offset to freeze at, or `None` to keep growing the tail.
 fn choose_commit_cut(
     committed_end: usize,
     end: usize,
@@ -142,6 +139,10 @@ fn choose_commit_cut(
     tail: &[f32],
 ) -> Option<usize> {
     let tail_len = end.saturating_sub(committed_end);
+    let window = &tail[..tail_len.min(tail.len()).min(FORCE_CUT_SAMPLES)];
+    if let Some(cut) = phrase_boundaries(window).last() {
+        return Some(committed_end + cut);
+    }
     if tail_len < COMMIT_MIN_TAIL_SAMPLES {
         return None;
     }
@@ -186,7 +187,6 @@ fn run_once(
     generation: u64,
     handles: &SessionHandles,
     audio: &mut PartialAudio,
-    stop: &AtomicBool,
 ) -> Step {
     let end = {
         let capture = lock_buffer(&handles.buffer);
@@ -216,7 +216,7 @@ fn run_once(
     if !heard_speech {
         return Step::PollSoon;
     }
-    if stop.load(Ordering::Acquire) {
+    if handles.stop.load(Ordering::Acquire) {
         return Step::Stop;
     }
     if audio.pending_cut.is_none() {
@@ -243,10 +243,6 @@ fn run_once(
     audio.decoded(end, decode, &handles.buffer)
 }
 
-// Decodes `[committed.end..cut)` one final time, freezes it, and drops its PCM from the mirror. A
-// busy or failing engine leaves the commit pending so the same audio is retried on the next poll.
-// When a forced cut leaves a speakable tail, it is decoded in the same tick so published text
-// never briefly loses words the previous partial already showed.
 fn commit_segment(
     manager: &VoiceManager,
     generation: u64,
@@ -269,6 +265,9 @@ fn commit_segment(
     audio.advance_commit(cut, &segment);
     audio.pending_cut = None;
     *lock_committed(&handles.committed) = audio.committed.clone();
+    if handles.stop.load(Ordering::Acquire) {
+        return Step::Stop;
+    }
     eprintln!(
         "[voice] commit #{} committed_samples={} tail_samples={} decode_ms={}",
         audio.committed.count,
