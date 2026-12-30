@@ -93,11 +93,61 @@ describe('acceptPolishOutput', () => {
     expect(acceptPolishOutput('好的，明天下午开会', '好的，嗯明天下午开会')).toBe(true)
   })
 
+  it('rejects output that introduces or inflates a digit run absent from the raw transcript', () => {
+    expect(acceptPolishOutput('5 pieces of good', '50 pieces of code')).toBe(false)
+    expect(acceptPolishOutput('把版本升到 v3', '把版本升到 v2')).toBe(false)
+    expect(acceptPolishOutput('2026 年发布', '2025 年发布')).toBe(false)
+    // Splitting or merging runs also invents runs that were never spoken.
+    expect(acceptPolishOutput('31.4', '3.14')).toBe(false)
+    // Repeating a spoken number more times than it appeared is an invented run too.
+    expect(acceptPolishOutput('5 个 5 个', '5 个')).toBe(false)
+    // Converting a spoken Chinese numeral into digits invents a digit run.
+    expect(acceptPolishOutput('明天下午 3 点开会', '明天下午三点开会')).toBe(false)
+
+    expect(
+      evaluatePolishOutput('<output>5 pieces of good</output>', '50 pieces of code')
+    ).toBeNull()
+  })
+
+  it('allows self-repair deletions and spacing tidy around preserved digit runs', () => {
+    expect(acceptPolishOutput('5 个', '3 个，不对，5 个')).toBe(true)
+    expect(acceptPolishOutput('3 个', '3 个，不对，3 个')).toBe(true)
+    expect(acceptPolishOutput('早上 9 点开会。', '嗯早上9点开会')).toBe(true)
+    expect(acceptPolishOutput('2025/01/02 发布', '2025-01-02 发布')).toBe(true)
+
+    expect(evaluatePolishOutput('<output>5 个</output>', '3 个，不对，5 个')).toBe('5 个')
+  })
+
   it('evaluatePolishOutput combines cleaning and acceptance', () => {
     expect(evaluatePolishOutput('<output>明天下午三点开会。</output>', '嗯明天下午三点开会')).toBe(
       '明天下午三点开会。'
     )
     expect(evaluatePolishOutput('Sure, <output>明天开会</output>', '嗯明天开会')).toBeNull()
+  })
+})
+
+describe('VOICE_POLISH_SYSTEM_PROMPT', () => {
+  it('bans lists and Markdown formatting at every length, not just for short utterances', () => {
+    expect(VOICE_POLISH_SYSTEM_PROMPT).toContain(
+      'Never add greetings, headings, lists, bold text, other Markdown formatting, or commentary, regardless of length.'
+    )
+    expect(VOICE_POLISH_SYSTEM_PROMPT).not.toContain('bullet lists, bold text, or commentary.')
+  })
+
+  it('protects negations and prohibitions during self-repair cleanup', () => {
+    expect(VOICE_POLISH_SYSTEM_PROMPT).toMatch(/never drop or flip a negation or prohibition/i)
+    expect(VOICE_POLISH_SYSTEM_PROMPT).toContain('别')
+  })
+
+  it('keeps exactly one few-shot demo and that demo passes the output guard', () => {
+    expect(VOICE_POLISH_SYSTEM_PROMPT.match(/\n<input>\n/g)).toHaveLength(1)
+    expect(VOICE_POLISH_SYSTEM_PROMPT.match(/\n<output>\n/g)).toHaveLength(1)
+    const demo = /<input>\n([\s\S]*?)\n<\/input>\n<output>\n([\s\S]*?)\n<\/output>/.exec(
+      VOICE_POLISH_SYSTEM_PROMPT
+    )
+    expect(demo).not.toBeNull()
+    const [, demoInput = '', demoOutput = ''] = demo ?? []
+    expect(evaluatePolishOutput(demoOutput, demoInput)).toBe(demoOutput)
   })
 })
 

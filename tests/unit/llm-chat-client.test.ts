@@ -237,7 +237,7 @@ describe('streamChatCompletion (injected fetch + fake timers)', () => {
     expect(jsonOutcome).toMatchObject({ ok: true, text: 'pong' })
 
     const manual = createManualStream()
-    manual.push('data: hello \n\ndata: world\n\n')
+    manual.push('data: hello \n\ndata: world\n\ndata: [DONE]\n\n')
     manual.close()
     const rawFetch = vi.fn(async () => sseResponse(manual.stream))
     const rawOutcome = await streamChatCompletion(cloudConfig, baseRequest, {
@@ -701,6 +701,71 @@ describe('streamChatCompletion finish_reason capture', () => {
     )
     expect(outcome).toMatchObject({ ok: true, text: 'pong' })
     expect('finish_reason' in outcome).toBe(false)
+  })
+
+  it('treats a clean SSE EOF without [DONE] or finish_reason as bad_response', async () => {
+    const manual = createManualStream()
+    manual.push(`${deltaFrame('半句没说完')}data: {"choices":[{"delta":{"content":"，"}}]}\n\n`)
+    manual.close()
+
+    const fetchImpl = vi.fn(async () => sseResponse(manual.stream))
+    const outcome = await streamChatCompletion(cloudConfig, baseRequest, {
+      deps: { fetchImpl: fetchImpl as unknown as typeof fetch },
+    })
+    expect(outcome).toMatchObject({ ok: false, error_code: 'bad_response' })
+    expect(JSON.stringify(outcome)).not.toContain('半句没说完')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts an SSE stream that ends after finish_reason without [DONE]', async () => {
+    for (const reason of ['stop', 'length']) {
+      const withNewline = createManualStream()
+      withNewline.push(`${deltaFrame('完整')}${finishFrame(reason)}`)
+      withNewline.close()
+      const outcome = await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: {
+          fetchImpl: (async () => sseResponse(withNewline.stream)) as unknown as typeof fetch,
+        },
+      })
+      expect(outcome).toMatchObject({ ok: true, text: '完整', finish_reason: reason })
+    }
+
+    // Final finish_reason frame flushed at EOF without a trailing newline.
+    const noNewline = createManualStream()
+    noNewline.push(`${deltaFrame('完整')}${finishFrame('stop').trimEnd()}`)
+    noNewline.close()
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: (async () => sseResponse(noNewline.stream)) as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: true, text: '完整', finish_reason: 'stop' })
+  })
+
+  it('accepts a [DONE] sentinel flushed at EOF without a trailing newline', async () => {
+    const manual = createManualStream()
+    manual.push(`${deltaFrame('完整')}data: [DONE]`)
+    manual.close()
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: (async () => sseResponse(manual.stream)) as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: true, text: '完整' })
+  })
+
+  it('keeps the non-SSE JSON fallback intact for generic content types', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: 'pong' } }] }), {
+          headers: { 'content-type': 'text/plain' },
+        })
+    )
+    expect(
+      await streamChatCompletion(
+        cloudConfig,
+        { ...baseRequest, stream: false },
+        { deps: { fetchImpl: fetchImpl as unknown as typeof fetch } }
+      )
+    ).toMatchObject({ ok: true, text: 'pong' })
   })
 })
 

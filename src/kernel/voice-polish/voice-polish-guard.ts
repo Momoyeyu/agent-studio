@@ -51,8 +51,28 @@ const hasAddedMetaPreamble = (cleaned: string, rawInput: string): boolean => {
   return META_PREAMBLES.some((prefix) => cleaned.startsWith(prefix) && !raw.startsWith(prefix))
 }
 
+/** Maximal ASCII digit runs, mirroring `digit_runs` in `src-tauri/src/voice/cleanup.rs`. */
+const digitRuns = (text: string): string[] => text.match(/[0-9]+/g) ?? []
+
 /**
- * Rejects empty, punctuation-only, wildly resized, markup-leaking, or meta-prefaced rewrites.
+ * Polish may drop a self-corrected number ("3 个，不对，5 个" → "5 个"), so unlike the exact
+ * equality in `cleanup.rs` this only requires every output run to exist in the raw transcript
+ * with at least the same multiplicity ("50" → "5" or "5 个" → "5 个 5 个" are rejected).
+ */
+const hasOnlyOriginalDigitRuns = (cleaned: string, rawInput: string): boolean => {
+  const available = new Map<string, number>()
+  for (const run of digitRuns(rawInput)) available.set(run, (available.get(run) ?? 0) + 1)
+  for (const run of digitRuns(cleaned)) {
+    const count = available.get(run) ?? 0
+    if (count === 0) return false
+    available.set(run, count - 1)
+  }
+  return true
+}
+
+/**
+ * Rejects empty, punctuation-only, wildly resized, markup-leaking, meta-prefaced, or
+ * digit-altering rewrites.
  * The `<0.3x` floor only applies from 20 chars up so heavy filler removal on short utterances
  * (e.g. "嗯嗯嗯好的" → "好") is not false-rejected.
  */
@@ -62,6 +82,7 @@ export const acceptPolishOutput = (cleaned: string, rawInput: string): boolean =
   if (rawInput.length >= 20 && cleaned.length < 0.3 * rawInput.length) return false
   if (RESIDUAL_MARKUP.test(cleaned)) return false
   if (hasAddedMetaPreamble(cleaned, rawInput)) return false
+  if (!hasOnlyOriginalDigitRuns(cleaned, rawInput)) return false
   return true
 }
 

@@ -358,6 +358,114 @@ describe('VoicePolishService', () => {
     db.close()
   })
 
+  it('rejects finish_reason length even when the partial output would pass the guard', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+    const looksComplete = '<output>今天下午三点我们开个会讨论一下发布计划。</output>'
+
+    const mocked = new VoicePolishService({
+      db,
+      chat: vi.fn(async () => ({
+        ok: true as const,
+        text: looksComplete,
+        finish_reason: 'length',
+        latency_ms: 5,
+      })) as never,
+    })
+    expect(await mocked.run({ request_id: 'r-len-mocked', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'truncated',
+    })
+
+    const streamed = sseService(
+      db,
+      vi.fn(async () =>
+        sseResponseFrom([
+          sseFrame({ delta: { content: looksComplete }, finish_reason: null }),
+          sseFrame({ delta: {}, finish_reason: 'length' }),
+          'data: [DONE]\n\n',
+        ])
+      )
+    )
+    expect(await streamed.run({ request_id: 'r-len-streamed', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'truncated',
+    })
+
+    expect(warn).toHaveBeenCalledTimes(2)
+    db.close()
+  })
+
+  it('rejects a clean SSE EOF without [DONE] or finish_reason and accepts finish_reason without [DONE]', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+    const content = '<output>今天下午三点我们开个会讨论一下发布计划。</output>'
+
+    const disconnected = sseService(
+      db,
+      vi.fn(async () => sseResponseFrom([sseFrame({ delta: { content }, finish_reason: null })]))
+    )
+    expect(await disconnected.run({ request_id: 'r-eof', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'bad_response',
+    })
+
+    const finishedWithoutDone = sseService(
+      db,
+      vi.fn(async () =>
+        sseResponseFrom([
+          sseFrame({ delta: { content }, finish_reason: null }),
+          sseFrame({ delta: {}, finish_reason: 'stop' }),
+        ])
+      )
+    )
+    expect(await finishedWithoutDone.run({ request_id: 'r-no-done', text: RAW })).toMatchObject({
+      text: '今天下午三点我们开个会讨论一下发布计划。',
+      polished: true,
+      reason: null,
+    })
+    db.close()
+  })
+
+  it('rejects digit-altering rewrites and accepts self-repair digit deletions', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+
+    const altered = new VoicePolishService({
+      db,
+      chat: vi.fn(async () => ({
+        ok: true as const,
+        text: '<output>5 pieces of good</output>',
+        finish_reason: 'stop',
+        latency_ms: 5,
+      })) as never,
+    })
+    expect(await altered.run({ request_id: 'r-digit', text: '50 pieces of code' })).toMatchObject({
+      text: '50 pieces of code',
+      polished: false,
+      reason: 'guard_rejected',
+    })
+
+    const repaired = new VoicePolishService({
+      db,
+      chat: vi.fn(async () => ({
+        ok: true as const,
+        text: '<output>5 个</output>',
+        finish_reason: 'stop',
+        latency_ms: 5,
+      })) as never,
+    })
+    expect(await repaired.run({ request_id: 'r-repair', text: '3 个，不对，5 个' })).toMatchObject({
+      text: '5 个',
+      polished: true,
+      reason: null,
+    })
+    db.close()
+  })
+
   it('still enforces the hard timeout when a reasoning stream never finishes within the larger budget', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const db = setupDb()
