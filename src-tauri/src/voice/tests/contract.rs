@@ -30,6 +30,7 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
             "elapsedMs": 1_250,
             "level": 0.0,
             "partialText": "",
+            "capReached": false,
             "error": { "code": "permission-denied", "message": "denied" },
         })
     );
@@ -39,6 +40,7 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
         elapsed_ms: 900,
         level: 0.5,
         partial_text: "你好".into(),
+        cap_reached: true,
         error: None,
     })
     .expect("json");
@@ -50,6 +52,7 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
             "elapsedMs": 900,
             "level": 0.5,
             "partialText": "你好",
+            "capReached": true,
             "error": null,
         })
     );
@@ -63,6 +66,7 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
         text: "你好".into(),
         duration_ms: 2_000,
         elapsed_ms: 310,
+        cap_reached: true,
     })
     .expect("json");
     assert_eq!(
@@ -72,6 +76,7 @@ fn contract_types_serialize_with_camel_case_and_kebab_case() {
             "text": "你好",
             "durationMs": 2_000,
             "elapsedMs": 310,
+            "capReached": true,
         })
     );
     let codes = [
@@ -114,6 +119,9 @@ fn capture_buffer_enforces_120_second_cap_and_normalizes_level() {
     buffer.push_samples(&vec![0.9_f32; 100]);
     assert_eq!(buffer.sample_count(), MAX_RECORDING_SAMPLES);
     assert_eq!(samples_to_ms(MAX_RECORDING_SAMPLES), 120_000);
+    // Hitting the cap is not a failure: the audio must survive for the normal Stop flow.
+    assert!(buffer.failure().is_none());
+    assert!(!VoiceStateEvent::idle(None, 0, None).cap_reached);
 
     assert_eq!(normalize_rms(&[]), 0.0);
     assert_eq!(normalize_rms(&[0.0; 128]), 0.0);
