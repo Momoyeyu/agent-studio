@@ -6,14 +6,24 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readJsonlWindowBackwards } from '../../src/kernel/chat-tailer.ts'
 import { dispatchRpc } from '../../src/kernel/control-rpc.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { ensureNodeSessionSegment } from '../../src/kernel/db-session-segments.ts'
+import {
+  closeSegment,
+  ensureNodeSessionSegment,
+  insertSegment,
+  latestSegment,
+} from '../../src/kernel/db-session-segments.ts'
 import { listUnconfirmedUserMessages } from '../../src/kernel/db-user-messages.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 import { reconcileUserMessageDelivery } from '../../src/kernel/user-message-reconcile.ts'
 import { WakeDelivery, type WakeDeliveryDeps } from '../../src/kernel/wake-delivery.ts'
-import type { AgentNode, MessageDelivery, StudioEvent } from '../../src/shared/types.ts'
+import type {
+  AgentNode,
+  ChatSessionSegmentKind,
+  MessageDelivery,
+  StudioEvent,
+} from '../../src/shared/types.ts'
 
 vi.mock('../../src/kernel/chat-tailer.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/kernel/chat-tailer.ts')>()
@@ -21,6 +31,7 @@ vi.mock('../../src/kernel/chat-tailer.ts', async (importOriginal) => {
 })
 
 const SESSION_ID = '33333333-4444-4555-8666-777777777777'
+const SESSION_ID_2 = '44444444-5555-4666-8777-888888888888'
 const dbs: StudioDb[] = []
 const dirs: string[] = []
 
@@ -92,10 +103,13 @@ const seed = (cwd = makeDir('studio-honest-cwd-')) => {
   )
   ensureNodeSessionSegment(db.db, root, 1000)
   const slug = cwd.replace(/[^a-zA-Z0-9]/g, '-')
-  const transcript = join(claudeConfig, 'projects', slug, `${SESSION_ID}.jsonl`)
-  const writeTranscript = (lines: string[]) => {
-    mkdirSync(dirname(transcript), { recursive: true })
-    writeFileSync(transcript, lines.join(''))
+  const claudeTranscriptFor = (sessionId: string) =>
+    join(claudeConfig, 'projects', slug, `${sessionId}.jsonl`)
+  const transcript = claudeTranscriptFor(SESSION_ID)
+  const writeTranscript = (lines: string[], sessionId = SESSION_ID) => {
+    const file = claudeTranscriptFor(sessionId)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, lines.join(''))
   }
   const insertUserPrompt = (body: string, delivery: MessageDelivery, createdAt = Date.now()) => {
     const msg = db.insertMessage({
@@ -111,6 +125,41 @@ const seed = (cwd = makeDir('studio-honest-cwd-')) => {
   }
   const rowOf = (id: string) => db.listMessages(root.task_id, root.id).find((m) => m.id === id)
   return { db, root, transcript, writeTranscript, insertUserPrompt, rowOf }
+}
+
+const kimiTurn = (turnId: string, text: string, createdAt: number): string =>
+  `${JSON.stringify({
+    type: 'turn.prompt',
+    time: createdAt,
+    turnId,
+    input: [{ type: 'text', text }],
+  })}\n`
+
+// Mirrors a `/clear` or handoff rotation: close the open segment and open a new one with its own
+// session_id (and optionally a new preset), leaving the old transcript untouched on disk.
+const rotateSegment = (
+  db: StudioDb,
+  node: AgentNode,
+  input: { kind: ChatSessionSegmentKind; sessionId: string; at: number; presetId?: string }
+) => {
+  const current = latestSegment(db.db, node.id)
+  if (current) closeSegment(db.db, current, input.at)
+  const nextPreset = input.presetId ?? node.preset_id
+  if (input.presetId && input.presetId !== node.preset_id) {
+    db.updateNode(node.id, { preset_id: input.presetId, session_id: input.sessionId })
+  } else {
+    db.updateNode(node.id, { session_id: input.sessionId })
+  }
+  return insertSegment(
+    db.db,
+    { ...node, preset_id: nextPreset },
+    {
+      kind: input.kind,
+      sessionId: input.sessionId,
+      fromPresetId: nextPreset === node.preset_id ? null : node.preset_id,
+      startedAt: input.at,
+    }
+  )
 }
 
 const makeDelivery = (db: StudioDb, node: AgentNode) => {
@@ -353,6 +402,83 @@ describe('startup reconciliation against the resumed session log', () => {
     expect(transcript).toContain(SESSION_ID)
     expect(reconcileUserMessageDelivery(db, now)).toEqual([])
     expect(rowOf(missing)?.delivery).toBe('unconfirmed')
+  })
+
+  it('does not false-flag a prompt landed before /clear when segment 2 has an empty log', () => {
+    const { db, root, writeTranscript, insertUserPrompt, rowOf } = seed()
+    const now = Date.now()
+    const beforeClear = insertUserPrompt('ran in segment 1', 'delivered', now - 120_000)
+    writeTranscript([claudeTurn('u-1', 'ran in segment 1', now - 119_000)])
+    rotateSegment(db, root, { kind: 'clear', sessionId: SESSION_ID_2, at: now - 60_000 })
+    // Segment 2's brand-new transcript exists on disk with only a newer turn, so a naive
+    // latest-segment scan reads it to EOF (coveredFrom = -Infinity) and false-flags segment 1.
+    writeTranscript([claudeTurn('u-2', 'fresh turn after clear', now - 30_000)], SESSION_ID_2)
+
+    expect(reconcileUserMessageDelivery(db, now)).toEqual([])
+    expect(rowOf(beforeClear)).toMatchObject({ delivery: 'delivered', delivery_reason: null })
+    expect(listUnconfirmedUserMessages(db, { nodeId: root.id }, now)).toEqual([])
+  })
+
+  it('still flags a prompt genuinely lost in segment 1 after /clear creates segment 2', () => {
+    const { db, root, writeTranscript, insertUserPrompt, rowOf } = seed()
+    const now = Date.now()
+    writeTranscript([claudeTurn('u-old', 'earlier landed turn', now - 300_000)])
+    const lost = insertUserPrompt('lost in segment 1', 'delivered', now - 120_000)
+    rotateSegment(db, root, { kind: 'clear', sessionId: SESSION_ID_2, at: now - 60_000 })
+    writeTranscript([claudeTurn('u-2', 'fresh turn after clear', now - 30_000)], SESSION_ID_2)
+
+    expect(reconcileUserMessageDelivery(db, now)).toEqual([
+      { task_id: root.task_id, node_id: root.id },
+    ])
+    expect(rowOf(lost)).toMatchObject({
+      delivery: 'failed',
+      delivery_reason: 'not_in_session_log',
+    })
+  })
+
+  it('audits each segment with its own preset across a handoff without false-flagging', () => {
+    const { db, root, writeTranscript, insertUserPrompt, rowOf } = seed()
+    const kimiHome = makeDir('studio-honest-kimi-')
+    db.upsertPreset({
+      id: 'test-kimi',
+      base_preset_id: 'kimi',
+      display_name: 'Test kimi',
+      command: 'echo',
+      env: { KIMI_CODE_HOME: kimiHome },
+    })
+    const now = Date.now()
+    const beforeHandoff = insertUserPrompt('claude turn before handoff', 'delivered', now - 180_000)
+    writeTranscript([claudeTurn('u-1', 'claude turn before handoff', now - 179_000)])
+
+    rotateSegment(db, root, {
+      kind: 'handoff',
+      sessionId: SESSION_ID_2,
+      at: now - 120_000,
+      presetId: 'test-kimi',
+    })
+    const landedKimi = insertUserPrompt('kimi turn landed', 'unconfirmed', now - 60_000)
+    const lostKimi = insertUserPrompt('kimi turn dropped', 'unconfirmed', now - 30_000)
+    const wirePath = join(
+      kimiHome,
+      'sessions',
+      'wd_synthetic',
+      `session_${SESSION_ID_2}`,
+      'agents',
+      'main',
+      'wire.jsonl'
+    )
+    mkdirSync(dirname(wirePath), { recursive: true })
+    writeFileSync(wirePath, kimiTurn('t-1', 'kimi turn landed', now - 59_000))
+
+    expect(reconcileUserMessageDelivery(db, now)).toEqual([
+      { task_id: root.task_id, node_id: root.id },
+    ])
+    expect(rowOf(beforeHandoff)).toMatchObject({ delivery: 'delivered', delivery_reason: null })
+    expect(rowOf(landedKimi)).toMatchObject({ delivery: 'delivered', delivery_reason: null })
+    expect(rowOf(lostKimi)).toMatchObject({
+      delivery: 'failed',
+      delivery_reason: 'not_in_session_log',
+    })
   })
 })
 

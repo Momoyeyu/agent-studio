@@ -9,7 +9,7 @@ import {
 import { isSqliteChatPath } from './chat-sqlite.ts'
 import { readJsonlWindowBackwards } from './chat-tailer.ts'
 import type { StudioDb } from './db.ts'
-import { latestSegment } from './db-session-segments.ts'
+import { listSessionSegments } from './db-session-segments.ts'
 import {
   listUserMessagesToReconcile,
   UNCONFIRMED_USER_MESSAGE_WINDOW_MS,
@@ -34,6 +34,20 @@ interface TranscriptUserTurn {
   consumed: boolean
 }
 
+interface SegmentScan {
+  turns: TranscriptUserTurn[]
+  // Earliest timestamp proven to be covered by the scan; -Infinity when the whole file was read.
+  // null means the scan could not establish coverage, so absence proves nothing.
+  coveredFrom: number | null
+}
+
+interface RowAudit {
+  row: UserMessageRow
+  owners: number
+  absentProofs: number
+  landed: boolean
+}
+
 const normalize = (value: string): string => value.replaceAll('\r\n', '\n').trim()
 
 const textMatches = (sent: string, incoming: string): boolean => {
@@ -56,18 +70,11 @@ const locateReconcileFiles = (
   return file ? [file] : []
 }
 
-interface ScanResult {
-  turns: TranscriptUserTurn[]
-  // Earliest timestamp proven to be covered by the scan; -Infinity when the whole file was read.
-  // null means the scan could not establish coverage, so absence proves nothing.
-  coveredFrom: number | null
-}
-
 const scanTranscript = (
   file: SafeTranscriptFile,
   brand: string,
   oldestNeededAt: number
-): ScanResult | null => {
+): SegmentScan | null => {
   // SQLite-backed (OpenCode) and single-document (Gemini/Qwen) logs are not line-scannable here.
   if (isSqliteChatPath(file.realPath)) return null
   const parser = createChatParser(brand)
@@ -96,35 +103,51 @@ const scanTranscript = (
   return { turns, coveredFrom: null }
 }
 
-const reconcileNodeRows = (
+const scanSegment = (
   db: StudioDb,
-  nodeId: string,
-  rows: readonly UserMessageRow[]
-): FlaggedUserMessage[] => {
-  const node = db.getNode(nodeId)
-  if (!node) return []
-  const segment = latestSegment(db.db, nodeId)
-  if (!segment?.session_id) return []
+  node: AgentNode,
+  segment: ChatSessionSegment,
+  oldestNeededAt: number
+): SegmentScan | null => {
+  if (!segment.session_id) return null
   const { brand } = resolveSegmentPreset(db, node, segment)
   const files = locateReconcileFiles(db, node, segment, brand)
-  if (files.length === 0) return []
+  if (files.length === 0) return null
 
-  const oldestNeededAt = (rows[0]?.created_at ?? 0) - CLOCK_TOLERANCE_MS
   const turns: TranscriptUserTurn[] = []
-  let coveredFrom: number | null = Number.NEGATIVE_INFINITY
+  let coveredFrom = Number.NEGATIVE_INFINITY
   for (const file of files) {
     const scanned = scanTranscript(file, brand, oldestNeededAt)
-    if (!scanned || scanned.coveredFrom === null) return []
-    coveredFrom = coveredFrom === null ? null : Math.max(coveredFrom, scanned.coveredFrom)
+    if (!scanned || scanned.coveredFrom === null) return null
+    coveredFrom = Math.max(coveredFrom, scanned.coveredFrom)
     turns.push(...scanned.turns)
   }
   turns.sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))
+  return { turns, coveredFrom }
+}
 
-  const flagged: FlaggedUserMessage[] = []
-  for (const row of rows) {
+const segmentsCovering = (
+  segments: readonly ChatSessionSegment[],
+  createdAt: number
+): ChatSessionSegment[] =>
+  segments.filter(
+    (segment) =>
+      createdAt >= segment.started_at &&
+      (segment.ended_at === null || createdAt <= segment.ended_at)
+  )
+
+const auditSegmentRows = (
+  scan: SegmentScan,
+  segRows: readonly UserMessageRow[],
+  audits: Map<string, RowAudit>,
+  db: StudioDb
+): void => {
+  for (const row of segRows) {
+    const audit = audits.get(row.id)
+    if (!audit || audit.landed) continue
     const sent = normalize(row.body)
     const earliest = row.created_at - CLOCK_TOLERANCE_MS
-    const match = turns.find(
+    const match = scan.turns.find(
       (turn) =>
         !turn.consumed &&
         (turn.created_at === null || turn.created_at >= earliest) &&
@@ -132,11 +155,45 @@ const reconcileNodeRows = (
     )
     if (match) {
       match.consumed = true
+      audit.landed = true
       if (row.delivery !== 'delivered') db.setMessageDelivery(row.id, 'delivered')
       continue
     }
-    // Only a scan that reached back past this prompt can prove it never landed.
-    if (coveredFrom === null || earliest < coveredFrom) continue
+    // Only a scan that reached back past this prompt can prove it never landed in this segment.
+    if (scan.coveredFrom !== null && earliest >= scan.coveredFrom) audit.absentProofs += 1
+  }
+}
+
+const reconcileNodeRows = (
+  db: StudioDb,
+  nodeId: string,
+  rows: readonly UserMessageRow[]
+): FlaggedUserMessage[] => {
+  const node = db.getNode(nodeId)
+  if (!node) return []
+  const segments = listSessionSegments(db.db, nodeId)
+  const audits = new Map<string, RowAudit>()
+  const bySegment = new Map<string, { segment: ChatSessionSegment; rows: UserMessageRow[] }>()
+  for (const row of rows) {
+    const owners = segmentsCovering(segments, row.created_at)
+    audits.set(row.id, { row, owners: owners.length, absentProofs: 0, landed: false })
+    for (const segment of owners) {
+      const bucket = bySegment.get(segment.id)
+      if (bucket) bucket.rows.push(row)
+      else bySegment.set(segment.id, { segment, rows: [row] })
+    }
+  }
+
+  for (const { segment, rows: segRows } of bySegment.values()) {
+    const oldestNeededAt = (segRows[0]?.created_at ?? 0) - CLOCK_TOLERANCE_MS
+    const scan = scanSegment(db, node, segment, oldestNeededAt)
+    if (scan) auditSegmentRows(scan, segRows, audits, db)
+  }
+
+  const flagged: FlaggedUserMessage[] = []
+  for (const { row, owners, absentProofs, landed } of audits.values()) {
+    // Flag only when every segment that could own this prompt proves it never landed.
+    if (landed || owners === 0 || absentProofs < owners) continue
     // `pending` means Studio never wrote the bytes; startup failing stamps `kernel_restart`.
     if (row.delivery === 'pending') continue
     db.setMessageDelivery(row.id, 'failed', 'not_in_session_log')
@@ -146,10 +203,10 @@ const reconcileNodeRows = (
 }
 
 /**
- * Startup audit of recent direct user prompts against the resumed harness session log.
+ * Startup audit of recent direct user prompts against the owning session segment's log.
  * Landed prompts are promoted to `delivered`; prompts proven absent are flagged `failed`
  * (`not_in_session_log`) for explicit user-confirmed resend. Never resends, and is a no-op
- * whenever the session log is unavailable or the scan cannot reach back far enough.
+ * whenever no segment covers the prompt, the log is unavailable, or the scan cannot reach back.
  */
 export const reconcileUserMessageDelivery = (
   db: StudioDb,
