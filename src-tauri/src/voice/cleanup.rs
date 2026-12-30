@@ -52,6 +52,46 @@ pub(crate) fn postprocess_asr_text(raw: &str) -> String {
     drop_punctuation_only(clean_transcript(raw))
 }
 
+// Joins a frozen committed prefix with a freshly decoded tail across a segment cut. Both sides
+// were already cleaned per chunk, so only cross-cut artifacts are repaired here:
+//   - a digit run split by the cut ("20" + "24") re-joins without a space;
+//   - a comma dangling at the end of the prefix is dropped because the tail opens a new clause;
+//   - leading clause punctuation on the tail attaches directly;
+//   - otherwise one space separates the sides, except between two CJK characters (or after CJK
+//     sentence punctuation followed by CJK), mirroring `space_cjk_latin`.
+pub(super) fn join_segments(committed: &str, tail: &str) -> String {
+    let left = committed.trim_end();
+    let right = tail.trim_start();
+    if left.is_empty() {
+        return right.to_string();
+    }
+    if right.is_empty() {
+        return left.to_string();
+    }
+    let last = left.chars().next_back().unwrap_or('\0');
+    let first = right.chars().next().unwrap_or('\0');
+    if last.is_ascii_digit() && first.is_ascii_digit() {
+        return format!("{left}{right}");
+    }
+    let left = left.trim_end_matches(is_comma);
+    let Some(last) = left.chars().next_back() else {
+        return right.to_string();
+    };
+    if is_comma(first)
+        || matches!(
+            first,
+            '。' | '.' | '！' | '？' | '!' | '?' | '；' | ';' | '：' | ':'
+        )
+    {
+        return format!("{left}{right}");
+    }
+    let cjk_join = (is_cjk(last) || matches!(last, '。' | '！' | '？')) && is_cjk(first);
+    if cjk_join {
+        return format!("{left}{right}");
+    }
+    format!("{left} {right}")
+}
+
 pub(crate) fn clean_transcript(raw: &str) -> String {
     let original = raw.trim();
     if original.is_empty() {

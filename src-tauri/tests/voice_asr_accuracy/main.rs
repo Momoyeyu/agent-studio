@@ -32,6 +32,8 @@ mod polish;
 mod polish_score;
 #[cfg(test)]
 mod polish_tests;
+#[cfg(test)]
+mod segment_commit;
 mod streaming;
 mod stress;
 mod stress_gate;

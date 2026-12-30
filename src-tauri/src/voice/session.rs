@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,23 @@ pub(super) enum Detached {
     Recording(ActiveRecording),
 }
 
+// Prefix frozen by pause-aligned segment commits during recording (#3 Stage 1). Written only by
+// the live partial worker and read by `stop()` after `release()` joins that worker.
+#[derive(Default, Clone)]
+pub(super) struct CommittedSegments {
+    pub(super) text: String,
+    pub(super) end: usize,
+    pub(super) count: usize,
+}
+
+pub(super) type SharedCommitted = Arc<Mutex<CommittedSegments>>;
+
+pub(super) fn lock_committed(committed: &SharedCommitted) -> MutexGuard<'_, CommittedSegments> {
+    committed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 // Owns the live microphone stream, its 16 kHz buffer, and the background workers (100 ms progress
 // ticker and live partial decoder). Dropping or releasing it always stops the microphone first.
 pub(super) struct ActiveRecording {
@@ -27,6 +44,7 @@ pub(super) struct ActiveRecording {
     pub(super) generation: u64,
     pub(super) buffer: Arc<Mutex<CaptureBuffer>>,
     pub(super) detector: SharedDetector,
+    pub(super) committed: SharedCommitted,
     pub(super) partial_text: String,
     started_at: Instant,
     stream: Option<Box<dyn CaptureStream>>,
@@ -35,12 +53,14 @@ pub(super) struct ActiveRecording {
 }
 
 impl ActiveRecording {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         session_id: String,
         generation: u64,
         buffer: Arc<Mutex<CaptureBuffer>>,
         stream: Box<dyn CaptureStream>,
         detector: SharedDetector,
+        committed: SharedCommitted,
         worker_stop: Arc<AtomicBool>,
         workers: Vec<JoinHandle<()>>,
     ) -> Self {
@@ -49,6 +69,7 @@ impl ActiveRecording {
             generation,
             buffer,
             detector,
+            committed,
             partial_text: String::new(),
             started_at: Instant::now(),
             stream: Some(stream),
@@ -60,7 +81,7 @@ impl ActiveRecording {
     // Must never run while holding `VoiceManager::inner`: joining a worker while it waits on that
     // lock would deadlock. Drops the stream first so the audio callback stops touching the buffer
     // before the samples are drained.
-    pub(super) fn release(&mut self) -> Vec<f32> {
+    pub(super) fn release(&mut self) -> (Vec<f32>, CommittedSegments) {
         self.worker_stop.store(true, Ordering::SeqCst);
         for worker in &self.workers {
             worker.thread().unpark();
@@ -72,7 +93,8 @@ impl ActiveRecording {
                 let _ = worker.join();
             }
         }
-        lock_buffer(&self.buffer).take_samples()
+        let committed = std::mem::take(&mut *lock_committed(&self.committed));
+        (lock_buffer(&self.buffer).take_samples(), committed)
     }
 
     pub(super) fn elapsed_ms(&self) -> u64 {
