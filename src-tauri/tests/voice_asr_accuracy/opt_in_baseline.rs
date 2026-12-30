@@ -1,0 +1,124 @@
+use std::sync::Arc;
+
+use agent_studio_lib::voice::{SenseVoiceEngine, VoiceEngine};
+use serde::Serialize;
+
+use super::metrics::{char_cer, mixed_cer, word_wer};
+use super::polish::{run_loopback_harness, sse_response, PolishScorecardReport};
+use super::stress::{run_stress_baseline, StressBaselineReport};
+use super::{load_reference_clips, resolve_harness_env};
+
+#[derive(Debug, Serialize)]
+struct ReferenceAsrScore {
+    name: String,
+    reference: String,
+    asr_text: String,
+    char_cer_rate: f64,
+    word_wer_rate: f64,
+    mixed_cer_rate: f64,
+    exact_normalized_match: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct OptInBaselineReport {
+    commit_label: String,
+    stress_and_m1: StressBaselineReport,
+    reference_asr_scores: Vec<ReferenceAsrScore>,
+    polish_loopback_scorecard: PolishScorecardReport,
+    mock_polish_scorecard: PolishScorecardReport,
+    polish_loopback_stderr_fallback_lines: usize,
+}
+
+fn write_report_if_requested(report: &OptInBaselineReport) {
+    if let Some(dir) = std::env::var_os("AGENT_STUDIO_D7_REPORT_DIR").filter(|v| !v.is_empty()) {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("create AGENT_STUDIO_D7_REPORT_DIR");
+        let json = serde_json::to_vec_pretty(report).expect("serialize baseline report");
+        std::fs::write(dir.join("d7-baseline-3151ea05.json"), json).expect("write baseline json");
+    }
+}
+
+#[test]
+fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
+    let Some((config, fixture_dir)) = resolve_harness_env() else {
+        eprintln!("SKIP D7 opt-in baseline: set AGENT_STUDIO_VOICE_MODEL_DIR and AGENT_STUDIO_VOICE_FIXTURE_DIR");
+        return;
+    };
+    let engine = Arc::new(SenseVoiceEngine::default());
+    engine.prewarm(&config);
+
+    let stress_report = run_stress_baseline(Arc::clone(&engine), &fixture_dir);
+    for run in &stress_report.realtime_m1_runs {
+        assert_eq!(run.report.stop_error, None);
+    }
+
+    let clips = load_reference_clips(&fixture_dir);
+    let mut reference_asr_scores = Vec::new();
+    let mut polish_cases = Vec::new();
+    for (name, samples, expected) in clips.iter().take(3) {
+        let text = engine
+            .transcribe(&config, samples)
+            .expect("transcribe reference clip");
+        reference_asr_scores.push(ReferenceAsrScore {
+            name: name.clone(),
+            reference: expected.to_string(),
+            asr_text: text.clone(),
+            char_cer_rate: char_cer(expected, &text).rate,
+            word_wer_rate: word_wer(expected, &text).rate,
+            mixed_cer_rate: mixed_cer(expected, &text).rate,
+            exact_normalized_match: super::normalize_for_compare(&text)
+                == super::normalize_for_compare(expected),
+        });
+
+        // Feed the REAL ASR output into the loopback harness with ideal scripted polish output.
+        let ideal = sse_response(expected, 0, 2, "stop");
+        polish_cases.push(super::polish::PolishMockCase {
+            id: format!("real_asr_{name}_ideal_polish"),
+            text: text.clone(),
+            reference: expected.to_string(),
+            identifiers: Vec::new(),
+            polish_enabled: true,
+            runner_polish_active: true,
+            run_runner: true,
+            responses: vec![ideal],
+        });
+    }
+
+    let loopback = run_loopback_harness(&polish_cases)
+        .expect("loopback polish harness must run (node >=22.7 required for opt-in baseline)");
+    let polished_mean_cer: f64 = loopback
+        .scorecard
+        .cases
+        .iter()
+        .map(|c| c.polished_char_cer_rate)
+        .sum::<f64>()
+        / loopback.scorecard.cases.len().max(1) as f64;
+    assert!(
+        polished_mean_cer < 1e-9,
+        "ideal scripted polish against reference should have 0 CER"
+    );
+
+    let stderr_fallback_lines = loopback.stderr_text.lines().count();
+
+    let mock_loopback = run_loopback_harness(&super::polish_tests::default_loopback_cases())
+        .expect("mock loopback polish harness must run");
+    let report = OptInBaselineReport {
+        commit_label: "3151ea05".to_string(),
+        stress_and_m1: stress_report,
+        reference_asr_scores,
+        polish_loopback_scorecard: loopback.scorecard,
+        mock_polish_scorecard: mock_loopback.scorecard,
+        polish_loopback_stderr_fallback_lines: stderr_fallback_lines,
+    };
+    write_report_if_requested(&report);
+
+    // Sanity assertions on baseline integrity (baseline numbers themselves reported in JSON).
+    assert_eq!(report.reference_asr_scores.len(), 3);
+    assert!(!report.stress_and_m1.realtime_m1_runs.is_empty());
+    for run in &report.stress_and_m1.realtime_m1_runs {
+        assert_eq!(run.report.stale_recording_events_after_terminal, 0);
+        assert!(!run.report.wait_deadline_hit);
+    }
+    assert_eq!(report.stress_and_m1.summary.quiet_recall_cases, 6);
+    assert!(report.stress_and_m1.summary.non_speech_model_cases >= 10);
+}

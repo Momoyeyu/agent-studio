@@ -4,7 +4,7 @@ use agent_studio_lib::voice::capture::rms_dbfs;
 use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
 
 // Rescales `samples` in place so whole-buffer RMS sits exactly at `target_dbfs`.
-fn scale_to_dbfs(samples: &mut [f32], target_dbfs: f32) {
+pub(super) fn scale_to_dbfs(samples: &mut [f32], target_dbfs: f32) {
     let current = rms_dbfs(samples);
     if current <= -179.0 {
         return;
@@ -105,4 +105,79 @@ pub(super) fn room_noise_cases() -> Vec<(String, Vec<f32>)> {
         }
     }
     cases
+}
+
+// Deterministic 100 ms frame-aligned damped-sine clicks on a pink-noise floor. Each selected
+// 100 ms frame has exact click RMS `click_dbfs`, letting tests place an exact K loud frames in N.
+pub(super) fn click_train_with_floor(
+    seconds: usize,
+    loud_frame_indices: &[usize],
+    click_dbfs: f32,
+    floor_dbfs: f32,
+) -> Vec<f32> {
+    const FRAME: usize = DEFAULT_SAMPLE_RATE as usize / 10;
+    let mut out = pink_noise(seconds * DEFAULT_SAMPLE_RATE as usize, floor_dbfs);
+    for &idx in loud_frame_indices {
+        let start = idx * FRAME;
+        if start + FRAME > out.len() {
+            continue;
+        }
+        let mut click: Vec<f32> = (0..FRAME)
+            .map(|i| {
+                let t = i as f32 / DEFAULT_SAMPLE_RATE as f32;
+                let envelope = (-t * 90.0).exp();
+                (2.0 * std::f32::consts::PI * 2_200.0 * t).sin() * envelope
+            })
+            .collect();
+        scale_to_dbfs(&mut click, click_dbfs);
+        out[start..start + FRAME].copy_from_slice(&click);
+    }
+    out
+}
+
+// Mixes noise tiled to speech length at exact SNR (speech_rms_dbfs - noise_rms_dbfs = snr_db).
+pub(super) fn mix_at_snr(speech: &[f32], noise: &[f32], snr_db: f32) -> Vec<f32> {
+    if speech.is_empty() || noise.is_empty() {
+        return speech.to_vec();
+    }
+    let speech_db = rms_dbfs(speech);
+    let tiled: Vec<f32> = (0..speech.len()).map(|i| noise[i % noise.len()]).collect();
+    let mut scaled = tiled;
+    if speech_db > -150.0 {
+        scale_to_dbfs(&mut scaled, speech_db - snr_db);
+    } else {
+        scale_to_dbfs(&mut scaled, -120.0);
+    }
+    speech
+        .iter()
+        .zip(scaled.iter())
+        .map(|(s, n)| s + n)
+        .collect()
+}
+
+pub(super) fn concat_segments(segments: &[&[f32]]) -> Vec<f32> {
+    let total: usize = segments.iter().map(|s| s.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    for seg in segments {
+        out.extend_from_slice(seg);
+    }
+    out
+}
+
+// Procedural melodic pitch-sweep arpeggio with vibrato (music-like pitch dynamics, zero files).
+pub(super) fn melodic_sweep(seconds: usize, base_dbfs: f32) -> Vec<f32> {
+    let len = seconds * DEFAULT_SAMPLE_RATE as usize;
+    let rate = DEFAULT_SAMPLE_RATE as f32;
+    let notes = [261.63_f32, 329.63, 392.0, 523.25, 392.0, 329.63];
+    let mut out: Vec<f32> = (0..len)
+        .map(|i| {
+            let t = i as f32 / rate;
+            let idx = ((t / 0.25) as usize) % notes.len();
+            let freq = notes[idx] * (1.0 + 0.012 * (2.0 * std::f32::consts::PI * 5.5 * t).sin());
+            let env = 0.6 + 0.4 * (2.0 * std::f32::consts::PI * 1.5 * t).sin();
+            (2.0 * std::f32::consts::PI * freq * t).sin() * env
+        })
+        .collect();
+    scale_to_dbfs(&mut out, base_dbfs);
+    out
 }
