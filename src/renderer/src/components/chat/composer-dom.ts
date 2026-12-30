@@ -15,6 +15,7 @@ import { isVoicePartialElement, VOICE_PARTIAL_ATTR } from './voice-provisional-s
 
 export const REF_LABEL_ATTR = 'data-as-ref-label'
 const SENTINEL_ATTR = 'data-as-sentinel'
+const EMPTY_FILLER_ATTR = 'data-as-empty-filler'
 const CHIP_SELECTOR = '[data-as-ref]'
 const CUSHIONED_ISLAND_SELECTOR = `${CHIP_SELECTOR}, [${VOICE_PARTIAL_ATTR}]`
 
@@ -24,6 +25,9 @@ export interface ChipContext {
 
 const isSentinel = (node: Node): boolean =>
   node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).hasAttribute(SENTINEL_ATTR)
+
+const isEmptyFiller = (node: Node): boolean =>
+  node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).hasAttribute(EMPTY_FILLER_ATTR)
 
 export const readChipTarget = (element: HTMLElement): ReferenceTarget | null =>
   readReferenceDataAttributes((name) => element.getAttribute(name))
@@ -96,7 +100,7 @@ const readLooseElement = (element: Node, out: ComposerSegment[], live = false): 
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue
     const el = child as HTMLElement
-    if (isSentinel(el) || isVoicePartialElement(el)) continue
+    if (isSentinel(el) || isEmptyFiller(el) || isVoicePartialElement(el)) continue
     if (el.tagName === 'BR') {
       // WebKit leaves a filler after replacing a leading @ query with a chip.
       // A following paragraph already supplies the break. Clipboard fragments
@@ -133,7 +137,11 @@ const isCushionNode = (node: Node): boolean =>
 
 const isEmptyHostDom = (host: HTMLElement): boolean => {
   const nodes = Array.from(host.childNodes).filter(
-    (node) => !isSentinel(node) && !isCushionNode(node) && !isVoicePartialElement(node)
+    (node) =>
+      !isSentinel(node) &&
+      !isEmptyFiller(node) &&
+      !isCushionNode(node) &&
+      !isVoicePartialElement(node)
   )
   if (nodes.length === 0) return true
   if (nodes.length !== 1) return false
@@ -165,6 +173,18 @@ export const syncTrailingSentinel = (host: HTMLElement): void => {
   if (!needsTrailingSentinel(host)) return
   const br = host.ownerDocument.createElement('br')
   br.setAttribute(SENTINEL_ATTR, '')
+  host.appendChild(br)
+}
+
+// WKWebView paints no caret in a childless contentEditable (no line box); keep one filler <br>.
+// Only direct children are pruned: a filler nested in a line block is that line's own placeholder.
+export const syncEmptyHostFiller = (host: HTMLElement): void => {
+  const fillers = Array.from(host.childNodes).filter(isEmptyFiller)
+  if (fillers.length === 1 && host.childNodes.length === 1) return
+  for (const filler of fillers) filler.remove()
+  if (host.childNodes.length > 0) return
+  const br = host.ownerDocument.createElement('br')
+  br.setAttribute(EMPTY_FILLER_ATTR, '')
   host.appendChild(br)
 }
 
@@ -204,6 +224,7 @@ export const renderSegmentsToHost = (
   }
   syncChipCushions(host)
   syncTrailingSentinel(host)
+  syncEmptyHostFiller(host)
 }
 
 export const placeCaretAtEnd = (host: HTMLElement): void => {

@@ -32,6 +32,7 @@ import {
   refreshChipDisplays,
   renderSegmentsToHost,
   syncChipCushions,
+  syncEmptyHostFiller,
   syncTrailingSentinel,
 } from './composer-dom.ts'
 import type { ComposerEditorHandle, HoveredChip } from './composer-handle.ts'
@@ -169,6 +170,7 @@ const useComposerDocument = (
     if (!host) return
     syncChipCushions(host)
     syncTrailingSentinel(host)
+    syncEmptyHostFiller(host)
     publishWire(serializeComposerSegments(readHostSegments(host)))
     applyComposerHighlights(host)
     hooksRef.current.onAfterSync()
