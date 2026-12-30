@@ -204,7 +204,7 @@ describe('runVoicePolish', () => {
           request_id: 'req-1',
           text: '不应被采用的文本',
           polished: false,
-          reason: 'provider-error',
+          reason: 'server_error',
           elapsed_ms: 12,
         })
       ),

@@ -362,7 +362,13 @@ describe('D1b: user span deletion drops dictation; editor re-render keeps it', (
     expect(c.controller.getSnapshot().phase).toBe('idle')
     expect(isVoiceSessionActive('n-delete')).toBe(false)
 
-    lateStop.resolve({ sessionId: 'vs-1', text: '不该复活', durationMs: 800, elapsedMs: 50 })
+    lateStop.resolve({
+      sessionId: 'vs-1',
+      text: '不该复活',
+      durationMs: 800,
+      elapsedMs: 50,
+      capReached: false,
+    })
     await flush()
     expect(c.wire()).toBe('前后')
     expect(c.partialSpans()).toHaveLength(0)

@@ -124,7 +124,7 @@ const polishedResult = (text: string, polished = true): VoicePolishResult => ({
   request_id: 'req-1',
   text,
   polished,
-  reason: polished ? null : 'provider-error',
+  reason: polished ? null : 'server_error',
   elapsed_ms: 40,
 })
 

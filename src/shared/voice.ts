@@ -25,6 +25,8 @@ export interface VoiceTranscript {
   durationMs: number
   /** ASR decode wall time in ms (not live recording time; see `VoiceStateEvent.elapsedMs`). */
   elapsedMs: number
+  /** True when capture auto-stopped at the 2-minute recording limit instead of a manual Stop. */
+  capReached: boolean
 }
 
 export interface VoiceStateEvent {
@@ -36,4 +38,6 @@ export interface VoiceStateEvent {
   /** Provisional live transcript while `recording`; always `''` once transcribing, idle, or errored. */
   partialText: string
   error: VoiceError | null
+  /** True while recording is held at the 2-minute limit; the renderer answers with a normal Stop. */
+  capReached: boolean
 }

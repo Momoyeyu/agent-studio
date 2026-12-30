@@ -115,6 +115,39 @@ If you have any questions or comments regarding this agreement, please contact u
 Copyright © 2023 Alibaba Group. All rights reserved.
 ```
 
+## Silero VAD (voice activity detection)
+
+- **Project**: Silero VAD (`https://github.com/snakers4/silero-vad`)
+- **Authors**: Silero Team
+- **Bundled form**: Silero VAD v5 ONNX weights (`https://huggingface.co/csukuangfj/vad`, revision `fba88cd2e921609e7675c3aaf51e0b9b295da4bc`, upstream `silero_vad_v5.onnx`), staged as `runtime/voice/sensevoice/silero_vad.onnx` (2,313,101 bytes, SHA-256 `6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396`)
+- **License**: MIT License, Copyright (c) 2020-present Silero Team (`https://huggingface.co/onnx-community/silero-vad`, revision `e71cae966052b992a7eca6b17738916ce0eca4ec`). The full license text ships in the bundle at `runtime/voice/sensevoice/SILERO_VAD_LICENSE.md`.
+
+### License text
+
+```text
+MIT License
+
+Copyright (c) 2020-present Silero Team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## sherpa-onnx (voice input runtime)
 
 - **Project**: sherpa-onnx (`https://github.com/k2-fsa/sherpa-onnx`)

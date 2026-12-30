@@ -1,13 +1,21 @@
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, Sample, SampleFormat, SizedSample};
+use cpal::{ErrorKind, FromSample, Sample, SampleFormat, SizedSample};
 use sherpa_onnx::LinearResampler;
 
 use super::types::{VoiceError, VoiceErrorCode, DEFAULT_SAMPLE_RATE};
 
 pub const MAX_RECORDING_SECONDS: usize = 120;
 pub const MAX_RECORDING_SAMPLES: usize = MAX_RECORDING_SECONDS * DEFAULT_SAMPLE_RATE as usize;
+
+// CoreAudio emits `Xrun` (`kAudioDeviceProcessorOverload`) on the first callback of a healthy
+// stream without pausing it, and `DeviceChanged` / `DeviceBusy` likewise leave the stream active.
+// Only sustained starvation — `TRANSIENT_ERROR_LIMIT` transient errors inside one rolling window —
+// latches a fatal error.
+const TRANSIENT_ERROR_WINDOW: Duration = Duration::from_secs(2);
+const TRANSIENT_ERROR_LIMIT: u32 = 10;
 
 // Shared between the real-time audio callback and the 100 ms ticker; holds 16 kHz mono f32 PCM.
 #[derive(Default)]
@@ -238,6 +246,7 @@ where
         Some(resampler)
     };
     let error_buffer = Arc::clone(&buffer);
+    let mut transients = TransientErrorWindow::default();
     let mut mono = Vec::new();
     device
         .build_input_stream::<T, _, _>(
@@ -252,10 +261,60 @@ where
                     None => lock_buffer(&buffer).push_samples(&mono),
                 }
             },
-            move |error| lock_buffer(&error_buffer).record_error(map_cpal_error(&error)),
+            move |error| {
+                record_stream_error(
+                    &mut lock_buffer(&error_buffer),
+                    &mut transients,
+                    &error,
+                    Instant::now(),
+                );
+            },
             None,
         )
         .map_err(|error| map_cpal_error(&error))
+}
+
+/// O(1), allocation-free counter for the real-time error callback: counts transient errors inside
+/// a fixed window that restarts once `TRANSIENT_ERROR_WINDOW` has elapsed.
+#[derive(Default)]
+pub(super) struct TransientErrorWindow {
+    window_start: Option<Instant>,
+    count: u32,
+}
+
+impl TransientErrorWindow {
+    pub(super) fn record(&mut self, now: Instant) -> bool {
+        let active = self
+            .window_start
+            .is_some_and(|start| now.saturating_duration_since(start) < TRANSIENT_ERROR_WINDOW);
+        if !active {
+            self.window_start = Some(now);
+            self.count = 0;
+        }
+        self.count += 1;
+        self.count >= TRANSIENT_ERROR_LIMIT
+    }
+}
+
+pub(super) fn record_stream_error(
+    buffer: &mut CaptureBuffer,
+    transients: &mut TransientErrorWindow,
+    error: &cpal::Error,
+    now: Instant,
+) {
+    let is_transient = matches!(
+        error.kind(),
+        ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::DeviceBusy
+    );
+    if !is_transient {
+        buffer.record_error(map_cpal_error(error));
+        return;
+    }
+    if transients.record(now) {
+        buffer.record_error(VoiceError::engine_failed(format!(
+            "麦克风采集持续异常：{error}"
+        )));
+    }
 }
 
 fn downmix_into<T>(data: &[T], channels: usize, out: &mut Vec<f32>)
@@ -279,7 +338,6 @@ where
 }
 
 pub(crate) fn map_cpal_error(error: &cpal::Error) -> VoiceError {
-    use cpal::ErrorKind;
     let code = match error.kind() {
         ErrorKind::PermissionDenied => VoiceErrorCode::PermissionDenied,
         ErrorKind::DeviceNotAvailable
