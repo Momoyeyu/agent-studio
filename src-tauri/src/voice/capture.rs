@@ -69,13 +69,12 @@ impl CaptureBuffer {
         self.cap_reached
     }
 
-    // The ticker and Stop compete to finish the same recording. An error
-    // belongs to the recording and must remain visible to whichever wins.
+    // The ticker and Stop compete to finish the same recording. A capture error belongs to the
+    // recording and must remain visible to whichever wins. Reaching the 120 s cap is not an
+    // error: the renderer observes `cap_reached` and runs the normal Stop flow so the captured
+    // audio is transcribed instead of discarded.
     pub(super) fn failure(&self) -> Option<VoiceError> {
-        self.error.clone().or_else(|| {
-            self.cap_reached
-                .then(|| VoiceError::engine_failed("录音已达 120 秒上限"))
-        })
+        self.error.clone()
     }
 }
 
