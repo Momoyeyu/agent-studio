@@ -21,5 +21,6 @@
     "vite.config.ts",
     "vite.node.config.ts",
     "vitest.config.ts"
-  ]
+  ],
+  "exclude": ["tests/e2e/**"]
 }
