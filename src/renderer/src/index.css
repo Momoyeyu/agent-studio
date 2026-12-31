@@ -155,35 +155,289 @@ body,
   --chat-brand-soft: rgba(109, 40, 217, 0.08);
 }
 
-[data-composer-host]::highlight(as-md-marker) {
+/* Chat composer (CodeMirror 6 + Live-Preview Markdown decorations). The wrapper carries
+   `.as-composer-editor` and state data attributes; EditorView renders `.cm-editor` inside it. */
+.as-composer-editor > .cm-editor {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  color: var(--as-label-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.625;
+}
+
+.as-composer-editor .cm-editor > .cm-scroller {
+  min-height: 44px;
+  max-height: 260px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: inherit;
+  line-height: inherit;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--as-fill-3) transparent;
+}
+
+.as-composer-editor .cm-editor .cm-content {
+  min-height: 44px;
+  margin: 0;
+  padding: 10px 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: var(--as-label-primary);
+  outline: none;
+}
+
+.as-composer-editor .cm-editor .cm-line {
+  padding: 0;
+}
+
+.as-composer-editor .cm-editor .cm-placeholder {
   color: var(--as-label-tertiary);
+  font-style: normal;
+  pointer-events: none;
 }
 
-[data-composer-host]::highlight(as-md-accent) {
+.as-composer-editor .cm-editor .cm-cursor {
+  border-left: 1.5px solid var(--as-label-primary);
+  margin-left: -0.5px;
+}
+
+.as-composer-editor .cm-editor .cm-dropCursor {
+  background-color: var(--as-accent);
+}
+
+.as-composer-editor .cm-editor .cm-selectionLayer .cm-selectionBackground,
+.as-composer-editor .cm-editor .cm-content ::selection {
+  background: color-mix(in srgb, var(--as-accent) 28%, transparent);
+}
+
+.as-composer-editor > .cm-editor.cm-focused,
+.as-composer-editor .cm-editor.cm-focused > .cm-scroller > .cm-content {
+  outline: none;
+}
+
+.as-composer-editor .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--as-accent) 34%, transparent);
+}
+
+.as-composer-editor[data-composer-view-mode="rendered"] .cm-placeholder {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.as-composer-editor[data-disabled="true"] .cm-content,
+.as-composer-editor[data-readonly="true"] .cm-content {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.as-composer-editor .as-md-marker-revealed {
+  color: var(--as-label-tertiary);
+  font-weight: 400;
+}
+
+.as-composer-editor .as-md-strong {
+  font-weight: 600;
+  color: var(--as-label-primary);
+}
+
+.as-composer-editor .as-md-em {
+  font-style: italic;
+}
+
+.as-composer-editor .as-md-strike {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.25px;
+  color: color-mix(in srgb, var(--as-label-primary) 68%, var(--as-label-tertiary));
+}
+
+.as-composer-editor .as-md-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 0.04em 0.3em;
+  border: 1px solid var(--as-border);
+  border-radius: 4px;
+  background: var(--as-fill-2);
+  color: var(--as-label-primary);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.as-composer-editor .as-md-link {
   color: var(--as-accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--as-accent) 60%, transparent);
+  text-underline-offset: 2px;
 }
 
-[data-composer-host]::highlight(as-md-ink),
-[data-composer-host]::highlight(as-md-strong),
-[data-composer-host]::highlight(as-md-emphasis) {
+.as-composer-editor .as-md-heading {
+  font-weight: 600;
   color: var(--as-label-primary);
 }
-
-[data-composer-host]::highlight(as-md-muted) {
+.as-composer-editor .as-md-h1 {
+  font-size: 1.45em;
+  line-height: 1.4;
+}
+.as-composer-editor .as-md-h2 {
+  font-size: 1.28em;
+  line-height: 1.45;
+}
+.as-composer-editor .as-md-h3 {
+  font-size: 1.15em;
+  line-height: 1.5;
+}
+.as-composer-editor .as-md-h4 {
+  font-size: 1.06em;
+  line-height: 1.55;
+}
+.as-composer-editor .as-md-h5 {
+  font-size: 1em;
+  line-height: 1.6;
+}
+.as-composer-editor .as-md-h6 {
+  font-size: 0.94em;
+  line-height: 1.6;
   color: var(--as-label-secondary);
 }
 
-[data-composer-host]::highlight(as-md-code) {
-  background-color: var(--as-fill-2);
-  color: var(--as-label-primary);
+.as-composer-editor .as-md-quote {
+  color: color-mix(in srgb, var(--as-label-primary) 82%, var(--as-label-secondary));
 }
 
-[data-composer-host]::highlight(as-md-strikethrough) {
-  color: var(--as-label-secondary);
+/* Padding overrides on CM6 lines must out-rank the `.cm-line { padding: 0 }` reset above. */
+.as-composer-editor .cm-editor .cm-line.as-md-quote {
+  border-left: 3px solid color-mix(in srgb, var(--as-accent) 45%, var(--as-border-strong));
+  padding-left: 10px;
+  margin-left: 2px;
+}
+
+.as-composer-editor .cm-editor .cm-line.as-md-indent-1 {
+  padding-left: 0.75em;
+}
+.as-composer-editor .cm-editor .cm-line.as-md-indent-2 {
+  padding-left: 1.5em;
+}
+.as-composer-editor .cm-editor .cm-line.as-md-indent-3 {
+  padding-left: 2.25em;
+}
+.as-composer-editor .cm-editor .cm-line.as-md-indent-4 {
+  padding-left: 3em;
+}
+.as-composer-editor .cm-editor .cm-line.as-md-indent-5 {
+  padding-left: 3.75em;
+}
+
+.as-composer-editor .as-md-ordered-mark {
+  color: var(--as-accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.as-composer-editor .as-composer-bullet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.05em;
+  margin-right: 0.25em;
+  color: var(--as-accent);
+  font-weight: 600;
+  user-select: none;
+}
+
+.as-composer-editor .as-composer-task {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13.5px;
+  height: 13.5px;
+  margin-right: 6px;
+  vertical-align: -1.5px;
+  border: 1.5px solid var(--as-border-strong);
+  border-radius: 3px;
+  font-size: 9.5px;
+  line-height: 1;
+  color: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.as-composer-editor .as-composer-task[data-checked="true"] {
+  background: var(--as-accent);
+  border-color: var(--as-accent);
+  color: var(--as-accent-ink);
+}
+
+.as-composer-editor .as-md-task-done {
+  color: var(--as-label-tertiary);
   text-decoration: line-through;
 }
 
-[data-composer-host]::highlight(as-md-link) {
-  color: var(--as-accent);
-  text-decoration: underline;
+.as-composer-editor .as-md-code-block {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  line-height: 1.6;
+  background: var(--as-fill-1);
+  border-left: 1px solid var(--as-border);
+  border-right: 1px solid var(--as-border);
+}
+
+.as-composer-editor .cm-editor .cm-line.as-md-code-block {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.as-composer-editor .cm-editor .cm-line.as-md-code-first {
+  border-top: 1px solid var(--as-border);
+  border-top-left-radius: var(--as-radius-sm);
+  border-top-right-radius: var(--as-radius-sm);
+  padding-top: 6px;
+}
+
+.as-composer-editor .cm-editor .cm-line.as-md-code-last {
+  border-bottom: 1px solid var(--as-border);
+  border-bottom-left-radius: var(--as-radius-sm);
+  border-bottom-right-radius: var(--as-radius-sm);
+  padding-bottom: 6px;
+}
+
+.as-composer-editor .as-md-code-first[data-md-lang]::before {
+  content: attr(data-md-lang);
+  float: right;
+  padding-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  line-height: inherit;
+  color: var(--as-label-secondary);
+  user-select: none;
+}
+
+.as-composer-editor .as-md-fence-line {
+  color: var(--as-label-tertiary);
+}
+
+.as-composer-editor .cm-editor .cm-line.as-md-fence-collapsed.as-md-fence-collapsed {
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border-width: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-size: 0;
+  line-height: 0;
+}
+
+.as-composer-editor .as-voice-preview {
+  color: color-mix(in srgb, var(--as-label-primary) 75%, var(--as-label-secondary));
+  background: var(--as-accent-soft);
+  border-radius: 3px;
+  padding: 0 2px;
+  text-decoration: underline dotted color-mix(in srgb, var(--as-accent) 70%, transparent);
+  text-underline-offset: 3px;
+  user-select: none;
 }

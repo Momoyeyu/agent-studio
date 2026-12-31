@@ -1,5 +1,4 @@
-import { type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
-import { cn } from '@/ui'
+import { type RefObject, useId, useLayoutEffect, useRef } from 'react'
 import type { AgentNode } from '../../../../shared/types.ts'
 import { type ReferenceDisplay, resolveComposerChipDisplay } from '../../reference-display.ts'
 import type { ChatAttachment } from '../../store-chat.ts'
@@ -7,12 +6,8 @@ import { getNodeDirectorySnapshot, useNodeDirectoryEntry } from '../../store-nod
 import { ReferenceIcon, ReferencePreview } from '../ReferenceChip.tsx'
 import { ChatMentionPopup, getMentionOptionId } from './ChatMentionPopup.tsx'
 import type { ComposerEditorHandle, HoveredChip } from './composer-handle.ts'
-import {
-  COMPOSER_FIELD_SIZING_CLASS,
-  COMPOSER_TEXT_METRICS_CLASS,
-  supportsFieldSizing,
-} from './composer-preview.ts'
-import { useRichComposer } from './use-rich-composer.ts'
+import { useComposerViewMode } from './composer-source-view.ts'
+import { useComposerEditor } from './use-composer-editor.ts'
 
 const REFERENCE_KINDS = ['node', 'file', 'folder', 'image'] as const
 
@@ -83,21 +78,22 @@ export const ChatComposerEditor = ({
   onSendNow,
   onVoiceBlocked,
 }: ChatComposerEditorProps) => {
-  const [nativeFieldSizing] = useState(supportsFieldSizing)
   const mentionPopupId = useId()
-  const hostRef = useRef<HTMLDivElement | null>(null)
   const iconTemplatesRef = useRef<HTMLDivElement | null>(null)
-  const { editable, height, isEmpty, hovered, handle, picker, hostHandlers } = useRichComposer({
+  const viewMode = useComposerViewMode()
+  const { mention, handle, containerRef, hovered } = useComposerEditor({
     node,
     draft,
     attachments,
     disabled,
     readOnly,
+    placeholderText: placeholder,
     canSend,
     canSendNow,
-    nativeFieldSizing,
-    hostRef,
+    viewMode,
     iconTemplatesRef,
+    mentionControlsId: mentionPopupId,
+    getMentionOptionId: (index) => getMentionOptionId(mentionPopupId, index),
     onDraftChange,
     onPasteImage,
     onSend,
@@ -112,48 +108,16 @@ export const ChatComposerEditor = ({
     }
   }, [composerRef, handle])
 
+  const isEditable = !disabled && !readOnly
   return (
     <>
       <div className="relative grid min-w-0 grid-cols-1">
-        {isEmpty && (
-          <div
-            aria-hidden="true"
-            className={cn(
-              'pointer-events-none col-start-1 row-start-1 line-clamp-2 min-w-0 overflow-hidden text-faint select-none',
-              COMPOSER_TEXT_METRICS_CLASS
-            )}
-          >
-            {placeholder}
-          </div>
-        )}
-        {/* biome-ignore lint/a11y/useSemanticElements: contentEditable host is required for atomic inline chips */}
         <div
-          ref={hostRef}
-          contentEditable={editable}
-          suppressContentEditableWarning
-          role="textbox"
-          tabIndex={0}
-          aria-multiline="true"
-          aria-label={placeholder}
-          aria-disabled={disabled || undefined}
-          aria-readonly={readOnly || undefined}
-          aria-controls={picker.open ? mentionPopupId : undefined}
-          aria-activedescendant={
-            picker.open && picker.items.length > 0
-              ? getMentionOptionId(mentionPopupId, picker.activeIndex)
-              : undefined
-          }
-          data-composer-host=""
-          data-testid="chat-composer-input"
-          spellCheck={false}
-          style={height ? { height: `${height}px` } : undefined}
-          {...hostHandlers}
-          className={cn(
-            'as-scroll relative col-start-1 row-start-1 block min-h-[44px] w-full min-w-0 overflow-y-auto text-ink caret-ink outline-none select-text',
-            !editable && 'cursor-not-allowed opacity-60',
-            COMPOSER_TEXT_METRICS_CLASS,
-            nativeFieldSizing && COMPOSER_FIELD_SIZING_CLASS
-          )}
+          ref={containerRef}
+          data-composer-view-mode={viewMode}
+          data-disabled={disabled || undefined}
+          data-readonly={readOnly || undefined}
+          className="as-composer-editor as-scroll col-start-1 row-start-1 min-w-0"
         />
         <div ref={iconTemplatesRef} hidden aria-hidden="true">
           {REFERENCE_KINDS.map((kind) => (
@@ -163,14 +127,14 @@ export const ChatComposerEditor = ({
           ))}
         </div>
       </div>
-      {picker.open && (
+      {mention.picker.open && isEditable && (
         <ChatMentionPopup
           id={mentionPopupId}
-          sections={picker.sections}
-          activeIndex={picker.activeIndex}
-          showFileHint={picker.showFileHint}
-          onActiveChange={picker.setActiveIndex}
-          onSelect={picker.select}
+          sections={mention.picker.sections}
+          activeIndex={mention.picker.activeIndex}
+          showFileHint={mention.picker.showFileHint}
+          onActiveChange={mention.picker.setActiveIndex}
+          onSelect={mention.picker.select}
         />
       )}
       {hovered && <ChipHoverPreview hovered={hovered} attachments={attachments} />}
