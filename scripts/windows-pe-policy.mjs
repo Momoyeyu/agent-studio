@@ -1,6 +1,6 @@
 // Windows PE import policy for our shipped app binaries (Rust/Tauri exe + any shipped loader DLL).
 // Verified statically (never executed on Windows from macOS):
-//  - ORT static-MT defaultlibs (Shell-Dev read-only archive audit): d3d12, dxgi, dbghelp, setupapi,
+//  - ORT static-MT defaultlibs (read-only archive audit): d3d12, dxgi, dbghelp, setupapi,
 //    PathCch, uuid (SDK import libs resolving to in-box Windows DLLs).
 //  - Tauri/WebView2: MSVC links WebView2LoaderStatic (never ships WebView2Loader.dll) and calls
 //    advapi32; GNU links the DLL (out of packaging scope).
