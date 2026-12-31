@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
+import { listUnconfirmedUserMessages } from '../../src/kernel/db-user-messages.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
 import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
 import { resolveTaskStorageDir } from '../../src/kernel/paths.ts'
@@ -931,6 +932,51 @@ describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
       expect(screen).not.toContain('INTERRUPTED[worker]')
       const messages = kernel.db.listMessages(taskId, worker.id)
       expect(messages.at(-1)?.delivery).toBe('delivered')
+    })
+  }, 30_000)
+
+  it('keeps direct prompts to a transcript-less fake CLI unconfirmed across runtime settle and stop (#20)', async () => {
+    await withKernel(async ({ kernel, rootDir, peekWorker }) => {
+      const project = kernel.service.createProject({ name: 'p-fake-claude', root_dir: rootDir })
+      const { task, root } = await kernel.service.createTask({
+        project_id: project.id,
+        name: 't-fake-claude-direct',
+        root_name: 'boss',
+        preset_id: 'fake-claude',
+      })
+      const worker = await kernel.service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'worker', preset_id: 'fake-claude' },
+        root.id
+      )
+      await waitFor(() => peekWorker(worker.id).includes('FAKE READY worker'))
+
+      const [sent] = await kernel.service.send({
+        task_id: task.id,
+        from_node_id: null,
+        targets: [worker.id],
+        kind: 'user',
+        body: 'DIRECT_FAKE_PROMPT',
+      })
+      expect(sent?.delivery).toBe('delivered')
+      await waitFor(() => peekWorker(worker.id).includes('ECHO[worker] DIRECT_FAKE_PROMPT'))
+      // Wait for the live PTY's quiet-settle evaluation (our runtime confirmation trigger).
+      await waitFor(() => kernel.pty.liveNodes.get(worker.id)?.quietTimer === null)
+
+      const messageId = sent?.message_id ?? ''
+      const readDelivery = () =>
+        kernel.db
+          .prepare('SELECT delivery, delivered_at FROM messages WHERE id = ?')
+          .get(messageId) as { delivery: string; delivered_at: number | null } | undefined
+      expect(readDelivery()).toMatchObject({ delivery: 'unconfirmed', delivered_at: null })
+      expect(listUnconfirmedUserMessages(kernel.db, { nodeId: worker.id })).toEqual([])
+
+      await kernel.pty.stop(worker.id)
+      expect(readDelivery()).toMatchObject({ delivery: 'unconfirmed', delivered_at: null })
+      expect(listUnconfirmedUserMessages(kernel.db, { nodeId: worker.id })).toEqual([])
+      const failed = kernel.db
+        .prepare("SELECT COUNT(*) AS n FROM messages WHERE to_node_id = ? AND delivery = 'failed'")
+        .get(worker.id) as { n: number }
+      expect(failed.n).toBe(0)
     })
   }, 30_000)
 

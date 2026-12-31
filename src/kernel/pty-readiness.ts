@@ -1,13 +1,12 @@
-import type { AgentNode, NodeStatus, RecoveryEntry } from '../shared/types.ts'
+import type { NodeStatus, RecoveryEntry } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
-import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
-import { hasNodeDraft } from './db-drafts.ts'
-import { claimNodeSession } from './db-session-guard.ts'
+import type { StudioDb } from './db.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessViewportText } from './headless-text.ts'
 import type { InteractivePromptMatch } from './interaction-labels.ts'
 import { analyzeInputScreen, detectInteractivePrompt } from './interaction-prompt.ts'
 import type { PtyLifecycle } from './pty-lifecycle.ts'
+import { captureShutdownRecoverySnapshot } from './pty-shutdown-snapshot.ts'
 import {
   ACTIVE_STREAM_CHARS_THRESHOLD,
   clearTimer,
@@ -20,27 +19,14 @@ import {
   RESIZE_REDRAW_WINDOW_MS,
   USER_ECHO_WINDOW_MS,
 } from './pty-types.ts'
-import { extractSessionIdFromCommand } from './session-capture.ts'
+import { confirmUserMessagesFromSessionLog } from './user-message-reconcile.ts'
+
+export { shouldAutoContinueNode } from './pty-shutdown-snapshot.ts'
 
 const LAST_ACTIVE_WRITE_THROTTLE_MS = 5000
 const RUNNING_INTERACTION_CHECK_MS = 1500
 const interactionKey = (prompt: InteractivePromptMatch | null): string | null =>
   prompt ? `${prompt.kind}\n${prompt.label}\n${prompt.excerpt}` : null
-
-export const shouldAutoContinueNode = (input: {
-  status: NodeStatus
-  busyScreen: boolean
-  readyPrompt: boolean
-  hadInteraction: boolean
-  hasResumableSession: boolean
-  hasUnsentDraft?: boolean
-}): boolean => {
-  if (input.hadInteraction || input.hasUnsentDraft) return false
-  if (!input.hasResumableSession) return false
-  if (input.busyScreen) return true
-  if (input.status === 'running' && !input.readyPrompt) return true
-  return false
-}
 
 const isEchoOrResize = (liveNode: LiveNode, now: number): boolean =>
   liveNode.userComposing ||
@@ -56,6 +42,8 @@ const hasDraftBeforeFirstTurn = (node: LiveNode): boolean =>
   (node.status === 'starting' || (node.status === 'running' && node.lastSubmitAt === 0))
 
 export class PtyReadinessMonitor {
+  private readonly deliveryConfirmOffsets = new WeakMap<LiveNode, number>()
+
   constructor(
     private readonly db: StudioDb,
     private readonly live: LiveNodeLookup,
@@ -244,6 +232,11 @@ export class PtyReadinessMonitor {
         liveNode.sessionCapture?.flushNow()
       }
       this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined, claudeWaiting)
+      this.confirmUserPromptsOnSettle(
+        nodeId,
+        liveNode,
+        currentStatus === 'running' || mode === 'quiet'
+      )
       return
     }
 
@@ -256,88 +249,26 @@ export class PtyReadinessMonitor {
     if (clearExitCode) this.setStatus(nodeId, 'running', null)
   }
 
+  private confirmUserPromptsOnSettle(
+    nodeId: string,
+    liveNode: LiveNode,
+    shouldCheck: boolean
+  ): void {
+    if (!shouldCheck) return
+    const offset = liveNode.totalCharOffset
+    if (this.deliveryConfirmOffsets.get(liveNode) === offset) return
+    this.deliveryConfirmOffsets.set(liveNode, offset)
+    const promoted = confirmUserMessagesFromSessionLog(this.db, nodeId)
+    if (promoted) this.events.onUserMessageChange?.(promoted.task_id, promoted.node_id)
+  }
+
   captureShutdownRecoverySnapshot(): RecoveryEntry[] {
-    const now = Date.now()
-    const entries: RecoveryEntry[] = []
-    const buildEntry = (
-      node: AgentNode,
-      projectId: string | null,
-      screen: {
-        busyScreen: boolean
-        readyPrompt: boolean
-        hadInteraction: boolean
-        hasUnsentDraft: boolean
-      }
-    ): RecoveryEntry => {
-      const needsContinue = shouldAutoContinueNode({
-        status: node.status,
-        ...screen,
-        hasResumableSession: hasResumableSession(node),
-      })
-      return {
-        node_id: node.id,
-        task_id: node.task_id,
-        project_id: projectId,
-        node_name: node.name,
-        source: 'shutdown',
-        was_status: node.status,
-        needs_continue: needsContinue,
-        had_interaction: screen.hadInteraction,
-        session_id: node.session_id,
-        priority: recoveryPriority(node, needsContinue),
-        state: 'pending',
-        error: null,
-        captured_at: now,
-        continued_at: null,
-        updated_at: now,
-      }
-    }
-    for (const [nodeId, liveNode] of this.live.entries()) {
-      if (liveNode.userStopped) continue
-      let node = this.db.getNode(nodeId)
-      const task = node ? this.db.getTask(node.task_id) : undefined
-      if (!node || !task) continue
-
-      if (!node.session_id) {
-        const captured = extractSessionIdFromCommand(node.startup_command)
-        if (captured && claimNodeSession(this.db, nodeId, captured).ok) {
-          node = this.db.getNode(nodeId) ?? { ...node, session_id: captured }
-        }
-      }
-
-      this.screen.flushWrite(liveNode)
-      const screen = extractHeadlessViewportText(liveNode.headless)
-      const {
-        prompt,
-        busy: busyScreen,
-        ready,
-        claudeWaiting,
-      } = analyzeInputScreen(screen, liveNode.capabilities)
-      entries.push(
-        buildEntry(node, task.project_id, {
-          busyScreen,
-          readyPrompt: ready || claudeWaiting,
-          hadInteraction: Boolean(liveNode.activeInteraction) || Boolean(prompt),
-          hasUnsentDraft: Boolean(liveNode.promptDraft) || hasNodeDraft(this.db.db, nodeId),
-        })
-      )
-    }
-    for (const nodeId of this.lifecycle?.startingNodeIds() ?? []) {
-      if (this.live.has(nodeId)) continue
-      const node = this.db.getNode(nodeId)
-      const task = node ? this.db.getTask(node.task_id) : undefined
-      if (!node || !task) continue
-      const status = node.status === 'stopped' ? 'starting' : node.status
-      entries.push(
-        buildEntry({ ...node, status }, task.project_id, {
-          busyScreen: status !== 'idle',
-          readyPrompt: false,
-          hadInteraction: false,
-          hasUnsentDraft: hasNodeDraft(this.db.db, nodeId),
-        })
-      )
-    }
-    return entries
+    return captureShutdownRecoverySnapshot({
+      db: this.db,
+      live: this.live,
+      screen: this.screen,
+      lifecycle: this.lifecycle,
+    })
   }
 
   async waitUntilReadyForRecovery(

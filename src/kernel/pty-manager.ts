@@ -30,6 +30,7 @@ import { SessionBindingArbiter } from './session-binding.ts'
 import { blockSessionLaunchIfNeeded, clearSpawnFaultAfterSpawn } from './session-issue.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
 import { SpawnScheduler, type SpawnSchedulerOptions } from './spawn-scheduler.ts'
+import { confirmUserMessagesFromSessionLog } from './user-message-reconcile.ts'
 import {
   applyLivePtySize,
   convergeLiveViewportCols,
@@ -518,6 +519,10 @@ export class PtyManager {
     this.screen.dispose(liveNode)
     this.liveNodes.delete(nodeId)
     this.lifecycle.clear(nodeId, incarnation)
+    if (!this.lifecycle.isShuttingDown && !this.lifecycle.isClosed) {
+      const promoted = confirmUserMessagesFromSessionLog(this.db, nodeId)
+      if (promoted) this.events.onUserMessageChange?.(promoted.task_id, promoted.node_id)
+    }
     this.readiness.clearInteraction(nodeId, liveNode)
     return true
   }
