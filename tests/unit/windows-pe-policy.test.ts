@@ -48,7 +48,6 @@ interface VerifierMod {
 }
 
 interface PkgMod {
-  WINDOWS_PACKAGING_CRT_STATIC: boolean
   FORBIDDEN_BINARY_NEEDLES: string[]
   findForbiddenBinaryStrings: (buf: Buffer) => string[]
   buildTauriArgs: (o: {
@@ -62,6 +61,7 @@ interface PkgMod {
     sha: string
     baseEnv: Record<string, string>
     remapFlags: string[]
+    platform?: NodeJS.Platform
   }) => Record<string, string | undefined>
 }
 
@@ -334,6 +334,7 @@ describe('Windows release verification wiring & CLI', () => {
         sha: 'abcdef123456',
         baseEnv: { PATH: '/bin', RUSTFLAGS: '-C debuginfo=2' },
         remapFlags: ['--remap-path-prefix=/a=/b'],
+        platform: 'darwin',
       })
     ).toEqual({
       PATH: '/bin',
@@ -342,7 +343,6 @@ describe('Windows release verification wiring & CLI', () => {
       AGENT_STUDIO_BUILD_SHA: 'abcdef123456',
       CARGO_ENCODED_RUSTFLAGS: '--remap-path-prefix=/a=/b',
     })
-    expect(pkg.WINDOWS_PACKAGING_CRT_STATIC).toBe(false)
     expect(pkg.FORBIDDEN_BINARY_NEEDLES).toContain('sherpa-onnx-c-api.dll')
   })
 })
