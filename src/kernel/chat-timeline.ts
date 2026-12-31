@@ -1,5 +1,3 @@
-import { type FSWatcher, watch } from 'node:fs'
-import { basename, dirname } from 'node:path'
 import type {
   AgentNode,
   ChatCapability,
@@ -10,23 +8,26 @@ import type {
   StudioEvent,
 } from '../shared/types.ts'
 import { detectChatCapability, usesFallbackScreen } from './chat-capability.ts'
+import { TranscriptFileWatcher } from './chat-file-watch.ts'
 import { ChatNodeState } from './chat-node-state.ts'
 import type { ParsedChatItem } from './chat-parsers.ts'
 import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
-import { isSqliteChatPath } from './chat-sqlite.ts'
 import { ensureNodeSessionSegment, onSessionSegmentTransition } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
+import {
+  confirmUserMessagesFromObservedTurns,
+  confirmUserMessagesFromSessionLog,
+  type FlaggedUserMessage,
+} from './user-message-reconcile.ts'
 
 const DEFAULT_PAGE_SIZE = 50
 const MAX_PAGE_SIZE = 200
 const POLL_MS = 500
-const DEBOUNCE_MS = 200
 const FLUSH_MS = 100
 const FALLBACK_SCREEN_LINES = 120
 
 interface NodeWatchers {
-  watcher: FSWatcher | null
-  debounceTimer: NodeJS.Timeout | null
+  watcher: TranscriptFileWatcher
   flushTimer: NodeJS.Timeout | null
   capability: ChatCapability
   lastScreen: string
@@ -56,6 +57,7 @@ export class ChatTimelineService {
       }
       this.closeTailer(state.nodeId)
       if (latest) state.switchSegment(latest)
+      this.confirmFromSessionLog(state.nodeId)
       this.scheduleFlush(state)
     })
   }
@@ -68,8 +70,7 @@ export class ChatTimelineService {
       state = new ChatNodeState(nodeId, node.task_id, this.service)
       this.states.set(nodeId, state)
       this.watchers.set(nodeId, {
-        watcher: null,
-        debounceTimer: null,
+        watcher: new TranscriptFileWatcher(),
         flushTimer: null,
         capability: 'unsupported',
         lastScreen: '',
@@ -86,6 +87,7 @@ export class ChatTimelineService {
       state.switchSegment(latest)
     }
     this.pollNode(state)
+    this.confirmFromSessionLog(state.nodeId)
     const { capability, reason } = detectChatCapability(this.service, node, state.segments)
     const entry = this.watchers.get(nodeId)
     if (entry) entry.capability = capability
@@ -269,37 +271,31 @@ export class ChatTimelineService {
     }
     if (items.length > 0) {
       state.appendParsed(active, items)
+      this.broadcastMessages(
+        confirmUserMessagesFromObservedTurns(this.service.db, state.nodeId, active.id, items)
+      )
       this.scheduleFlush(state)
     }
   }
 
+  private confirmFromSessionLog(nodeId: string): void {
+    this.broadcastMessages(confirmUserMessagesFromSessionLog(this.service.db, nodeId))
+  }
+
+  private broadcastMessages(promoted: FlaggedUserMessage | null): void {
+    if (!promoted) return
+    this.broadcast({
+      type: 'messages',
+      task_id: promoted.task_id,
+      node_id: promoted.node_id,
+    })
+  }
+
   private watchFile(state: ChatNodeState, file: SafeTranscriptFile): void {
     const entry = this.watchers.get(state.nodeId)
-    if (!entry) return
-    entry.watcher?.close()
-    entry.watcher = null
-    const schedulePoll = () => {
-      if (entry.debounceTimer) return
-      entry.debounceTimer = setTimeout(() => {
-        entry.debounceTimer = null
-        if (this.states.get(state.nodeId) === state) this.pollNode(state)
-      }, DEBOUNCE_MS)
-      entry.debounceTimer.unref()
-    }
-    try {
-      if (!isSqliteChatPath(file.realPath)) {
-        entry.watcher = watch(file.path, { persistent: false }, schedulePoll)
-        return
-      }
-      const base = basename(file.realPath)
-      const watchedNames = new Set([base, `${base}-wal`, `${base}-shm`])
-      entry.watcher = watch(dirname(file.realPath), { persistent: false }, (_event, filename) => {
-        if (filename !== null && !watchedNames.has(filename.toString())) return
-        schedulePoll()
-      })
-    } catch {
-      entry.watcher = null
-    }
+    entry?.watcher.replace(file, () => {
+      if (this.states.get(state.nodeId) === state) this.pollNode(state)
+    })
   }
 
   private enqueueFirstPage(state: ChatNodeState): void {
@@ -373,14 +369,12 @@ export class ChatTimelineService {
     const state = this.states.get(nodeId)
     if (state) state.tailer = null
     const entry = this.watchers.get(nodeId)
-    entry?.watcher?.close()
-    if (entry) entry.watcher = null
+    entry?.watcher.close()
   }
 
   private teardownNode(nodeId: string): void {
     this.closeTailer(nodeId)
     const entry = this.watchers.get(nodeId)
-    if (entry?.debounceTimer) clearTimeout(entry.debounceTimer)
     if (entry?.flushTimer) clearTimeout(entry.flushTimer)
     this.watchers.delete(nodeId)
     this.states.delete(nodeId)
