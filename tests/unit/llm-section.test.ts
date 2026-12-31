@@ -40,12 +40,39 @@ vi.mock('@/ui', async () => {
   const { cn } = await import('../../src/ui/cn.ts')
   const { formatErrorMessage } = await import('../../src/ui/format-error.ts')
   const { createImeCompositionTracker } = await import('../../src/ui/ime-guard.ts')
+  const register = (id: string, props: Record<string, unknown>) => {
+    h.byTestId.set(id, props)
+  }
+  const ConfirmDialog = (props: Record<string, unknown>) => {
+    const prefix = typeof props['data-testid'] === 'string' ? props['data-testid'] : 'dialog'
+    register(prefix, props)
+    const confirm = () => {
+      void (async () => {
+        await (props.onConfirm as (() => Promise<void> | void) | undefined)?.()
+        ;(props.onClose as (() => void) | undefined)?.()
+      })().catch(() => undefined)
+    }
+    const cancelProps = record({
+      'data-testid': `${prefix}-cancel`,
+      onClick: () => (props.onClose as (() => void) | undefined)?.(),
+    })
+    const confirmProps = record({ 'data-testid': `${prefix}-confirm`, onClick: confirm })
+    return createElement(
+      'div',
+      { role: 'dialog', 'data-testid': prefix },
+      createElement('h2', null, props.title as never),
+      createElement('p', null, props.description as never),
+      createElement('button', { type: 'button', ...cancelProps }, props.cancelLabel as never),
+      createElement('button', { type: 'button', ...confirmProps }, props.confirmLabel as never)
+    )
+  }
   return {
     Input: wrap(Input),
     Button: wrap(Button),
     Switch: wrap(Switch),
     Badge: wrap(Badge),
     IconButton: wrap(IconButton),
+    ConfirmDialog,
     cn,
     formatErrorMessage,
     useImeCompositionGuard: () => {
@@ -322,6 +349,9 @@ describe('LlmSection drafts, API key and save semantics', () => {
     expect(onSave).toHaveBeenNthCalledWith(1, { api_key: 'sk-new-key-9999' })
 
     click('setting-llm-clear-key')
+    renderLlm(props)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    click('setting-llm-clear-key-confirm-confirm')
     await settle()
     expect(onSave).toHaveBeenNthCalledWith(2, { api_key: null })
     expect(onSave.mock.calls[1]?.[0]).toEqual({ api_key: null })
@@ -352,6 +382,8 @@ describe('LlmSection drafts, API key and save semantics', () => {
     expect(html).not.toContain('Error invoking remote method')
 
     click('setting-llm-clear-key')
+    renderLlm(props)
+    click('setting-llm-clear-key-confirm-confirm')
     await settle()
     html = renderLlm(props)
     expect(html).toContain('清除失败：服务拒绝')
@@ -507,5 +539,27 @@ describe('LlmSection API-key draft across Base URL edits (#26.1)', () => {
     change('setting-llm-base-url', 'https://one.example/v1')
     expect(renderLlm(props)).not.toContain(NOTICE)
     expect(propsOf('setting-llm-api-key').value).toBe('sk-first-time')
+  })
+})
+
+describe('LlmSection clear-key confirmation (#26.2)', () => {
+  it('opens a danger confirm dialog and does not clear on click or cancel', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://api.openai.com/v1', 'gpt-4o-mini', 'sk-test-abcd1234'),
+      onSave,
+    })
+    expect(renderLlm(props)).not.toContain('setting-llm-clear-key-confirm')
+
+    click('setting-llm-clear-key')
+    const html = renderLlm(props)
+    expect(html).toContain('role="dialog"')
+    expect(propsOf('setting-llm-clear-key-confirm').danger).toBe(true)
+    expect(onSave).not.toHaveBeenCalled()
+
+    click('setting-llm-clear-key-confirm-cancel')
+    await settle()
+    expect(renderLlm(props)).not.toContain('setting-llm-clear-key-confirm-confirm')
+    expect(onSave).not.toHaveBeenCalled()
   })
 })
