@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::polish::{run_loopback_harness, sse_response, PolishMockCase, PolishScorecardReport};
 
-use super::digit_relation::{classify_digit_relation, DigitRelation};
+use super::digit_relation::{classify_digit_relation, DigitRelation, DigitRelationReport};
 use super::ideal_builder::{assert_faithful_builder_invariants, faithful_ideal_from_raw};
 
 /// Numeric-representation delta of ASR output against reference scripts is reported as a
@@ -276,6 +276,7 @@ pub(in crate::opt_in_baseline) struct ContractLoopbackResult {
 }
 
 /// Runs probes through the loopback mock path and asserts every declared expectation loudly.
+/// Declared digit-relation classifications and permissions are asserted before spawning Node.
 /// Returns `None` only when Node (>=22.7) is unavailable (caller prints a neutral SKIP line).
 pub(in crate::opt_in_baseline) fn run_and_assert_contract_probes(
     probes: &[PolishContractProbe],
@@ -297,29 +298,41 @@ pub(in crate::opt_in_baseline) fn run_and_assert_contract_probes(
             responses: vec![sse_response(&p.reply, 0, 2, "stop")],
         })
         .collect();
+    // Classify and check declared expectations before spawning Node so classification mismatches
+    // fail identically (and immediately) regardless of Node availability.
+    let relations: Vec<DigitRelationReport> = probes
+        .iter()
+        .map(|probe| {
+            let rel = classify_digit_relation(&probe.reply, &probe.raw);
+            assert_eq!(
+                rel.relation,
+                probe.expect.expected_relation(),
+                "{}: digit-relation classification mismatch ({}); reply={:?} raw={:?}",
+                probe.id,
+                rel.detail,
+                probe.reply,
+                probe.raw
+            );
+            assert_eq!(
+                rel.guard_allows,
+                probe.expect.expects_accept(),
+                "{}: classifier/guard-permission mismatch ({})",
+                probe.id,
+                rel.detail
+            );
+            rel
+        })
+        .collect();
     let result = run_loopback_harness(&cases)?;
     let mut outcomes = Vec::with_capacity(probes.len());
-    for (probe, row) in probes.iter().zip(result.scorecard.cases.iter()) {
+    for ((probe, row), rel) in probes
+        .iter()
+        .zip(result.scorecard.cases.iter())
+        .zip(relations)
+    {
         assert_eq!(row.id, probe.id);
         assert!(!row.runner_rejected, "{}: runner rejected", probe.id);
         assert!(row.runner_ran, "{}: runner must run", probe.id);
-        let rel = classify_digit_relation(&probe.reply, &probe.raw);
-        assert_eq!(
-            rel.relation,
-            probe.expect.expected_relation(),
-            "{}: digit-relation classification mismatch ({}); reply={:?} raw={:?}",
-            probe.id,
-            rel.detail,
-            probe.reply,
-            probe.raw
-        );
-        assert_eq!(
-            rel.guard_allows,
-            probe.expect.expects_accept(),
-            "{}: classifier/guard-permission mismatch ({})",
-            probe.id,
-            rel.detail
-        );
         assert_eq!(
             row.polished_rpc,
             probe.expect.expects_accept(),

@@ -26,15 +26,10 @@ fn is_cjk_clause_punct(ch: char) -> bool {
     matches!(ch, '。' | '，' | '、' | '；' | '：' | '！' | '？')
 }
 
-fn is_boundary_after_lead(ch: Option<char>) -> bool {
+fn is_boundary_after_opener(ch: Option<char>) -> bool {
     match ch {
         None => true,
-        Some(c) => {
-            c.is_whitespace()
-                || is_cjk_clause_punct(c)
-                || is_ascii_clause_punct(c)
-                || matches!(c, '，' | '、')
-        }
+        Some(c) => c.is_whitespace() || is_cjk_clause_punct(c) || is_ascii_clause_punct(c),
     }
 }
 
@@ -79,7 +74,7 @@ fn strip_leading_openers(input: &str) -> (String, bool) {
     for opener in LEADING_OPENERS {
         if let Some(tail) = text.strip_prefix(opener) {
             let tail_trimmed = tail.trim_start();
-            if is_boundary_after_lead(tail_trimmed.chars().next())
+            if is_boundary_after_opener(tail_trimmed.chars().next())
                 && tail_trimmed
                     .trim_start_matches(|c: char| {
                         c.is_whitespace() || is_cjk_clause_punct(c) || matches!(c, ',' | ':')
