@@ -47,6 +47,9 @@ const composerComposingField = StateField.define<boolean>({
   },
 })
 
+export const isComposerComposing = (state: EditorState): boolean =>
+  state.field(composerComposingField, false) ?? false
+
 const mapRefs = (refs: readonly ComposerRefRange[], changes: ChangeDesc): ComposerRefRange[] =>
   refs
     .map((ref) => ({

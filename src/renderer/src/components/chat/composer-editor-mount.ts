@@ -9,6 +9,7 @@ import {
 } from '@codemirror/view'
 import { type RefObject, useEffect, useLayoutEffect } from 'react'
 import type { AgentNode } from '../../../../shared/types.ts'
+import { composerInsertCaretNormalizer } from './composer-caret-anchor.ts'
 import {
   buildExternalDraftDispatch,
   buildNodeSwitchDispatch,
@@ -21,7 +22,7 @@ import {
   type ComposerDomHandlerContext,
   createComposerDomHandlers,
 } from './composer-editor-dom-handlers.ts'
-import { composerRefreshEffects } from './composer-editor-state.ts'
+import { composerRefreshEffects, isComposerComposing } from './composer-editor-state.ts'
 import type { HoveredChip } from './composer-handle.ts'
 import {
   composerNavigationKeymap,
@@ -143,6 +144,7 @@ export const buildComposerEditorState = ({
     doc: initial.doc,
     extensions: [
       ...decorationExtensions,
+      composerInsertCaretNormalizer({ isFieldComposing: isComposerComposing }),
       ...baseExtensions,
       compartments.history.of(history()),
       compartments.editable.of(

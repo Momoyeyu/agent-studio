@@ -55,9 +55,9 @@ for (const reason of ['unauthorized', 'forbidden', 'not_configured', 'invalid_en
     page,
   }) => {
     await focusComposer(page)
-    // Seed the existing draft via paste (real handler path). Synthetic WebKit batch CJK typing into
-    // the empty composer triggers a separate CM6/WebKit native caret-placement issue (reported to
-    // lead for tracking; this spec pins the voice controller/toolbar/notice path, not key typing).
+    // Seed the existing draft via paste so this spec focuses on the voice controller/toolbar/notice
+    // path rather than key typing; empty-composer insertion order under WebKit keydown-less batch
+    // input (#34) is covered with real typing in composer-empty-insert-order.spec.ts.
     await pasteData(page, { 'text/plain': '草稿 ' })
     await expectDraft(page, '草稿 ')
     await dictateOnce(page, { polished: false, reason, elapsed_ms: 180 })
