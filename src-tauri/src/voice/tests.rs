@@ -19,9 +19,15 @@ struct TempModelDir {
 impl TempModelDir {
     fn populated() -> Self {
         let dir = Self::empty();
-        std::fs::write(dir.path.join("model.int8.onnx"), b"stub").expect("write model");
-        std::fs::write(dir.path.join("tokens.txt"), b"stub").expect("write tokens");
-        std::fs::write(dir.path.join("silero_vad.onnx"), b"stub").expect("write vad");
+        for name in [
+            "encoder.int8.onnx",
+            "decoder.onnx",
+            "joiner.int8.onnx",
+            "tokens.txt",
+            "silero_vad.onnx",
+        ] {
+            std::fs::write(dir.path.join(name), b"stub").expect("write model stub");
+        }
         dir
     }
 

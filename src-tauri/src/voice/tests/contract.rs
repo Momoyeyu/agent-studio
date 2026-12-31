@@ -13,7 +13,7 @@ use crate::voice::capture::{
 };
 use crate::voice::types::resolve_model_dir;
 use crate::voice::{
-    samples_to_ms, CaptureBuffer, SenseVoiceEngine, SpeechDetector, VoiceEngine, VoiceError,
+    samples_to_ms, CaptureBuffer, OfflineAsrEngine, SpeechDetector, VoiceEngine, VoiceError,
     VoiceErrorCode, VoiceModelConfig, VoiceStartResult, VoiceStateEvent, VoiceTranscript,
 };
 
@@ -189,28 +189,55 @@ fn speech_activity_reports_dbfs_levels_and_rejects_flat_buffers() {
 #[test]
 fn model_dir_prefers_env_override_then_resource_dir() {
     let resource = Path::new("/opt/Agent Studio/resources");
-    let from_env = resolve_model_dir(Some(OsString::from("/models/sv")), Some(resource));
-    assert_eq!(from_env, PathBuf::from("/models/sv"));
+    let from_env = resolve_model_dir(Some(OsString::from("/models/asr")), Some(resource));
+    assert_eq!(from_env, PathBuf::from("/models/asr"));
     let from_empty_env = resolve_model_dir(Some(OsString::new()), Some(resource));
     assert_eq!(
         from_empty_env,
-        resource.join("runtime").join("voice").join("sensevoice")
+        resource.join("runtime").join("voice").join("asr")
     );
     let config = VoiceModelConfig::in_dir(from_empty_env);
     assert_eq!(config.num_threads, 4);
     assert_eq!(config.sample_rate, 16_000);
-    assert_eq!(config.language, "auto");
-    assert!(config.use_itn);
     assert_eq!(config.provider, "cpu");
     assert_eq!(config.vad_file, "silero_vad.onnx");
     assert_eq!(config.vad_path(), config.model_dir.join("silero_vad.onnx"));
+    assert_eq!(config.encoder_file, "encoder.int8.onnx");
+    assert_eq!(config.decoder_file, "decoder.onnx");
+    assert_eq!(config.joiner_file, "joiner.int8.onnx");
+    assert_eq!(
+        config.encoder_path(),
+        config.model_dir.join("encoder.int8.onnx")
+    );
+    assert_eq!(config.decoder_path(), config.model_dir.join("decoder.onnx"));
+    assert_eq!(
+        config.joiner_path(),
+        config.model_dir.join("joiner.int8.onnx")
+    );
+    assert_eq!(config.tokens_path(), config.model_dir.join("tokens.txt"));
 }
 
 #[test]
-fn check_files_does_not_require_the_optional_vad_model() {
+fn check_files_requires_the_flat_transducer_set_but_not_the_optional_vad() {
     let dir = super::TempModelDir::populated();
     let config = VoiceModelConfig::in_dir(dir.path.clone());
     assert!(config.check_files().is_ok());
+    for required in [
+        config.encoder_path(),
+        config.decoder_path(),
+        config.joiner_path(),
+        config.tokens_path(),
+    ] {
+        let backup = std::fs::read(&required).expect("read stub");
+        std::fs::remove_file(&required).expect("remove stub");
+        assert_eq!(
+            config.check_files().map_err(|e| e.code),
+            Err(VoiceErrorCode::ModelMissing),
+            "missing {}",
+            required.display()
+        );
+        std::fs::write(&required, backup).expect("restore stub");
+    }
     std::fs::remove_file(config.vad_path()).expect("remove vad stub");
     assert!(
         config.check_files().is_ok(),
@@ -219,7 +246,7 @@ fn check_files_does_not_require_the_optional_vad_model() {
 }
 
 struct VadProbingEngine {
-    vad: SenseVoiceEngine,
+    vad: OfflineAsrEngine,
     decode: Arc<FakeEngine>,
 }
 
@@ -247,7 +274,7 @@ fn missing_or_corrupt_vad_model_degrades_to_energy_gate_without_failing_voice() 
         let capture = FakeCapture::ok();
         let decode = FakeEngine::ok("fallback transcript");
         let engine = Arc::new(VadProbingEngine {
-            vad: SenseVoiceEngine::default(),
+            vad: OfflineAsrEngine::default(),
             decode: Arc::clone(&decode),
         });
         let (manager, _events, dir) = harness_with(Arc::clone(&capture), engine);
@@ -258,7 +285,7 @@ fn missing_or_corrupt_vad_model_degrades_to_energy_gate_without_failing_voice() 
             _ => std::fs::write(config.vad_path(), vec![0x5a; 4_096]).expect("corrupt vad"),
         }
         assert!(
-            SenseVoiceEngine::default()
+            OfflineAsrEngine::default()
                 .create_speech_detector(&config)
                 .is_none(),
             "{case}: unusable VAD must report None so the caller falls back"
@@ -281,6 +308,53 @@ fn missing_or_corrupt_vad_model_degrades_to_energy_gate_without_failing_voice() 
         );
         assert_eq!(decode.calls.load(Ordering::SeqCst), 1, "{case}");
     }
+}
+
+struct StaticPieceDecoder;
+
+impl crate::voice::engine::NativeDecoder for StaticPieceDecoder {
+    fn decode_piece(
+        &self,
+        _samples: &[f32],
+        hotwords_payload: Option<&str>,
+    ) -> Result<String, VoiceError> {
+        assert!(hotwords_payload.is_none());
+        Ok("片段。".into())
+    }
+}
+
+// Lifecycle contract at the manager level (RSS-study pin): recognizer creation stays == 1 across
+// many real start/stop sessions (config toggles simulated between sessions; factory model-free).
+#[test]
+fn persistent_recognizer_is_created_once_across_manager_sessions() {
+    use std::sync::atomic::AtomicUsize;
+
+    let creations = Arc::new(AtomicUsize::new(0));
+    let creations_c = Arc::clone(&creations);
+    let factory: Arc<crate::voice::engine::DecoderFactory> = Arc::new(move |_config, _profile| {
+        creations_c.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(StaticPieceDecoder) as Box<dyn crate::voice::engine::NativeDecoder>)
+    });
+    let engine = Arc::new(OfflineAsrEngine::with_factory_for_test(
+        crate::voice::engine::DecodeProfile::default(),
+        factory,
+    ));
+    let capture = FakeCapture::ok();
+    let (manager, _events, dir) =
+        harness_with(Arc::clone(&capture), engine.clone() as Arc<dyn VoiceEngine>);
+    assert_eq!(creations.load(Ordering::SeqCst), 0, "lazy at construction");
+    for _session in 0..4 {
+        let started = manager.start().expect("start");
+        capture.push_audio(16_000);
+        let transcript = manager.stop(&started.session_id).expect("stop");
+        assert_eq!(transcript.text, "片段。");
+        engine.prewarm(&VoiceModelConfig::in_dir(dir.path.clone()));
+    }
+    assert_eq!(
+        creations.load(Ordering::SeqCst),
+        1,
+        "one persistent recognizer across all sessions (no per-session recreate/idle-unload)"
+    );
 }
 
 fn feed_runtime_errors(kinds: &[ErrorKind], offsets_ms: &[u64]) -> CaptureBuffer {
@@ -377,4 +451,146 @@ fn fatal_runtime_errors_latch_immediately_with_mapped_codes() {
 fn build_time_mapping_still_treats_device_changed_as_no_input_device() {
     let error = map_cpal_error(&cpal::Error::new(ErrorKind::DeviceChanged));
     assert_eq!(error.code, VoiceErrorCode::NoInputDevice);
+}
+
+// End-to-end hint plumbing (no recorder<->engine coupling): worker-drained detector segment ends
+// reach the engine for commit decodes, and Stop forwards recorder-relative tail coordinates.
+#[test]
+fn worker_drained_boundary_hints_reach_engine_and_stop_decode() {
+    use crate::voice::vad::SpeechDetector;
+    use crate::voice::{DecodeHints, DEFAULT_SAMPLE_RATE};
+    use std::sync::Mutex;
+
+    struct FixedBoundaryDetector {
+        fed: usize,
+        pending: Vec<usize>,
+    }
+
+    impl SpeechDetector for FixedBoundaryDetector {
+        fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
+            self.fed = self.fed.max(start + samples.len());
+            self.fed >= 8_000
+        }
+        fn finish(&mut self) -> bool {
+            self.fed >= 8_000
+        }
+        fn backend(&self) -> &'static str {
+            "fixed"
+        }
+        fn summary(&self) -> String {
+            format!("fed={}", self.fed)
+        }
+        fn take_pause_boundaries(&mut self) -> Vec<usize> {
+            let ready: Vec<usize> = self
+                .pending
+                .iter()
+                .copied()
+                .filter(|&b| b <= self.fed)
+                .collect();
+            self.pending.retain(|&b| b > self.fed);
+            ready
+        }
+    }
+
+    struct RecordedCall {
+        blocking: bool,
+        base: Option<usize>,
+        ends: Vec<usize>,
+    }
+
+    #[derive(Default)]
+    struct HintSpyState {
+        calls: Mutex<Vec<RecordedCall>>,
+    }
+
+    struct HintSpyEngine {
+        boundary: usize,
+        state: Arc<HintSpyState>,
+    }
+
+    impl HintSpyEngine {
+        fn record(&self, blocking: bool, hints: &DecodeHints) {
+            self.state
+                .calls
+                .lock()
+                .expect("spy calls")
+                .push(RecordedCall {
+                    blocking,
+                    base: hints.base_offset,
+                    ends: hints.boundary_ends.clone(),
+                });
+        }
+    }
+
+    impl VoiceEngine for HintSpyEngine {
+        fn transcribe(&self, _: &VoiceModelConfig, _: &[f32]) -> Result<String, VoiceError> {
+            Ok("停止句。".into())
+        }
+
+        fn transcribe_with_hints(
+            &self,
+            _: &VoiceModelConfig,
+            _: &[f32],
+            hints: &DecodeHints,
+        ) -> Result<String, VoiceError> {
+            self.record(true, hints);
+            Ok("停止句。".into())
+        }
+
+        fn try_transcribe_with_hints(
+            &self,
+            _: &VoiceModelConfig,
+            _: &[f32],
+            hints: &DecodeHints,
+        ) -> Result<Option<String>, VoiceError> {
+            self.record(false, hints);
+            Ok(Some("已提交句。".into()))
+        }
+
+        fn create_speech_detector(&self, _: &VoiceModelConfig) -> Option<Box<dyn SpeechDetector>> {
+            Some(Box::new(FixedBoundaryDetector {
+                fed: 0,
+                pending: vec![self.boundary],
+            }))
+        }
+    }
+
+    let rate = DEFAULT_SAMPLE_RATE as usize;
+    let boundary = 15 * rate;
+    let state = Arc::new(HintSpyState::default());
+    let engine = Arc::new(HintSpyEngine {
+        boundary,
+        state: Arc::clone(&state),
+    });
+    let capture = FakeCapture::ok();
+    let (manager, _events, _dir) =
+        harness_with(Arc::clone(&capture), engine as Arc<dyn VoiceEngine>);
+    let started = manager.start().expect("start");
+    capture.push_audio(18 * rate);
+    let reached = super::wait_until(Duration::from_secs(3), || {
+        state
+            .calls
+            .lock()
+            .expect("spy calls")
+            .iter()
+            .any(|call| !call.blocking && call.base == Some(0) && call.ends.contains(&boundary))
+    });
+    assert!(
+        reached,
+        "worker-drained boundary hint must reach engine commit decode"
+    );
+    capture.push_audio(rate);
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert!(transcript.text.ends_with("停止句。"), "{}", transcript.text);
+    let stop_calls: Vec<_> = state
+        .calls
+        .lock()
+        .expect("spy calls")
+        .iter()
+        .filter(|call| call.blocking)
+        .map(|call| (call.base, call.ends.clone()))
+        .collect();
+    assert_eq!(stop_calls.len(), 1);
+    assert_eq!(stop_calls[0].0, Some(boundary));
+    assert!(stop_calls[0].1.contains(&boundary));
 }

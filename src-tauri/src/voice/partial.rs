@@ -5,9 +5,11 @@ use std::time::{Duration, Instant};
 
 use super::capture::{lock_buffer, phrase_boundaries, CaptureBuffer};
 use super::cleanup::{join_segments, postprocess_asr_text};
+use super::engine::DecodeHints;
 use super::session::{
     lock_committed, sleep_unless_stopped, CommittedSegments, Phase, SharedCommitted,
 };
+use super::slice_guard::{lock_hints, SharedBoundaryHints};
 use super::types::DEFAULT_SAMPLE_RATE;
 use super::vad::{lock_detector, SharedDetector, SILERO_WINDOW_SAMPLES};
 use super::{
@@ -27,6 +29,9 @@ const COMMIT_MIN_TAIL_SAMPLES: usize = COMMIT_MIN_TAIL_SECONDS * DEFAULT_SAMPLE_
 const FORCE_CUT_SAMPLES: usize = FORCE_CUT_SECONDS * DEFAULT_SAMPLE_RATE as usize;
 const FORCE_CUT_KEEP_TAIL_SAMPLES: usize =
     FORCE_CUT_KEEP_TAIL_SECONDS * DEFAULT_SAMPLE_RATE as usize;
+// Live previews decode only tails up to the commit-trigger size (defense-in-depth; beyond this,
+// segment commits own decoding — also skips oversized immediate post-commit previews (P3)).
+const MAX_PREVIEW_SAMPLES: usize = FORCE_CUT_SAMPLES;
 
 // Before speech is heard no segment can commit, so leading silence is trimmed to a short lead-in
 // to keep an open mic in a quiet room from growing the capture buffer without bound.
@@ -47,16 +52,19 @@ struct SessionHandles {
     buffer: Arc<Mutex<CaptureBuffer>>,
     detector: SharedDetector,
     committed: SharedCommitted,
+    boundary_hints: SharedBoundaryHints,
     config: VoiceModelConfig,
     stop: Arc<AtomicBool>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn(
     manager: &Arc<VoiceManager>,
     generation: u64,
     buffer: Arc<Mutex<CaptureBuffer>>,
     detector: SharedDetector,
     committed: SharedCommitted,
+    boundary_hints: SharedBoundaryHints,
     config: VoiceModelConfig,
     stop: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
@@ -65,6 +73,7 @@ pub(super) fn spawn(
         buffer,
         detector,
         committed,
+        boundary_hints,
         config,
         stop,
     };
@@ -176,13 +185,15 @@ fn choose_commit_cut(
     Some(committed_end + quietest_frame_offset(tail, tail_len))
 }
 
-// Quietest 32 ms frame inside `[COMMIT_MIN_TAIL, tail_len - KEEP_TAIL]`, so a forced cut lands on
-// the softest phoneme available and never clips the audio still being spoken.
+// Quietest 32 ms frame inside a FIXED search window `[COMMIT_MIN_TAIL, min(tail_len - KEEP_TAIL,
+// FORCE_CUT_SAMPLES)]`: lands on the softest phoneme available and never lets stalled/high-RTF
+// backlogs push a single forced segment past the force-cut window (backlogs drain via commits).
 fn quietest_frame_offset(tail: &[f32], tail_len: usize) -> usize {
     let lo = COMMIT_MIN_TAIL_SAMPLES;
     let hi = tail_len
         .saturating_sub(FORCE_CUT_KEEP_TAIL_SAMPLES)
-        .min(tail.len());
+        .min(tail.len())
+        .min(FORCE_CUT_SAMPLES);
     let mut best: Option<(f32, usize)> = None;
     let mut offset = lo;
     while offset + SILERO_WINDOW_SAMPLES <= hi {
@@ -229,6 +240,7 @@ fn run_once(
         let heard = guard.accept(copied_end, &audio.samples[unseen..]);
         (heard, guard.take_pause_boundaries())
     };
+    lock_hints(&handles.boundary_hints).record(&boundaries, end);
     if !heard_speech {
         // Publish the trimmed offset too, so Stop still derives `total_samples` from `committed.end`.
         if audio.trim_leading_silence(&handles.buffer) {
@@ -255,11 +267,20 @@ fn run_once(
     if let Some(cut) = audio.pending_cut {
         return commit_segment(manager, generation, handles, audio, cut.min(end), end);
     }
+    // Only preview bounded tails (segment commits above own decoding of due/backlogged audio).
+    if audio.samples.len() > MAX_PREVIEW_SAMPLES {
+        return Step::PollSoon;
+    }
     let started = Instant::now();
-    let text = match manager
-        .engine
-        .try_transcribe(&handles.config, &audio.samples)
-    {
+    let preview_hints = DecodeHints::at(
+        audio.committed.end,
+        lock_hints(&handles.boundary_hints).snapshot_from(audio.committed.end),
+    );
+    let text = match manager.engine.try_transcribe_with_hints(
+        &handles.config,
+        &audio.samples,
+        &preview_hints,
+    ) {
         Ok(Some(text)) => postprocess_asr_text(&text),
         Ok(None) => return Step::PollSoon,
         Err(_) => return Step::Backoff,
@@ -282,10 +303,15 @@ fn commit_segment(
 ) -> Step {
     let started = Instant::now();
     let split = cut - audio.committed.end;
-    let segment = match manager
-        .engine
-        .try_transcribe(&handles.config, &audio.samples[..split])
-    {
+    let commit_hints = DecodeHints::at(
+        audio.committed.end,
+        lock_hints(&handles.boundary_hints).snapshot_from(audio.committed.end),
+    );
+    let segment = match manager.engine.try_transcribe_with_hints(
+        &handles.config,
+        &audio.samples[..split],
+        &commit_hints,
+    ) {
         Ok(Some(text)) => postprocess_asr_text(&text),
         Ok(None) => return Step::PollSoon,
         Err(_) => return Step::Backoff,
@@ -306,11 +332,18 @@ fn commit_segment(
         decode.as_millis(),
     );
     let mut text = audio.committed.text.clone();
-    if audio.samples.len() >= MIN_TRANSCRIBE_SAMPLES {
+    // Immediate tail preview only within preview bounds; oversized remainders are drained by
+    // follow-up commits (publishes frozen committed text without an oversized preview decode).
+    if (MIN_TRANSCRIBE_SAMPLES..=MAX_PREVIEW_SAMPLES).contains(&audio.samples.len()) {
         let tail_started = Instant::now();
-        if let Ok(Some(tail)) = manager
-            .engine
-            .try_transcribe(&handles.config, &audio.samples)
+        let tail_hints = DecodeHints::at(
+            audio.committed.end,
+            lock_hints(&handles.boundary_hints).snapshot_from(audio.committed.end),
+        );
+        if let Ok(Some(tail)) =
+            manager
+                .engine
+                .try_transcribe_with_hints(&handles.config, &audio.samples, &tail_hints)
         {
             decode += tail_started.elapsed();
             text = join_segments(&audio.committed.text, &postprocess_asr_text(&tail));
@@ -567,7 +600,13 @@ mod tests {
                 std::process::id()
             ));
             std::fs::create_dir_all(&dir).expect("create temp model dir");
-            for name in ["model.int8.onnx", "tokens.txt", "silero_vad.onnx"] {
+            for name in [
+                "encoder.int8.onnx",
+                "decoder.onnx",
+                "joiner.int8.onnx",
+                "tokens.txt",
+                "silero_vad.onnx",
+            ] {
                 std::fs::write(dir.join(name), b"stub").expect("write stub");
             }
             Self(dir)
@@ -648,6 +687,7 @@ mod tests {
         replies: Mutex<VecDeque<ScriptedReply>>,
         fallback: String,
         decode_lens: Mutex<Vec<usize>>,
+        forwarded_hints: Mutex<Vec<(Option<usize>, Vec<usize>)>>,
     }
 
     impl DecodeProbeEngine {
@@ -656,11 +696,19 @@ mod tests {
                 replies: Mutex::new(replies.into()),
                 fallback: fallback.to_string(),
                 decode_lens: Mutex::new(Vec::new()),
+                forwarded_hints: Mutex::new(Vec::new()),
             })
         }
 
         fn decode_lens(&self) -> Vec<usize> {
             self.decode_lens.lock().expect("decode lens").clone()
+        }
+
+        fn forwarded_hints(&self) -> Vec<(Option<usize>, Vec<usize>)> {
+            self.forwarded_hints
+                .lock()
+                .expect("forwarded hints")
+                .clone()
         }
 
         fn next(&self, samples: &[f32]) -> ScriptedReply {
@@ -680,6 +728,19 @@ mod tests {
         }
 
         fn try_transcribe(&self, _: &VoiceModelConfig, samples: &[f32]) -> ScriptedReply {
+            self.next(samples)
+        }
+
+        fn try_transcribe_with_hints(
+            &self,
+            _: &VoiceModelConfig,
+            samples: &[f32],
+            hints: &DecodeHints,
+        ) -> ScriptedReply {
+            self.forwarded_hints
+                .lock()
+                .expect("forwarded hints")
+                .push((hints.base_offset, hints.boundary_ends.clone()));
             self.next(samples)
         }
     }
@@ -717,6 +778,7 @@ mod tests {
                     Box::new(ScriptedDetector::hearing(boundaries)) as Box<dyn SpeechDetector>
                 )),
                 committed,
+                boundary_hints: super::super::slice_guard::shared_hints(),
                 config,
                 stop: Arc::new(AtomicBool::new(false)),
             };
@@ -775,9 +837,10 @@ mod tests {
                 end: prev_end,
                 count: 1,
             };
-            // 45 s tail; committing 17 s leaves 28 s (>= FORCE_CUT) uncommitted.
+            // 45 s tail; committing 17 s leaves 28 s (> MAX_PREVIEW) so immediate P3 preview is
+            // skipped (frozen text published) while due commits keep draining bounded segments.
             let (rig, mut audio) = ConstructedRig::start(
-                vec![reply_text("第二句。"), reply_text("预览句。")],
+                vec![reply_text("第二句。"), reply_text("第二段。")],
                 vec![boundary],
                 prior,
                 prev_end + 45 * RATE,
@@ -795,20 +858,24 @@ mod tests {
             );
             assert_eq!(
                 rig.engine.decode_lens(),
-                [17 * RATE, 28 * RATE],
-                "commit must decode only the fresh segment (stale cut {stale})"
+                [17 * RATE],
+                "commit decodes only the fresh segment (no oversized preview) (stale cut {stale})"
             );
             assert_eq!(rig.committed_text(), "第一句。第二句。");
             assert_contains_once(&rig.committed_text(), "第一句。");
             assert_contains_once(&rig.committed_text(), "第二句。");
-            assert_eq!(rig.manager.state().partial_text, "第一句。第二句。预览句。");
+            assert_eq!(rig.manager.state().partial_text, "第一句。第二句。");
             assert_eq!(
                 lock_buffer(&rig.handles.buffer).retained_samples(),
                 28 * RATE
             );
             assert_eq!(rig.captured(), prev_end + 45 * RATE);
+            let hints_after_first = rig.engine.forwarded_hints();
+            assert_eq!(hints_after_first[0].0, Some(prev_end));
+            assert!(hints_after_first[0].1.contains(&boundary));
 
-            // No new audio: backoff with zero extra decodes; +1 s commits the next due segment.
+            // No new audio: backoff with zero extra decodes; +1 s commits a bounded segment then
+            // previews only the now <=MAX_PREVIEW remainder (14 s) with post-commit base offset.
             let before = rig.engine.decode_lens().len();
             assert!(matches!(
                 run_once(&rig.manager, 1, &rig.handles, &mut audio),
@@ -819,14 +886,74 @@ mod tests {
             run_once(&rig.manager, 1, &rig.handles, &mut audio);
             assert_eq!(audio.committed.count, 3);
             assert_eq!(audio.committed.end, boundary + COMMIT_MIN_TAIL_SAMPLES);
+            assert_eq!(rig.committed_text(), "第一句。第二句。第二段。");
             assert_contains_once(&rig.committed_text(), "第一句。");
-            assert_contains_once(&rig.committed_text(), "第二句。");
             assert_eq!(
-                rig.engine.decode_lens()[2],
-                COMMIT_MIN_TAIL_SAMPLES,
-                "post-clear backlog commits must advance by a bounded segment"
+                rig.engine.decode_lens(),
+                [17 * RATE, COMMIT_MIN_TAIL_SAMPLES, 14 * RATE],
+                "post-clear backlog commits advance by bounded segments (stale cut {stale})"
+            );
+            assert_eq!(
+                rig.manager.state().partial_text,
+                "第一句。第二句。第二段。预览句。"
+            );
+            let hints_all = rig.engine.forwarded_hints();
+            assert_eq!(hints_all[1].0, Some(boundary));
+            assert_eq!(
+                hints_all[2].0,
+                Some(boundary + COMMIT_MIN_TAIL_SAMPLES),
+                "tail preview hints carry the post-commit mirror base"
             );
         }
+    }
+
+    #[test]
+    fn fixed_force_cut_window_bounds_stalled_backlogs_and_oversized_previews_are_skipped() {
+        // Audit hygiene: even after a stall/backlog leaves a huge tail, forced cut offsets stay
+        // within the fixed [COMMIT_MIN_TAIL, FORCE_CUT_SAMPLES) search window (never T-keep_tail).
+        let tail = vec![0.2_f32; 65 * RATE];
+        let cut = choose_commit_cut(0, tail.len(), &[], &tail).expect("forced cut");
+        assert!(
+            (COMMIT_MIN_TAIL_SAMPLES..FORCE_CUT_SAMPLES).contains(&cut),
+            "cut={cut}"
+        );
+        // Distinct single quiet dip near 19 s picks it inside the fixed window.
+        let mut dipped = vec![0.2_f32; 65 * RATE];
+        let dip = 19 * RATE;
+        dipped[dip..dip + SILERO_WINDOW_SAMPLES].fill(0.001);
+        assert_eq!(
+            choose_commit_cut(0, dipped.len(), &[], &dipped),
+            Some(dip),
+            "forced search stays bounded even when tail is 65 s"
+        );
+
+        // Constructed long-tail drain: 65 s loud tail commits bounded segments; immediate P3
+        // previews stay skipped while remainders exceed MAX_PREVIEW (frozen text published).
+        let prev_end = 20 * RATE;
+        let (rig, mut audio) = ConstructedRig::start(
+            Vec::new(),
+            Vec::new(),
+            CommittedSegments {
+                text: "首句。".into(),
+                end: prev_end,
+                count: 1,
+            },
+            prev_end + 65 * RATE,
+        );
+        for _ in 0..3 {
+            run_once(&rig.manager, 1, &rig.handles, &mut audio);
+            rig.push_loud(MIN_NEW_SAMPLES);
+        }
+        assert_eq!(audio.committed.count, 4);
+        assert!(
+            rig.engine
+                .decode_lens()
+                .iter()
+                .all(|&len| len <= MAX_PREVIEW_SAMPLES && len <= FORCE_CUT_SAMPLES),
+            "{:?}",
+            rig.engine.decode_lens()
+        );
+        assert_contains_once(&rig.committed_text(), "首句。");
     }
 
     #[test]

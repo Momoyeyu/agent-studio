@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use agent_studio_lib::voice::capture::measure_speech_activity;
 use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
 use agent_studio_lib::voice::{
-    samples_to_ms, AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine,
+    samples_to_ms, AudioCapture, CaptureBuffer, CaptureStream, OfflineAsrEngine, VoiceEngine,
     VoiceError, VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
 };
 
@@ -37,25 +37,25 @@ pub(super) struct DecodeProbe {
 }
 
 pub(super) struct ProbedEngine {
-    inner: Arc<SenseVoiceEngine>,
+    inner: Arc<OfflineAsrEngine>,
     probe: Arc<Mutex<DecodeProbe>>,
     suppress_detector: bool,
 }
 
 impl ProbedEngine {
-    pub(super) fn new(inner: Arc<SenseVoiceEngine>) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
+    pub(super) fn new(inner: Arc<OfflineAsrEngine>) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
         Self::build(inner, false)
     }
 
     // Simulates a missing/corrupt `silero_vad.onnx` so `VoiceManager` takes the energy fallback.
     pub(super) fn without_detector(
-        inner: Arc<SenseVoiceEngine>,
+        inner: Arc<OfflineAsrEngine>,
     ) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
         Self::build(inner, true)
     }
 
     fn build(
-        inner: Arc<SenseVoiceEngine>,
+        inner: Arc<OfflineAsrEngine>,
         suppress_detector: bool,
     ) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
         let probe = Arc::new(Mutex::new(DecodeProbe::default()));
@@ -168,7 +168,7 @@ struct LiveRun {
     final_text: String,
 }
 
-fn run_live(engine: Arc<SenseVoiceEngine>, samples: Vec<f32>, pace: Duration) -> LiveRun {
+fn run_live(engine: Arc<OfflineAsrEngine>, samples: Vec<f32>, pace: Duration) -> LiveRun {
     let total = samples.len();
     let pushed = Arc::new(AtomicUsize::new(0));
     let manager = Arc::new(VoiceManager::new(
@@ -212,11 +212,11 @@ fn run_live(engine: Arc<SenseVoiceEngine>, samples: Vec<f32>, pace: Duration) ->
 }
 
 #[test]
-fn sensevoice_streams_live_partials_before_stop() {
+fn offline_asr_streams_live_partials_before_stop() {
     let Some((_config, fixture_dir)) = resolve_harness_env() else {
         return;
     };
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
     for (name, expected) in [("zh.wav", ZH_SCRIPT), ("en.wav", EN_SCRIPT)] {
         let clip = load_fixture_16k(&fixture_dir, name);
         let clip_ms = (clip.len() * 1_000 / DEFAULT_SAMPLE_RATE as usize) as u64;
@@ -260,11 +260,11 @@ fn sensevoice_streams_live_partials_before_stop() {
 }
 
 #[test]
-fn sensevoice_streams_zero_partials_for_room_noise() {
+fn offline_asr_streams_zero_partials_for_room_noise() {
     if resolve_harness_env().is_none() {
         return;
     }
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
     let cases: Vec<(String, Vec<f32>)> = room_noise_cases()
         .into_iter()
         .filter(|(name, _)| {
@@ -299,7 +299,7 @@ fn partial_decode_latency_scales_with_buffer_length() {
     speech.extend_from_slice(&load_fixture_16k(&fixture_dir, "en.wav"));
     speech.extend_from_slice(&[0.0_f32; 4_800]);
 
-    let cold = SenseVoiceEngine::default();
+    let cold = OfflineAsrEngine::default();
     let t0 = Instant::now();
     cold.try_transcribe(&config, &speech[..rate])
         .expect("cold try_transcribe")
@@ -342,7 +342,7 @@ fn partial_decode_latency_scales_with_buffer_length() {
 
     // Live-loop per-tick cost through `VoiceManager` (#3 Stage 1): once pause-aligned commits
     // freeze the prefix, each tick decodes only the uncommitted tail instead of `[0..buffered)`.
-    let warm = Arc::new(SenseVoiceEngine::default());
+    let warm = Arc::new(OfflineAsrEngine::default());
     warm.prewarm(&config);
     for (seconds, raw_ms) in [5_usize, 15, 30, 60].into_iter().zip(raw_decode_ms) {
         let len = seconds * rate;
@@ -410,9 +410,14 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     let zh = load_fixture_16k(&fixture_dir, "zh.wav");
     let en = load_fixture_16k(&fixture_dir, "en.wav");
     let pause = vec![0.0_f32; rate * 3 / 10];
-    // Ten zh+en pairs (~133 s) with a 1 s closing pause so the final phrase ends cleanly.
+    // Default ten zh+en pairs (~133 s) with a 1 s closing pause; opt-in knob scales (#3 ~4 min).
+    let pairs: usize = std::env::var("AGENT_STUDIO_VOICE_CONTINUOUS_PAIRS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(10)
+        .max(10);
     let mut pcm = Vec::new();
-    for _ in 0..10 {
+    for _ in 0..pairs {
         for clip in [&zh, &en] {
             pcm.extend_from_slice(clip);
             pcm.extend_from_slice(&pause);
@@ -433,7 +438,7 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
         ..Default::default()
     });
     let active = Arc::clone(&capture.active);
-    let (engine, stats) = RecordingEngine::new(Arc::new(SenseVoiceEngine::default()));
+    let (engine, stats) = RecordingEngine::new(Arc::new(OfflineAsrEngine::default()));
     let manager = Arc::new(VoiceManager::new(capture, engine));
     type SeenEvent = (VoiceStatus, Option<VoiceError>);
     let events: Arc<Mutex<Vec<SeenEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -455,7 +460,7 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     };
     let started = manager.start().expect("start");
     let mut peak_retained = 0;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(60u64.max(pairs as u64 * 10));
     let mut fed_at: Option<Instant> = None;
     while Instant::now() < deadline {
         if let Some(current) = retained() {
@@ -531,7 +536,7 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     // Homophone-tolerant cores (`开饭`/`开放` vary across decodes) scored digit-normalized against
     // the upstream scripts; the disputed final word (`gold`/`code`) is handled explicitly per clip
     // (immediately-after-core token must be one of them, counted/surfaced; anything else fails).
-    // Every one of the 20 clips must survive all commit seams, opening & closing tail intact.
+    // Every one of the `2 * pairs` clips must survive all commit seams, opening & closing intact.
     let canonical_text = canonical_compact(&transcript.text);
     let tokens = canonical_tokens(&transcript.text);
     let zh_core_src = "早上9点至下午5点";
@@ -549,26 +554,26 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     );
     assert_eq!(
         canonical_text.matches(&zh_core).count(),
-        10,
+        pairs,
         "zh clips lost across commit seams: {}",
         transcript.text
     );
     assert_eq!(
         canonical_text.matches(&en_core).count(),
-        10,
+        pairs,
         "en clips lost across commit seams: {}",
         transcript.text
     );
     assert_eq!(
         find_core_ends(&tokens, &canonical_tokens(zh_core_src)).len(),
-        10,
+        pairs,
         "zh clip cores lost across commit seams (token stream): {}",
         transcript.text
     );
     let en_core_ends = find_core_ends(&tokens, en_core_tokens);
     assert_eq!(
         en_core_ends.len(),
-        10,
+        pairs,
         "en clip cores lost across commit seams (token stream): {}",
         transcript.text
     );

@@ -1,4 +1,4 @@
-// Code-mixed zh+en dictation probe (#10): isolates raw SenseVoiceSmall-int8 decode from pause
+// Code-mixed zh+en dictation probe (#10): isolates direct recognizer decode from pause
 // splitting, live segment commits, and Stop-tail handling. Opens zero audio devices; fixtures are
 // synthesized out-of-tree and never committed. Opt-in via `AGENT_STUDIO_VOICE_CODEMIX_DIR`.
 
@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use agent_studio_lib::voice::types::{VoiceError, VoiceModelConfig, MODEL_DIR_ENV};
 use agent_studio_lib::voice::{
-    postprocess_asr_text, SenseVoiceEngine, SpeechDetector, VoiceEngine, VoiceManager,
+    postprocess_asr_text, OfflineAsrEngine, SpeechDetector, VoiceEngine, VoiceManager,
     DEFAULT_SAMPLE_RATE,
 };
 use sherpa_onnx::{
-    OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig,
+    OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig,
 };
 
 use super::metrics::{mixed_cer, word_units};
@@ -23,12 +23,10 @@ use super::wav::load_fixture_16k;
 const CODEMIX_DIR_ENV: &str = "AGENT_STUDIO_VOICE_CODEMIX_DIR";
 const POST_WAIT_ENV: &str = "AGENT_STUDIO_VOICE_CODEMIX_POST_WAIT_MS";
 const PACE_REALTIME: Duration = Duration::from_millis(100);
-// sherpa-onnx hotwords require `modified_beam_search`, which its SenseVoice backend rejects
-// (`Only greedy_search is supported at present`) by exiting the process, so no hotword path exists.
-const PATH_COUNT: usize = 6;
+const RAW_OFFLINE_MAX_SAMPLES: usize = 35 * DEFAULT_SAMPLE_RATE as usize;
+const PATH_COUNT: usize = 5;
 const PATH_LABELS: [&str; PATH_COUNT] = [
     "raw_single_pass",
-    "raw_lang_zh",
     "engine_split",
     "engine_clean",
     "pipeline_silero",
@@ -143,7 +141,7 @@ struct TextProbe {
 }
 
 struct TextProbedEngine {
-    inner: Arc<SenseVoiceEngine>,
+    inner: Arc<OfflineAsrEngine>,
     probe: Arc<Mutex<TextProbe>>,
     suppress_detector: bool,
 }
@@ -220,29 +218,38 @@ fn resolve_codemix_env() -> Option<(VoiceModelConfig, PathBuf, Duration)> {
     Some((config, dir, Duration::from_millis(post_wait_ms)))
 }
 
-fn raw_recognizer(config: &VoiceModelConfig, language: &str) -> OfflineRecognizer {
+// Unchunked reference decode on the pinned offline transducer (greedy, plain stream).
+fn raw_recognizer(config: &VoiceModelConfig) -> OfflineRecognizer {
     OfflineRecognizer::create(&OfflineRecognizerConfig {
         model_config: OfflineModelConfig {
-            sense_voice: OfflineSenseVoiceModelConfig {
-                model: Some(config.model_path().to_string_lossy().into_owned()),
-                language: Some(language.to_string()),
-                use_itn: config.use_itn,
+            transducer: OfflineTransducerModelConfig {
+                encoder: Some(config.encoder_path().to_string_lossy().into_owned()),
+                decoder: Some(config.decoder_path().to_string_lossy().into_owned()),
+                joiner: Some(config.joiner_path().to_string_lossy().into_owned()),
             },
             tokens: Some(config.tokens_path().to_string_lossy().into_owned()),
             num_threads: config.num_threads,
             provider: Some(config.provider.clone()),
             ..OfflineModelConfig::default()
         },
+        decoding_method: Some("greedy_search".to_string()),
         ..OfflineRecognizerConfig::default()
     })
     .expect("create raw recognizer")
 }
 
+// Safety guard: this offline transducer hard-aborts (uncatchable SIGABRT) past ~40.08 s of total
+// input (measured in #17 abort study); never feed >35 s into an unchunked reference decode.
 fn raw_single_pass(
     recognizer: &OfflineRecognizer,
     config: &VoiceModelConfig,
     pcm: &[f32],
 ) -> String {
+    assert!(
+        pcm.len() <= RAW_OFFLINE_MAX_SAMPLES,
+        "raw single-pass reference decode only runs <=35 s inputs ({} samples)",
+        pcm.len()
+    );
     let stream = recognizer.create_stream();
     stream.accept_waveform(config.sample_rate as i32, pcm);
     recognizer.decode(&stream);
@@ -261,7 +268,7 @@ struct PipelineRun {
 }
 
 fn run_pipeline(
-    engine: Arc<SenseVoiceEngine>,
+    engine: Arc<OfflineAsrEngine>,
     samples: Vec<f32>,
     suppress_detector: bool,
     post_wait: Duration,
@@ -381,9 +388,8 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     let Some((config, dir, post_wait)) = resolve_codemix_env() else {
         return;
     };
-    let engine = Arc::new(SenseVoiceEngine::default());
-    let raw = raw_recognizer(&config, &config.language);
-    let raw_zh = raw_recognizer(&config, "zh");
+    let engine = Arc::new(OfflineAsrEngine::default());
+    let raw = raw_recognizer(&config);
     let rate = DEFAULT_SAMPLE_RATE as f64;
 
     let mut groups: Vec<(&str, [Tally; PATH_COUNT])> = Vec::new();
@@ -391,6 +397,13 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     let mut engine_delta = CleanupDelta::default();
     let mut stop_delta = CleanupDelta::default();
     let mut non_empty = 0;
+    // Additive reporting-only counters (explicit tiers + empty-clip counts); existing Tally,
+    // labels, scoring & assertions above/below remain completely unchanged.
+    let mut exact_hits = [0usize; PATH_COUNT];
+    let mut letters_hits = [0usize; PATH_COUNT];
+    let mut target_total = 0usize;
+    let mut empty_clips = [0usize; PATH_COUNT];
+    let mut clips_loaded = 0usize;
 
     println!(
         "=== code_mixed per-phrase results (post_wait={}ms) ===",
@@ -406,7 +419,6 @@ fn code_mixed_english_token_recall_across_decode_paths() {
         let engine_clean = postprocess_asr_text(&engine_text);
         let texts = [
             raw_single_pass(&raw, &config, &pcm),
-            raw_single_pass(&raw_zh, &config, &pcm),
             engine_text,
             engine_clean,
         ];
@@ -416,7 +428,6 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             texts[0].as_str(),
             texts[1].as_str(),
             texts[2].as_str(),
-            texts[3].as_str(),
             silero.text.as_str(),
             energy.text.as_str(),
         ];
@@ -431,6 +442,17 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             slot[index].record(case, text);
             overall[index].record(case, text);
         }
+        // Additive reporting-only tiers (exact / permissive letters-only) + empty-output tracking.
+        clips_loaded += 1;
+        target_total += case.english.len();
+        for (index, text) in all.iter().enumerate() {
+            empty_clips[index] += usize::from(text.trim().is_empty());
+            for token in case.english {
+                let hits = super::swap_guardrails::score_target(text, token);
+                exact_hits[index] += usize::from(hits.exact_token);
+                letters_hits[index] += usize::from(hits.letters_only);
+            }
+        }
         if !silero.text.is_empty() {
             non_empty += 1;
         }
@@ -443,7 +465,7 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             case.script,
             case.english
         );
-        for (index, text) in all.iter().take(4).enumerate() {
+        for (index, text) in all.iter().take(3).enumerate() {
             println!(
                 "  {:<16}: {}",
                 PATH_LABELS[index],
@@ -451,7 +473,7 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             );
         }
         let (recovered, broken) =
-            engine_delta.record(case.stem.to_string(), &texts[2], case.english);
+            engine_delta.record(case.stem.to_string(), &texts[1], case.english);
         if !recovered.is_empty() || !broken.is_empty() {
             println!("  cleanup(engine)  : recovered={recovered:?} broken={broken:?}");
         }
@@ -474,6 +496,12 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             energy.commits,
             energy.stop_samples,
             energy.total_samples
+        );
+        println!(
+            "      energy_live: engine_partial_calls={} engine_final_calls={} empty_final={}",
+            energy.probe.partials.len(),
+            energy.probe.finals.len(),
+            energy.text.trim().is_empty()
         );
         // Probe finals capture pre-cleanup Stop-tail decodes (committed chunks are cleaned per commit).
         for (label, run) in [("silero", &silero), ("energy", &energy)] {
@@ -503,6 +531,28 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     println!("\n=== cleanup stage delta (pre-cleanup decode -> postprocess_asr_text) ===");
     println!("  {}", engine_delta.summary_line("engine_split"));
     println!("  {}", stop_delta.summary_line("stop_tail"));
+    // Additive reporting-only tier summary (existing Tally & assertions unchanged). Recognizer
+    // shape in this test: ONE persistent shipped Q3a engine (shared by clips/pipelines) PLUS one
+    // harness-only raw single-pass reference recognizer (co-resident probe shape).
+    println!(
+        "\n=== additive explicit tiers (clips={clips_loaded}, targets={target_total}, post_wait={}ms) ===",
+        post_wait.as_millis()
+    );
+    for (index, label) in PATH_LABELS.iter().enumerate() {
+        println!(
+            "  {label:<16} exact={}/{} substring={}/{} letters_only={}/{} empty_clips={}/{clips_loaded}",
+            exact_hits[index],
+            target_total,
+            overall[index].matched,
+            target_total,
+            letters_hits[index],
+            target_total,
+            empty_clips[index],
+        );
+    }
+    println!(
+        "  note: energy-fallback path disables Silero (TTS dynamic-range caveat applies; empty/gated clips shown above)."
+    );
     assert!(
         engine_delta.broken.is_empty() && stop_delta.broken.is_empty(),
         "cleanup lost previously recognized English tokens"
@@ -512,6 +562,120 @@ fn code_mixed_english_token_recall_across_decode_paths() {
         "no fixtures loaded from {CODEMIX_DIR_ENV}"
     );
     assert!(non_empty > 0, "pipeline produced no transcripts");
+}
+
+// #10 three-arm A/B (persistent recognizer per arm, file-only): greedy (unassisted) vs MBS
+// (unassisted) vs shipped Q3a per-stream hotwords@1.5 (MBS@4). Reports exact-token, historical
+// case-insensitive substring, and permissive letters-only (spacing-insensitive) hits separately
+// (labeled — never conflated) plus cleanup-stage deltas (shipped arm keeps hard broken==[]).
+#[test]
+fn code_mixed_q3a_hotword_ab_three_arms() {
+    use super::swap_guardrails::{score_target, shipped_arms};
+
+    let Some((config, dir, _post_wait)) = resolve_codemix_env() else {
+        return;
+    };
+    let arms = shipped_arms();
+    let mut load_ms = Vec::new();
+    let mut tallies: Vec<Tally> = vec![Tally::default(); arms.len()];
+    let mut exact_hits = vec![0usize; arms.len()];
+    let mut letters_hits = vec![0usize; arms.len()];
+    let mut total_targets = 0usize;
+    let mut deltas: Vec<CleanupDelta> = arms.iter().map(|_| CleanupDelta::default()).collect();
+    let mut decode_ms = vec![0u128; arms.len()];
+    let mut cases_seen = 0usize;
+    let mbs_idx = arms
+        .iter()
+        .position(|(name, _)| *name == "mbs_unassisted")
+        .expect("mbs arm");
+    let shipped_idx = arms
+        .iter()
+        .position(|(name, _)| *name == "q3a_shipped")
+        .expect("shipped arm");
+    let mut fixed_exact_vs_mbs: Vec<String> = Vec::new();
+    let mut lost_exact_vs_mbs: Vec<String> = Vec::new();
+    let mut fixed_letters_vs_mbs: Vec<String> = Vec::new();
+    let mut lost_letters_vs_mbs: Vec<String> = Vec::new();
+    let mut spacing_splits_shipped: Vec<String> = Vec::new();
+    for (_, engine) in &arms {
+        let t = Instant::now();
+        engine.prewarm(&config);
+        load_ms.push(t.elapsed().as_millis());
+    }
+    for case in CASES {
+        let wav = dir.join(format!("{}.wav", case.stem));
+        if !wav.is_file() {
+            continue;
+        }
+        cases_seen += 1;
+        let pcm = load_fixture_16k(&dir, &format!("{}.wav", case.stem));
+        total_targets += case.english.len();
+        let mut per_arm_flags: Vec<Vec<(bool, bool)>> = Vec::with_capacity(arms.len());
+        for (index, (name, engine)) in arms.iter().enumerate() {
+            let t = Instant::now();
+            let raw = engine
+                .transcribe(&config, &pcm)
+                .unwrap_or_else(|e| panic!("{} {name} decode failed: {e}", case.stem));
+            decode_ms[index] += t.elapsed().as_millis();
+            deltas[index].record(case.stem.to_string(), &raw, case.english);
+            let text = postprocess_asr_text(&raw);
+            tallies[index].record(case, &text);
+            let flags: Vec<(bool, bool)> = case
+                .english
+                .iter()
+                .map(|target| {
+                    let hit = score_target(&text, target);
+                    exact_hits[index] += usize::from(hit.exact_token);
+                    letters_hits[index] += usize::from(hit.letters_only);
+                    if index == shipped_idx && hit.letters_only && !hit.exact_token {
+                        spacing_splits_shipped.push(format!("{}:{target}", case.stem));
+                    }
+                    (hit.exact_token, hit.letters_only)
+                })
+                .collect();
+            per_arm_flags.push(flags);
+        }
+        for (target_idx, target) in case.english.iter().enumerate() {
+            let (mbs_exact, mbs_letters) = per_arm_flags[mbs_idx][target_idx];
+            let (ship_exact, ship_letters) = per_arm_flags[shipped_idx][target_idx];
+            let label = format!("{}:{target}", case.stem);
+            if !mbs_exact && ship_exact {
+                fixed_exact_vs_mbs.push(label.clone());
+            }
+            if mbs_exact && !ship_exact {
+                lost_exact_vs_mbs.push(label.clone());
+            }
+            if !mbs_letters && ship_letters {
+                fixed_letters_vs_mbs.push(label.clone());
+            }
+            if mbs_letters && !ship_letters {
+                lost_letters_vs_mbs.push(label);
+            }
+        }
+    }
+    println!("\n=== #10 Q3a A/B (cases={cases_seen}, targets={total_targets}) ===");
+    for (index, (name, _)) in arms.iter().enumerate() {
+        println!(
+            "  {name:<18} load_ms={:<5} decode_ms_total={:<6} {} | exact_token={}/{} letters_only={}/{}",
+            load_ms[index],
+            decode_ms[index],
+            tallies[index].line("substring"),
+            exact_hits[index],
+            total_targets,
+            letters_hits[index],
+            total_targets
+        );
+        println!("    {}", deltas[index].summary_line("cleanup"));
+    }
+    println!("  shipped_vs_mbs exact fixed={fixed_exact_vs_mbs:?} lost={lost_exact_vs_mbs:?}");
+    println!(
+        "  shipped_vs_mbs letters_only fixed={fixed_letters_vs_mbs:?} lost={lost_letters_vs_mbs:?} shipped_spacing_splits(letters_only && !exact)={spacing_splits_shipped:?}"
+    );
+    assert!(cases_seen > 0, "no fixtures loaded from {CODEMIX_DIR_ENV}");
+    assert!(
+        deltas[shipped_idx].broken.is_empty(),
+        "cleanup broke tokens on shipped arm"
+    );
 }
 
 // Model-free checks (run in default `cargo test`): pin the out-of-crate funnel exposure to the

@@ -4,6 +4,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::capture::{lock_buffer, CaptureBuffer, CaptureStream};
+use super::slice_guard::SharedBoundaryHints;
 use super::types::DEFAULT_SAMPLE_RATE;
 use super::vad::SharedDetector;
 
@@ -42,6 +43,8 @@ pub(super) struct ActiveRecording {
     pub(super) buffer: Arc<Mutex<CaptureBuffer>>,
     pub(super) detector: SharedDetector,
     pub(super) committed: SharedCommitted,
+    // Detector segment-end offsets drained by the partial worker (consumed for Stop-tail hints).
+    pub(super) boundary_hints: SharedBoundaryHints,
     pub(super) partial_text: String,
     started_at: Instant,
     stream: Option<Box<dyn CaptureStream>>,
@@ -58,6 +61,7 @@ impl ActiveRecording {
         stream: Box<dyn CaptureStream>,
         detector: SharedDetector,
         committed: SharedCommitted,
+        boundary_hints: SharedBoundaryHints,
         worker_stop: Arc<AtomicBool>,
         workers: Vec<JoinHandle<()>>,
     ) -> Self {
@@ -67,6 +71,7 @@ impl ActiveRecording {
             buffer,
             detector,
             committed,
+            boundary_hints,
             partial_text: String::new(),
             started_at: Instant::now(),
             stream: Some(stream),

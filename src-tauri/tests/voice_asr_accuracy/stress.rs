@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_studio_lib::voice::capture::measure_speech_activity;
-use agent_studio_lib::voice::{SenseVoiceEngine, VoiceEngine};
+use agent_studio_lib::voice::{OfflineAsrEngine, VoiceEngine};
 use serde::Serialize;
 
 use super::live_loop::{run_live_loop, LiveLoopOptions, LiveRunReport};
@@ -253,7 +253,7 @@ fn run_realtime_named_run(
 }
 
 pub(super) fn run_stress_baseline(
-    engine: Arc<SenseVoiceEngine>,
+    engine: Arc<OfflineAsrEngine>,
     fixture_dir: &Path,
 ) -> StressBaselineReport {
     let dyn_engine: Arc<dyn VoiceEngine> = engine.clone();

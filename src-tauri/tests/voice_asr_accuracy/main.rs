@@ -1,20 +1,18 @@
-// Headless, file-injected ASR accuracy harness: PCM goes straight into `SenseVoiceEngine` (and into
-// `VoiceManager` through a file-fed `AudioCapture`), so NO audio input or output device is ever
-// opened. Acoustic playback testing is forbidden — this harness is the accuracy gate.
+// Headless, file-injected ASR accuracy harness: PCM goes straight into the offline ASR engine
+// (and into `VoiceManager` through a file-fed `AudioCapture`), so NO audio input or output device
+// is ever opened. Acoustic playback testing is forbidden — this harness is the accuracy gate.
 //
 // Opt-in: model-backed tests skip cleanly (pass) unless both `AGENT_STUDIO_VOICE_MODEL_DIR` and
 // `AGENT_STUDIO_VOICE_FIXTURE_DIR` point at populated directories, keeping `--locked` CI fast.
 //
 // Fixture provenance (downloaded into git-ignored `.voice-fixtures/`, never committed):
-//   Repo:     https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
-//   Revision: 2365baeacb507f821a0c8120fcee3d484dba7a07 (pinned; same source as the bundled weights)
-//   zh.wav:   .../resolve/<revision>/test_wavs/zh.wav  (16 kHz mono PCM16, 178988 bytes)
+//   Pinned upstream sherpa-onnx reference-clip export (revision 2365baeacb507f821a0c8120fcee3d484dba7a07);
+//   weights were under the upstream model license — clips are local-only and never redistributed
+//   here (clips only exercise decoding; they are not shipped weights).
+//   zh.wav:   upstream test_wavs/zh.wav (16 kHz mono PCM16, 178988 bytes)
 //             SHA-256 b77f1794fe374a0ba1ee1dc458bfaf9349496cbbfc32780c50ba3c5a7ad8e373
-//   en.wav:   .../resolve/<revision>/test_wavs/en.wav  (16 kHz mono PCM16, 228908 bytes)
+//   en.wav:   upstream test_wavs/en.wav (16 kHz mono PCM16, 228908 bytes)
 //             SHA-256 eb1eb008904465b74c304aad8342e8c7d3c6e61ffe9f66adcaca9cf0f76a93f4
-//   License:  Upstream sherpa-onnx reference test clips shipped alongside the SenseVoiceSmall
-//             export; weights are under the FunASR Model Open Source License Agreement v1.1 (see
-//             `.voice-model/sensevoice/MODEL_LICENSE.md`). Local-only, never redistributed here.
 //   Mixed zh+en: upstream `test_wavs/` has only monolingual clips (en/ja/ko/yue/zh), so the mixed
 //             case concatenates `zh.wav` + 300 ms silence + `en.wav` in memory — concatenated
 //             bilingual audio, NOT naturally code-switched speech.
@@ -44,6 +42,8 @@ mod stress;
 mod stress_gate;
 #[cfg(test)]
 mod stress_tests;
+#[cfg(test)]
+mod swap_guardrails;
 mod synth;
 mod wav;
 
@@ -55,7 +55,7 @@ use std::time::Instant;
 use agent_studio_lib::voice::capture::{measure_speech_activity, SpeechActivity};
 use agent_studio_lib::voice::types::{VoiceModelConfig, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV};
 use agent_studio_lib::voice::{
-    AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine, VoiceError,
+    AudioCapture, CaptureBuffer, CaptureStream, OfflineAsrEngine, VoiceEngine, VoiceError,
     VoiceManager,
 };
 use synth::{attenuate, pink_noise, room_noise_cases, swelling_pink_noise};
@@ -108,11 +108,17 @@ impl StubModelDir {
             "agent-studio-asr-harness-{}-{unique}",
             std::process::id()
         ));
-        let model_dir = root.join("runtime").join("voice").join("sensevoice");
+        let model_dir = root.join("runtime").join("voice").join("asr");
         std::fs::create_dir_all(&model_dir).expect("create stub model dir");
-        std::fs::write(model_dir.join("model.int8.onnx"), b"stub").expect("write model");
-        std::fs::write(model_dir.join("tokens.txt"), b"stub").expect("write tokens");
-        std::fs::write(model_dir.join("silero_vad.onnx"), b"stub").expect("write vad");
+        for name in [
+            "encoder.int8.onnx",
+            "decoder.onnx",
+            "joiner.int8.onnx",
+            "tokens.txt",
+            "silero_vad.onnx",
+        ] {
+            std::fs::write(model_dir.join(name), b"stub").expect("write model stub");
+        }
         Self(root)
     }
 }
@@ -285,11 +291,11 @@ fn load_reference_clips(fixture_dir: &Path) -> Vec<(String, Vec<f32>, String)> {
 }
 
 #[test]
-fn sensevoice_transcribes_reference_and_attenuated_clips_accurately() {
+fn offline_asr_transcribes_reference_and_attenuated_clips_accurately() {
     let Some((config, fixture_dir)) = resolve_harness_env() else {
         return;
     };
-    let engine = SenseVoiceEngine::default();
+    let engine = OfflineAsrEngine::default();
     for (name, samples, expected) in load_reference_clips(&fixture_dir) {
         let stats = measure_speech_activity(&samples);
         print_stats(&name, &samples, &stats);
@@ -320,11 +326,11 @@ fn sensevoice_transcribes_reference_and_attenuated_clips_accurately() {
 }
 
 #[test]
-fn sensevoice_returns_empty_for_room_noise_through_voice_manager() {
+fn offline_asr_returns_empty_for_room_noise_through_voice_manager() {
     if resolve_harness_env().is_none() {
         return;
     }
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
     let stop_real = |samples: Vec<f32>| -> String {
         let manager = Arc::new(VoiceManager::new(
             Arc::new(BufferCapture { samples }),
