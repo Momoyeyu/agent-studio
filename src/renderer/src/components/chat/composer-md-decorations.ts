@@ -145,6 +145,10 @@ const decorateLink = (ctx: BuildContext, node: SyntaxNode) => {
   const labelFrom = marks[0]?.to ?? node.from
   const labelTo = marks[1]?.from ?? node.to
   if (labelFrom >= labelTo) return
+  // Bare `[label]` / reference-style links (no `(url)` destination) are not rendered as links.
+  const hasInlineDestination =
+    childNodesNamed(node, 'URL').length > 0 || ctx.doc.slice(labelTo, labelTo + 2) === ']('
+  if (!hasInlineDestination) return
   ctx.ranges.push(
     Decoration.mark({ class: 'as-md-link', attributes: { 'data-md': 'link' } }).range(
       labelFrom,

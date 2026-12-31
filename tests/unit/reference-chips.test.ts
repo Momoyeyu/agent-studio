@@ -1,5 +1,5 @@
+import { EditorState } from '@codemirror/state'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { segmentsToClipboardHtml } from '../../src/renderer/src/components/chat/composer-clipboard.ts'
 import {
   decodeClipboardPayload,
   encodeClipboardPayload,
@@ -10,7 +10,8 @@ import {
   serializeDraftForSend,
   stripImageManifest,
 } from '../../src/renderer/src/components/chat/composer-doc.ts'
-import { tokenizeComposerInline } from '../../src/renderer/src/components/chat/composer-markdown.ts'
+import { buildComposerDecorations } from '../../src/renderer/src/components/chat/composer-md-decorations.ts'
+import { segmentsToClipboardHtml } from '../../src/renderer/src/components/chat/composer-ref-clipboard.ts'
 import { parseInline } from '../../src/renderer/src/markdown-inline.ts'
 import type { MarkdownInline } from '../../src/renderer/src/markdown-types.ts'
 import { resolveComposerChipDisplay } from '../../src/renderer/src/reference-display.ts'
@@ -144,7 +145,19 @@ describe('folder reference sentinels', () => {
 describe('plain-text negative contract across composer, sent bubble and report', () => {
   it('keeps plain @mentions as a single untouched text segment in the composer document', () => {
     expect(parseComposerWire(PLAIN_MENTIONS)).toEqual([{ type: 'text', text: PLAIN_MENTIONS }])
-    expect(tokenizeComposerInline(PLAIN_MENTIONS).every((s) => s.tone === 'plain')).toBe(true)
+    const state = EditorState.create({ doc: PLAIN_MENTIONS })
+    const built = buildComposerDecorations({
+      state,
+      viewMode: 'rendered',
+      chipDecorations: () => [],
+    })
+    const tags: string[] = []
+    built.decorationSet.between(0, PLAIN_MENTIONS.length, (_from, _to, deco) => {
+      const tag = (deco.spec as { attributes?: Record<string, string> }).attributes?.['data-md']
+      if (tag) tags.push(tag)
+    })
+    expect(tags).toEqual([])
+    expect(built.hiddenMarkers).toEqual([])
   })
 
   it('produces zero reference nodes in rendered Markdown (shared by sent bubbles and reports)', () => {

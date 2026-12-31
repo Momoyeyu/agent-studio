@@ -37,6 +37,8 @@ export class TaskCheckboxWidget extends WidgetType {
     el.setAttribute('tabindex', '-1')
     el.setAttribute('data-composer-widget', 'task')
     el.dataset.checked = String(this.checked)
+    el.dataset.markerFrom = String(this.markerFrom)
+    el.dataset.markerTo = String(this.markerTo)
     el.textContent = this.checked ? '✓' : ''
     return el
   }

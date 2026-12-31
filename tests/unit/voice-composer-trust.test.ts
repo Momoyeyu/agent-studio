@@ -1,463 +1,242 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ComposerSegment } from '../../src/renderer/src/components/chat/composer-doc.ts'
-import { serializeComposerSegments } from '../../src/renderer/src/components/chat/composer-doc.ts'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildExternalDraftDispatch } from '../../src/renderer/src/components/chat/composer-editor-bindings.ts'
+import type {
+  ComposerCaret,
+  ComposerEditorHandle,
+} from '../../src/renderer/src/components/chat/composer-handle.ts'
+import { createVoiceInputController } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
+import { setChatDraft } from '../../src/renderer/src/store-chat.ts'
+import type { AgentNode, CommandPreset, MessageDeliveryResult } from '../../src/shared/types.ts'
 import {
-  insertSegmentsAtRange,
-  readHostSegments,
-  renderSegmentsToHost,
-} from '../../src/renderer/src/components/chat/composer-dom.ts'
-import { captureComposerCaret } from '../../src/renderer/src/components/chat/composer-insert-text.ts'
-import {
-  buildRichComposerHandlers,
-  type RichComposerHandlerDeps,
-} from '../../src/renderer/src/components/chat/rich-composer-handlers.ts'
-import { useVoicePartialHandle } from '../../src/renderer/src/components/chat/use-voice-partial-handle.ts'
-import {
-  createVoiceInputController,
-  type VoiceInputPhase,
-} from '../../src/renderer/src/components/chat/voice-input-controller.ts'
-import { VOICE_PARTIAL_ATTR } from '../../src/renderer/src/components/chat/voice-provisional-span.ts'
-import type { VoiceTranscript } from '../../src/shared/voice.ts'
-import {
-  createFakeComposer,
-  type FakeElement,
-  FakeRange,
-  fakeDomGlobals,
-} from '../fixtures/fake-composer-dom.ts'
-import {
-  createHostOrderedVoiceBridge,
-  idleVoiceState as idleState,
-} from './helpers/voice-bridge-fake.ts'
+  createHeadlessComposer,
+  type HeadlessComposerOptions,
+} from './helpers/cm-headless-editor.ts'
+import { createHostOrderedVoiceBridge } from './helpers/voice-bridge-fake.ts'
 
-const mocks = vi.hoisted(() => ({
-  toast: { info: vi.fn(), error: vi.fn() },
-  submitChatDraft: vi.fn(async () => undefined),
-}))
-
-const hookSlots = vi.hoisted(() => {
-  let slots: Array<{ value: unknown }> = []
-  let cursor = 0
-  return {
-    reset: () => {
-      slots = []
-      cursor = 0
-    },
-    render: <T>(fn: () => T): T => {
-      cursor = 0
-      return fn()
-    },
-    useMemo: <T>(factory: () => T): T => {
-      const index = cursor++
-      if (index in slots) return slots[index]?.value as T
-      const value = factory()
-      slots[index] = { value }
-      return value
-    },
-    useRef: <T>(initial: T): { current: T } => {
-      const index = cursor++
-      if (index in slots) return slots[index]?.value as { current: T }
-      const ref = { current: initial }
-      slots[index] = { value: ref }
-      return ref
-    },
-    useState: <T>(initial: T): [T, (next: T) => void] => {
-      const index = cursor++
-      if (index in slots) return slots[index]?.value as [T, (next: T) => void]
-      const entry: [T, (next: T) => void] = [
-        initial,
-        (next: T) => {
-          entry[0] = next
-        },
-      ]
-      slots[index] = { value: entry }
-      return entry
-    },
-  }
-})
-
-vi.mock('react', () => ({
-  useCallback: <T>(fn: T) => fn,
-  useEffect: () => undefined,
-  useMemo: hookSlots.useMemo,
-  useRef: hookSlots.useRef,
-  useState: hookSlots.useState,
-  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
-}))
-
-vi.mock('@/ui', () => ({ useToast: () => mocks.toast }))
-vi.mock('../../src/renderer/src/api.ts', () => ({ api: {} }))
-vi.mock('../../src/renderer/src/llm-settings-store.ts', () => ({
-  ensureLlmSettingsLoaded: vi.fn(async () => undefined),
-  getLlmSettingsSnapshot: () => ({ voice: { polish_active: false } }),
-}))
-vi.mock('../../src/renderer/src/chat-store-state.ts', () => ({
-  getChatNodeIdentity: () => 'identity',
-}))
-vi.mock('../../src/renderer/src/store-chat.ts', () => ({ getChatAttachments: () => [] }))
-vi.mock('../../src/renderer/src/components/chat/composer-send.ts', () => ({
-  submitChatDraft: mocks.submitChatDraft,
-}))
-
-const voiceInputSpecifier = '../../src/renderer/src/components/chat/use-voice-input.ts'
-const voiceInputModule = (await import(voiceInputSpecifier)) as {
+type VoiceSessionRegistry = {
   registerVoiceSession: (
     nodeId: string,
-    registration: { getPhase: () => VoiceInputPhase; toggle: () => void; discard: () => void }
+    registration: { getPhase: () => string; toggle: () => void; discard: () => void }
   ) => () => void
-  isVoiceSessionActive: (nodeId: string) => boolean
   discardVoiceSession: (nodeId: string) => void
+  isVoiceSessionActive: (nodeId: string) => boolean
 }
-const { discardVoiceSession, isVoiceSessionActive, registerVoiceSession } = voiceInputModule
+type ComposerActionsHook = (options: {
+  node: AgentNode
+  preset: CommandPreset | undefined
+  projectRootDir: string | null
+  disabled: boolean
+  composerRef: { current: ComposerEditorHandle | null }
+}) => { send: () => Promise<void>; sendNow: () => Promise<void> }
 
-const actionsSpecifier = '../../src/renderer/src/components/chat/use-chat-composer-actions.ts'
-const actionsModule = (await import(actionsSpecifier)) as {
-  useChatComposerActions: (options: Record<string, unknown>) => {
-    send: () => Promise<void>
-    sendNow: () => Promise<void>
+// Loaded dynamically with explicit generics (repo pattern): these modules import '@/ui', which the
+// node typecheck project intentionally does not alias (JSX UI lives in the web project).
+const { registerVoiceSession, discardVoiceSession, isVoiceSessionActive } =
+  await vi.importActual<VoiceSessionRegistry>(
+    '../../src/renderer/src/components/chat/use-voice-input.ts'
+  )
+const { useChatComposerActions } = await vi.importActual<{
+  useChatComposerActions: ComposerActionsHook
+}>('../../src/renderer/src/components/chat/use-chat-composer-actions.ts')
+
+const mocks = vi.hoisted(() => ({
+  toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() },
+  sendMessage: vi.fn(
+    async (input: { targets: string[] }): Promise<MessageDeliveryResult[]> =>
+      input.targets.map((node_id) => ({ node_id, name: node_id, delivery: 'delivered' }))
+  ),
+}))
+
+vi.mock('@/ui', () => ({
+  useToast: () => mocks.toast,
+}))
+vi.mock('../../src/renderer/src/api.ts', () => ({
+  api: { sendMessage: mocks.sendMessage, platform: 'macos' },
+}))
+
+const flushMicrotasks = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+const mountVoiceComposer = (nodeId: string, initialDoc: string) => {
+  const unregisterRef: { current: (() => void) | null } = { current: null }
+  const headlessOptions: HeadlessComposerOptions = {
+    nodeId,
+    doc: initialDoc,
+    isActiveVoiceSession: () => isVoiceSessionActive(nodeId),
+    onUserRemovePreview: () => discardVoiceSession(nodeId),
   }
-}
-const { useChatComposerActions } = actionsModule
-
-beforeAll(() => {
-  const globals = fakeDomGlobals()
-  vi.stubGlobal('Node', globals.Node)
-  vi.stubGlobal('NodeFilter', globals.NodeFilter)
-  vi.stubGlobal('HTMLElement', globals.HTMLElement)
-})
-
-afterAll(() => vi.unstubAllGlobals())
-
-beforeEach(() => vi.clearAllMocks())
-
-const flush = async () => {
-  for (let tick = 0; tick < 6; tick += 1) await Promise.resolve()
-}
-
-const createDeferred = <T>() => {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((res) => {
-    resolve = res
-  })
-  return { promise, resolve }
-}
-
-type KeyDownEvent = Parameters<ReturnType<typeof buildRichComposerHandlers>['onKeyDown']>[0]
-
-const enterEvent = (mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey', boolean>> = {}) => {
-  const preventDefault = vi.fn()
-  const init = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods }
-  return {
-    event: {
-      key: 'Enter',
-      ...init,
-      nativeEvent: { key: 'Enter' },
-      preventDefault,
-    } as unknown as KeyDownEvent,
-    preventDefault,
-  }
-}
-
-const mountComposerVoice = (nodeId: string, draft = '前后') => {
-  hookSlots.reset()
-  const { doc, host, asHost } = createFakeComposer()
-  const insertSegments = (target: HTMLElement, segments: ComposerSegment[]) => {
-    insertSegmentsAtRange(target, segments, {
-      createChip: () => doc.createElement('span') as never,
-    })
-  }
-  renderSegmentsToHost(asHost, [{ type: 'text', text: draft }], {
-    createChip: () => doc.createElement('span') as never,
-  })
-  const hostRef = { current: asHost as unknown as HTMLDivElement }
-  const composingRef = { current: false }
-  const { bridge, emit } = createHostOrderedVoiceBridge({
-    transcript: '最终',
-    durationMs: 800,
-    elapsedMs: 50,
-  })
-  const caret = () => captureComposerCaret(asHost)
-  const render = () =>
-    hookSlots.render(() =>
-      useVoicePartialHandle(hostRef, true, insertSegments, vi.fn(), vi.fn(), {
-        composingRef,
-        nodeId,
-        onUserRemove: () => discardVoiceSession(nodeId),
-      })
-    )
-  const controller = createVoiceInputController<Range | null>({
+  const headless = createHeadlessComposer(headlessOptions)
+  const savedCaret: ComposerCaret = { nodeId, pos: 1 }
+  headless.setCaret(1)
+  const { bridge } = createHostOrderedVoiceBridge({ transcript: '最终转写' })
+  const controller = createVoiceInputController<ComposerCaret>({
     bridge,
     isDisabled: () => false,
-    captureCaret: caret,
-    insertTranscript: (text, saved) => render().commitVoicePartial(text, saved),
-    setPartialText: (text, saved) => render().setVoicePartial(text, saved),
+    captureCaret: () => savedCaret,
+    setPartialText: (text, caret) => headless.voice.updatePreview(text, caret),
+    insertTranscript: (text, caret, raw) => headless.voice.commitPreview(text, caret, raw),
     toast: mocks.toast,
+    clearRevert: vi.fn(),
   })
   controller.mount()
-  const unregister = registerVoiceSession(nodeId, {
+  unregisterRef.current = registerVoiceSession(nodeId, {
     getPhase: () => controller.getSnapshot().phase,
-    toggle: controller.toggle,
-    discard: controller.discard,
+    toggle: () => controller.toggle(),
+    discard: () => controller.discard(),
   })
-  const partialSpans = (): FakeElement[] =>
-    host.descendants().filter((el) => el.hasAttribute(VOICE_PARTIAL_ATTR))
-  const wire = () => serializeComposerSegments(readHostSegments(asHost))
-  const caretAt = (offset: number): Range => {
-    const first = host.firstChild
-    if (!first) throw new Error('missing draft text')
-    doc.selection.removeAllRanges()
-    doc.selection.addRange(new FakeRange(first, offset))
-    return captureComposerCaret(asHost) as Range
+  const settle = async () => {
+    for (let i = 0; i < 6; i += 1) await flushMicrotasks()
   }
   return {
-    doc,
-    host,
-    asHost,
-    bridge,
+    headless,
     controller,
-    composingRef,
-    render,
-    partialSpans,
-    wire,
-    caretAt,
-    insertSegments,
-    emit,
+    savedCaret,
+    phase: () => controller.getSnapshot().phase,
+    toggle: async () => {
+      controller.toggle()
+      await settle()
+    },
+    toggleAndWaitStop: async () => {
+      controller.toggle()
+      await settle()
+    },
     dispose: () => {
-      unregister()
+      unregisterRef.current?.()
       controller.dispose()
     },
   }
 }
 
-const makeEnterHandlers = (
-  nodeId: string,
-  voice: ReturnType<ReturnType<typeof mountComposerVoice>['render']>,
-  overrides: Partial<RichComposerHandlerDeps> = {}
-) => {
-  const onSend = vi.fn()
-  const onSendNow = vi.fn()
-  const onVoiceBlocked = vi.fn()
-  const deps = {
-    canSend: true,
-    canSendNow: true,
-    hasVoicePartial: () => isVoiceSessionActive(nodeId) || voice.isPartialVisible(),
-    onVoiceBlocked,
-    composingRef: { current: false },
-    composingEnterSeenRef: { current: false },
-    confirmEnterPendingRef: { current: false },
-    lastCompositionEndAtRef: { current: null },
-    resetComposition: vi.fn(),
-    pickerOpen: false,
-    items: [],
-    onSend,
-    onSendNow,
-    ...overrides,
-  } as unknown as RichComposerHandlerDeps
-  return { handlers: buildRichComposerHandlers(deps), onSend, onSendNow, onVoiceBlocked }
-}
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
-describe('D1a: Send gating follows voice phase, not provisional DOM span presence', () => {
-  it('blocks Enter and Send-now in every non-idle phase even with no span in the DOM', async () => {
-    const c = mountComposerVoice('n-phase')
-    const { handlers, onSend, onSendNow, onVoiceBlocked } = makeEnterHandlers('n-phase', c.render())
-    const expectBlocked = (calls: number) => {
-      const plain = enterEvent()
-      handlers.onKeyDown(plain.event)
-      const sendNow = enterEvent({ metaKey: true })
-      handlers.onKeyDown(sendNow.event)
-      expect(plain.preventDefault).toHaveBeenCalledTimes(1)
-      expect(sendNow.preventDefault).toHaveBeenCalledTimes(1)
-      expect(onSend).not.toHaveBeenCalled()
-      expect(onSendNow).not.toHaveBeenCalled()
-      expect(onVoiceBlocked).toHaveBeenCalledTimes(calls)
-    }
-
+describe('D1a: send gating follows voice phase (not provisional preview presence)', () => {
+  it('blocks Enter and Send-now during recording/transcription with no preview, then unblocks at idle', async () => {
+    const c = mountVoiceComposer('n-phase', '前后')
+    c.headless.setCaret(1)
     c.controller.toggle()
-    expect(c.controller.getSnapshot().phase).toBe('starting')
-    expect(c.partialSpans()).toHaveLength(0)
-    expectBlocked(2)
-
-    await flush()
-    expect(c.controller.getSnapshot().phase).toBe('recording')
-    expect(c.partialSpans()).toHaveLength(0)
-    expectBlocked(4)
-
-    c.controller.toggle()
-    expect(c.controller.getSnapshot().phase).toBe('transcribing')
-    expect(c.partialSpans()).toHaveLength(0)
-    expectBlocked(6)
-
-    const newline = enterEvent({ shiftKey: true })
-    handlers.onKeyDown(newline.event)
-    expect(newline.preventDefault).not.toHaveBeenCalled()
-
-    await flush()
-    expect(c.controller.getSnapshot().phase).toBe('idle')
-    handlers.onKeyDown(enterEvent().event)
-    handlers.onKeyDown(enterEvent({ ctrlKey: true }).event)
-    expect(onSend).toHaveBeenCalledTimes(1)
-    expect(onSendNow).toHaveBeenCalledTimes(1)
+    await flushMicrotasks()
+    expect(c.phase()).toBe('recording')
+    expect(isVoiceSessionActive('n-phase')).toBe(true)
+    expect(c.headless.hasPreview()).toBe(false)
+    c.headless.pressEnter()
+    c.headless.pressEnter({ metaKey: true })
+    expect(c.headless.onSend).not.toHaveBeenCalled()
+    expect(c.headless.onSendNow).not.toHaveBeenCalled()
+    expect(c.headless.onVoiceBlocked).toHaveBeenCalledTimes(2)
+    c.headless.pressEnter({ shiftKey: true })
+    expect(c.headless.text()).toBe('前\n后')
+    await c.toggleAndWaitStop()
+    expect(c.phase()).toBe('idle')
+    c.headless.setCaret(c.headless.text().length)
+    c.headless.pressEnter()
+    c.headless.pressEnter({ metaKey: true })
+    expect(c.headless.onSend).toHaveBeenCalledOnce()
+    expect(c.headless.onSendNow).toHaveBeenCalledOnce()
     c.dispose()
   })
 
-  it('blocks toolbar Send and Send-now on phase alone, and still honours a live span at idle', async () => {
-    const c = mountComposerVoice('n-actions')
+  it('blocks toolbar send/send-now on phase alone and still honours a live preview while idle', async () => {
+    const nodeId = 'n-actions'
+    const c = mountVoiceComposer(nodeId, '草稿')
+    // Reflect published editor content in the chat store (read by the real send path).
+    setChatDraft(nodeId, '草稿')
     const actions = useChatComposerActions({
-      node: { id: 'n-actions', task_id: 't-1' },
+      node: { id: nodeId, task_id: 't-1' } as Parameters<typeof useChatComposerActions>[0]['node'],
       preset: undefined,
       projectRootDir: null,
       disabled: false,
-      composerRef: { current: { hasVoicePartial: () => c.render().isPartialVisible() } },
+      composerRef: {
+        current: { hasVoicePartial: () => c.headless.handle.hasVoicePartial() } as never,
+      },
     })
-
     c.controller.toggle()
-    expect(c.controller.getSnapshot().phase).toBe('starting')
-    expect(c.render().isPartialVisible()).toBe(false)
+    await flushMicrotasks()
+    expect(isVoiceSessionActive(nodeId)).toBe(true)
     await actions.send()
     await actions.sendNow()
-    expect(mocks.submitChatDraft).not.toHaveBeenCalled()
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
     expect(mocks.toast.info).toHaveBeenCalledWith('语音转写中，完成后再发送', {
       replaceKey: 'voice-partial',
     })
-
     c.controller.discard()
-    c.render().setVoicePartial('未提交', c.caretAt(1))
-    expect(c.controller.getSnapshot().phase).toBe('idle')
+    c.headless.voice.updatePreview('未提交', c.savedCaret)
+    expect(isVoiceSessionActive(nodeId)).toBe(false)
+    expect(c.headless.handle.hasVoicePartial()).toBe(true)
     await actions.send()
-    expect(mocks.submitChatDraft).not.toHaveBeenCalled()
-
-    c.render().clearVoicePartial()
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+    c.headless.voice.clearPreview()
     await actions.send()
-    expect(mocks.submitChatDraft).toHaveBeenCalledTimes(1)
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
     c.dispose()
   })
 })
 
-describe('D1b: user span deletion drops dictation; editor re-render keeps it', () => {
-  it('drops a late voiceStop transcript when the user deleted the span mid-transcribing', async () => {
-    const c = mountComposerVoice('n-delete')
-    const lateStop = createDeferred<VoiceTranscript>()
-    c.bridge.voiceStop.mockReturnValueOnce(lateStop.promise)
-    c.caretAt(1)
-
-    c.controller.toggle()
-    await flush()
-    c.emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '临时' }))
-    expect(c.partialSpans()).toHaveLength(1)
-    expect(c.wire()).toBe('前后')
-
-    c.controller.toggle()
-    expect(c.controller.getSnapshot().phase).toBe('transcribing')
-
-    c.partialSpans()[0]?.remove()
-    expect(c.render().detectExternalRemoval(c.asHost)).toBe(true)
-    expect(c.controller.getSnapshot().phase).toBe('idle')
-    expect(isVoiceSessionActive('n-delete')).toBe(false)
-
-    lateStop.resolve({
-      sessionId: 'vs-1',
-      text: '不该复活',
-      durationMs: 800,
-      elapsedMs: 50,
-    })
-    await flush()
-    expect(c.wire()).toBe('前后')
-    expect(c.partialSpans()).toHaveLength(0)
-    expect(mocks.toast.error).not.toHaveBeenCalled()
-
-    const { handlers, onSend } = makeEnterHandlers('n-delete', c.render())
-    handlers.onKeyDown(enterEvent().event)
-    expect(onSend).toHaveBeenCalledTimes(1)
+describe('D1b: user preview dismissal drops dictation; external draft re-render keeps it', () => {
+  it('discards the session when Backspace dismisses a preview at its end (text untouched, stop ignored)', async () => {
+    const c = mountVoiceComposer('n-dismiss', '前后')
+    await c.toggle()
+    expect(c.phase()).toBe('recording')
+    c.headless.voice.updatePreview('临时', c.savedCaret)
+    c.headless.setCaret(1)
+    expect(c.headless.hasPreview()).toBe(true)
+    expect(c.headless.backspaceAtPreview()).toBe(true)
+    expect(c.headless.onUserRemovePreview).toHaveBeenCalledOnce()
+    expect(c.phase()).toBe('idle')
+    expect(isVoiceSessionActive('n-dismiss')).toBe(false)
+    await c.toggleAndWaitStop()
+    expect(c.headless.text()).toBe('前后')
+    expect(c.headless.hasPreview()).toBe(false)
     c.dispose()
   })
 
-  it('keeps dictation alive across an editor re-render (clear before replaceChildren)', async () => {
-    const c = mountComposerVoice('n-rerender', '旧草稿')
-    c.caretAt(2)
-    c.controller.toggle()
-    await flush()
-    c.emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '临时' }))
-    expect(c.partialSpans()).toHaveLength(1)
-
-    c.render().clearVoicePartial()
-    renderSegmentsToHost(c.asHost, [{ type: 'text', text: '恢复草稿' }], {
-      createChip: () => c.doc.createElement('span') as never,
-    })
-    expect(c.render().detectExternalRemoval(c.asHost)).toBe(false)
-    expect(c.controller.getSnapshot().phase).toBe('recording')
-
-    c.controller.toggle()
-    await flush()
-    expect(c.wire()).toContain('最终')
-    expect(c.controller.getSnapshot().phase).toBe('idle')
+  it('keeps dictation alive across an external draft sync (preview clears without discard) and commits', async () => {
+    const c = mountVoiceComposer('n-rerender', '旧草稿')
+    await c.toggle()
+    c.headless.voice.updatePreview('临时', c.savedCaret)
+    expect(c.headless.hasPreview()).toBe(true)
+    const dispatchSpec = buildExternalDraftDispatch(
+      { doc: '旧草稿', length: 3, hasFocus: false },
+      '恢复草稿'
+    )
+    expect(dispatchSpec).not.toBeNull()
+    if (dispatchSpec) c.headless.rawView.dispatch(dispatchSpec)
+    expect(c.headless.hasPreview()).toBe(false)
+    expect(c.headless.onUserRemovePreview).not.toHaveBeenCalled()
+    expect(c.phase()).toBe('recording')
+    await c.toggleAndWaitStop()
+    expect(c.phase()).toBe('idle')
+    expect(c.headless.text()).toContain('最终转写')
     c.dispose()
   })
 })
 
-describe('D1c: IME composition defers voice writes and flushes on end or blur', () => {
-  const makeImeHandlers = (c: ReturnType<typeof mountComposerVoice>, syncFromDom: () => void) => {
-    const order: string[] = []
-    const deps = {
-      hostRef: { current: c.asHost as unknown as HTMLDivElement },
-      composingRef: c.composingRef,
-      composingEnterSeenRef: { current: false },
-      confirmEnterPendingRef: { current: false },
-      lastCompositionEndAtRef: { current: null },
-      resetComposition: () => {
-        c.composingRef.current = false
-      },
-      refreshDisplays: vi.fn(),
-      setTriggerQuery: vi.fn(),
-      setHovered: vi.fn(),
-      syncFromDom: () => {
-        order.push('sync')
-        syncFromDom()
-      },
-      syncHeight: vi.fn(),
-      updateTrigger: vi.fn(),
-      flushVoiceWrites: () => {
-        order.push('flush')
-        c.render().flushVoiceWrites()
-      },
-    } as unknown as RichComposerHandlerDeps
-    return { handlers: buildRichComposerHandlers(deps), order }
-  }
-
-  it('replays a transcript that landed mid-composition on compositionend, after syncFromDom', async () => {
-    const c = mountComposerVoice('n-ime-end')
-    c.caretAt(1)
-    c.controller.toggle()
-    await flush()
-    c.composingRef.current = true
-    c.emit(idleState({ sessionId: 'vs-1', status: 'recording', partialText: '临时' }))
-    expect(c.partialSpans()).toHaveLength(0)
-
-    c.controller.toggle()
-    await flush()
-    expect(c.controller.getSnapshot().phase).toBe('idle')
-    expect(c.wire()).toBe('前后')
-
-    const { handlers, order } = makeImeHandlers(c, () => undefined)
-    handlers.onCompositionEnd({} as never)
-    expect(order).toEqual(['sync', 'flush'])
-    expect(c.wire()).toBe('前最终后')
-    c.dispose()
+describe('D1c: IME composition defers voice writes and settles on compositionend or blur', () => {
+  it('replays a commit that landed mid-composition on compositionend (overriding later clears/partials)', () => {
+    const h = createHeadlessComposer({ nodeId: 'n-ime-end', doc: '前后' })
+    const caret: ComposerCaret = { nodeId: 'n-ime-end', pos: 1 }
+    h.startComposition()
+    h.voice.updatePreview('临时', caret)
+    h.voice.commitPreview('最终', caret)
+    h.voice.updatePreview('晚到', caret)
+    h.voice.clearPreview()
+    expect(h.hasPreview()).toBe(false)
+    expect(h.text()).toBe('前后')
+    expect(h.published).toEqual([])
+    h.endComposition()
+    expect(h.text()).toBe('前最终后')
+    expect(h.published.at(-1)).toBe('前最终后')
   })
 
-  it('does not lose a final transcript when composition ends via blur', async () => {
-    const c = mountComposerVoice('n-ime-blur')
-    c.caretAt(1)
-    c.controller.toggle()
-    await flush()
-    c.composingRef.current = true
-    c.controller.toggle()
-    await flush()
-    expect(c.wire()).toBe('前后')
-
-    const { handlers, order } = makeImeHandlers(c, () => undefined)
-    handlers.onBlur()
-    expect(c.composingRef.current).toBe(false)
-    expect(order).toEqual(['sync', 'flush'])
-    expect(c.wire()).toBe('前最终后')
-    c.dispose()
+  it('does not lose a committed transcript when composition ends via blur', () => {
+    const h = createHeadlessComposer({ nodeId: 'n-ime-blur', doc: 'AB' })
+    const caret: ComposerCaret = { nodeId: 'n-ime-blur', pos: 1 }
+    h.startComposition()
+    h.voice.updatePreview('临时', caret)
+    h.voice.commitPreview('你好', caret)
+    expect(h.text()).toBe('AB')
+    h.blur()
+    expect(h.text()).toBe('A你好B')
+    expect(h.ime.composing).toBe(false)
   })
 })

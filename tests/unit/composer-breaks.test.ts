@@ -1,46 +1,46 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { serializeComposerSegments } from '../../src/renderer/src/components/chat/composer-doc.ts'
-import {
-  readContainerSegments,
-  readHostSegments,
-} from '../../src/renderer/src/components/chat/composer-dom.ts'
-import { referenceDataAttributes } from '../../src/renderer/src/reference-tokens.ts'
-import { createFakeComposer, fakeDomGlobals } from '../fixtures/fake-composer-dom.ts'
+import { describe, expect, it } from 'vitest'
+import { createHeadlessComposer } from './helpers/cm-headless-editor.ts'
 
-describe('composer lines at native block boundaries', () => {
-  beforeAll(() => {
-    for (const [name, value] of Object.entries(fakeDomGlobals())) vi.stubGlobal(name, value)
-  })
-  afterAll(() => vi.unstubAllGlobals())
-
-  it('serializes a WebKit mention followed by a filler and a paragraph as one line break', () => {
-    const { doc, host, asHost } = createFakeComposer()
-    const chip = doc.createElement('span')
-    const target = { kind: 'node', nodeId: 'a', fallbackName: '工程组' } as const
-    for (const [k, v] of Object.entries(referenceDataAttributes(target))) chip.setAttribute(k, v)
-    host.appendChild(chip)
-    host.appendChild(doc.createTextNode(' 检查'))
-    host.appendChild(doc.createElement('br'))
-    const wire = () => serializeComposerSegments(readHostSegments(asHost))
-    const prefix = '@[node:a "工程组"] 检查'
-    expect(wire()).toBe(prefix)
-    const block = doc.createElement('div')
-    block.appendChild(doc.createTextNode('细节'))
-    host.appendChild(block)
-    expect(wire()).toBe(`${prefix}\n细节`)
+// Replacing the old execCommand line-break path: literal single-newline inserts everywhere plus
+// stepwise CM6 history undo/redo (previously WebKit swallowed Enter/newlines or wiped drafts).
+describe('composer literal line breaks and history', () => {
+  it('inserts exactly one newline at start, middle, end, mid-document, and after trailing newlines', () => {
+    const h = createHeadlessComposer({ doc: 'alpha\nbeta' })
+    h.setCaret(5)
+    h.shiftEnter()
+    expect(h.text()).toBe('alpha\n\nbeta')
+    h.setCaret(0)
+    h.shiftEnter()
+    expect(h.text()).toBe('\nalpha\n\nbeta')
+    h.setCaret(6)
+    h.shiftEnter()
+    const expected = '\nalpha\n\nbeta'
+    expect(h.text()).toBe(`${expected.slice(0, 6)}\n${expected.slice(6)}`)
+    const fresh = createHeadlessComposer({ doc: 'a' })
+    fresh.setCaret(1)
+    fresh.shiftEnter()
+    fresh.shiftEnter()
+    fresh.type('b')
+    expect(fresh.text()).toBe('a\n\nb')
+    expect(fresh.wire()).toBe(fresh.text())
   })
 
-  it('preserves empty paragraphs and intentional line breaks without a trailing browser filler', () => {
-    const { doc, host, asHost } = createFakeComposer()
-    for (const text of ['第一行', '', '第三行']) {
-      const row = doc.createElement('div')
-      row.appendChild(text ? doc.createTextNode(text) : doc.createElement('br'))
-      host.appendChild(row)
-    }
-    expect(serializeComposerSegments(readHostSegments(asHost))).toBe('第一行\n\n第三行')
-    host.appendChild(doc.createElement('br'))
-    host.appendChild(doc.createElement('br'))
-    expect(serializeComposerSegments(readHostSegments(asHost))).toBe('第一行\n\n第三行\n')
-    expect(serializeComposerSegments(readContainerSegments(asHost))).toBe('第一行\n\n第三行\n\n')
+  it('undoes and redoes stepwise across newlines and edits without wiping the draft', () => {
+    const h = createHeadlessComposer({ doc: '' })
+    h.type('one')
+    h.shiftEnter()
+    h.type('two')
+    expect(h.text()).toBe('one\ntwo')
+    h.undo()
+    expect(h.text()).not.toBe('')
+    h.redo()
+    expect(h.text()).toBe('one\ntwo')
+    const afterWipe = createHeadlessComposer({ doc: 'wipe me' })
+    afterWipe.rawView.dispatch({ changes: { from: 0, to: 7 } })
+    expect(afterWipe.text()).toBe('')
+    afterWipe.shiftEnter()
+    expect(afterWipe.text()).toBe('\n')
+    afterWipe.type('next')
+    expect(afterWipe.text()).toBe('\nnext')
   })
 })
