@@ -11,6 +11,7 @@ export type HarnessApi = {
   sentBodies: () => string[]
   sentInputs: () => Array<{ nodeId: string; body: string; interrupt: boolean }>
   interrupts: () => Array<{ taskId: string; nodeId: string }>
+  steerCalls: () => Array<{ messageId: string }>
   clearSent: () => void
   clearInterrupts: () => void
   setDelivery: (mode: 'delivered' | 'queued_still_busy' | 'queued_preempted') => void
@@ -227,12 +228,21 @@ export const readMarkdownSummary = (page: Page): Promise<MdSummary> =>
     }
   })
 
+// CM6 commits drawn-cursor layout on the next animation frame; sample after one render tick so
+// assertions reflect the settled caret (render-frame sync, not a wall-clock sleep).
 export const paintedCursorRect = (page: Page) =>
-  editorRootOf(page).evaluate((root) => {
-    const cursor = root.querySelector('.cm-cursor-primary, .cm-cursor')
-    const rect = cursor?.getBoundingClientRect()
-    return rect && rect.height > 0 ? { left: rect.left, top: rect.top, height: rect.height } : null
-  })
+  editorRootOf(page).evaluate(
+    (root) =>
+      new Promise<{ left: number; top: number; height: number } | null>((resolve) => {
+        requestAnimationFrame(() => {
+          const cursor = root.querySelector('.cm-cursor-primary, .cm-cursor')
+          const rect = cursor?.getBoundingClientRect()
+          resolve(
+            rect && rect.height > 0 ? { left: rect.left, top: rect.top, height: rect.height } : null
+          )
+        })
+      })
+  )
 
 export const elementBox = async (locator: Locator) => {
   const box = await locator.first().boundingBox()
@@ -257,6 +267,7 @@ export const clickAtTextOffset = async (
           n.parentElement?.closest('[data-md-hidden]') ||
           n.parentElement?.closest('.as-md-fence-collapsed')
         if (idx >= 0 && !hiddenParent) {
+          n.parentElement?.closest('.cm-line')?.scrollIntoView({ block: 'nearest' })
           const offset = Math.min(
             text.length - 1,
             Math.max(0, Math.floor(opts.needle.length * opts.frac))

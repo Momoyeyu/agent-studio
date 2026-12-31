@@ -30,6 +30,7 @@ export interface ComposerTestHarness {
   sentBodies: () => string[]
   sentInputs: () => Array<{ nodeId: string; body: string; interrupt: boolean }>
   interrupts: () => Array<{ taskId: string; nodeId: string }>
+  steerCalls: () => Array<{ messageId: string }>
   clearSent: () => void
   clearInterrupts: () => void
   setDelivery: (mode: DeliveryMode) => void
@@ -56,6 +57,8 @@ type HarnessWindow = Window & { __composerTest?: ComposerTestHarness }
 const sentBodies: string[] = []
 const sentInputs: Array<{ nodeId: string; body: string; interrupt: boolean }> = []
 const interrupts: Array<{ taskId: string; nodeId: string }> = []
+const steerCalls: Array<{ messageId: string }> = []
+let currentNodeId = 'n-alpha'
 let deliveryMode: DeliveryMode = 'delivered'
 let interruptOutcome: InterruptOutcome = 'interrupted'
 let pasteImageEnabled = false
@@ -94,6 +97,18 @@ const apiStub = new Proxy(
         return async (task_id: string, target: string) => {
           interrupts.push({ taskId: task_id, nodeId: target })
           return [{ node_id: target, name: target, interrupt: interruptOutcome }]
+        }
+      }
+      if (prop === 'steerQueuedMessage') {
+        return async (input: { messageId: string }) => {
+          steerCalls.push({ messageId: input.messageId })
+          return {
+            message_id: input.messageId,
+            node_id: currentNodeId,
+            status: 'steered',
+            delivery: 'delivered',
+            interrupt: 'steered',
+          }
         }
       }
       if (prop === 'listNodeFiles') {
@@ -183,6 +198,7 @@ rememberNodeDirectory(NODES)
 
 const HarnessApp = () => {
   const [nodeId, setNodeId] = useState('n-alpha')
+  currentNodeId = nodeId
   const [status, setStatus] = useState<AgentNode['status']>('running')
   const [interactionPending, setInteractionPending] = useState(false)
   const [remountKey, setRemountKey] = useState(0)
@@ -237,6 +253,7 @@ const HarnessApp = () => {
     sentBodies: () => [...sentBodies],
     sentInputs: () => sentInputs.map((item) => ({ ...item })),
     interrupts: () => interrupts.map((item) => ({ ...item })),
+    steerCalls: () => steerCalls.map((item) => ({ ...item })),
     clearSent: () => {
       sentBodies.length = 0
       sentInputs.length = 0
@@ -289,8 +306,30 @@ const HarnessApp = () => {
   return (
     <TooltipProvider>
       <ToastProvider>
-        <div className="harness-shell">
-          <div className="harness-controls">
+        <div className="harness-shell flex flex-col gap-3">
+          <div ref={rootRef} className="harness-chat" data-chat-root="">
+            <div className="harness-timeline">
+              <ChatTimeline
+                nodeId={nodeId}
+                items={chat.items}
+                segments={chat.segments}
+                echoes={chat.echoes}
+                clipboardScope={{ taskId: TASK_ID, storageDir: null, legacyRoot: null }}
+                nodes={NODES}
+                turnActive={status === 'running'}
+              />
+            </div>
+            <ChatComposer
+              key={remountKey}
+              node={node}
+              preset={undefined}
+              projectRootDir={null}
+              interactionPending={interactionPending}
+              composerRef={composerRef}
+            />
+          </div>
+          {/* Controls sit below the chat panel so the real upward-opening mention popup never covers them. */}
+          <div className="harness-controls m-0">
             <button type="button" data-testid="switch-n-alpha" onClick={() => setNodeId('n-alpha')}>
               alpha
             </button>
@@ -328,27 +367,6 @@ const HarnessApp = () => {
             >
               theme
             </button>
-          </div>
-          <div ref={rootRef} className="harness-chat" data-chat-root="">
-            <div className="harness-timeline">
-              <ChatTimeline
-                nodeId={nodeId}
-                items={chat.items}
-                segments={chat.segments}
-                echoes={chat.echoes}
-                clipboardScope={{ taskId: TASK_ID, storageDir: null, legacyRoot: null }}
-                nodes={NODES}
-                turnActive={status === 'running'}
-              />
-            </div>
-            <ChatComposer
-              key={remountKey}
-              node={node}
-              preset={undefined}
-              projectRootDir={null}
-              interactionPending={interactionPending}
-              composerRef={composerRef}
-            />
           </div>
         </div>
       </ToastProvider>
