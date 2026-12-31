@@ -24,6 +24,7 @@ const initialSnapshot = (): LlmSettingsSnapshot => ({
 
 let snapshot: LlmSettingsSnapshot = initialSnapshot()
 let loadPromise: Promise<void> | null = null
+let writeGeneration = 0
 const listeners = new Set<() => void>()
 
 const emit = (next: LlmSettingsSnapshot) => {
@@ -33,9 +34,17 @@ const emit = (next: LlmSettingsSnapshot) => {
   for (const listener of listeners) listener()
 }
 
+// Reads that started before a completed write are dropped: the write already carries the newer
+// kernel state, and a slow earlier GET could otherwise roll the UI back.
 const fetchBoth = async (): Promise<void> => {
-  const [llm, voice] = await Promise.all([api.getLlmConfig(), api.getVoiceSettings()])
-  emit({ ...snapshot, ...(llm ? { llm } : {}), ...(voice ? { voice } : {}) })
+  const startedAtGeneration = writeGeneration
+  const [llm, voice] = await Promise.allSettled([api.getLlmConfig(), api.getVoiceSettings()])
+  if (writeGeneration !== startedAtGeneration) return
+  emit({
+    ...snapshot,
+    ...(llm.status === 'fulfilled' && llm.value ? { llm: llm.value } : {}),
+    ...(voice.status === 'fulfilled' && voice.value ? { voice: voice.value } : {}),
+  })
 }
 
 export const ensureLlmSettingsLoaded = (): Promise<void> => {
@@ -61,6 +70,7 @@ export const refreshLlmSettings = async (): Promise<void> => {
 
 export const updateLlmConfig = async (patch: LlmConfigPatch): Promise<LlmConfigView> => {
   const next = await api.updateLlmConfig(patch)
+  writeGeneration += 1
   const voice = toVoiceSettingsView(
     { polish_enabled: snapshot.voice.polish_enabled },
     next.configured
@@ -73,6 +83,7 @@ export const updateVoiceSettings = async (
   patch: VoiceSettingsPatch
 ): Promise<VoiceSettingsView> => {
   const next = await api.updateVoiceSettings(patch)
+  writeGeneration += 1
   emit({ ...snapshot, voice: next, loaded: true })
   return next
 }
@@ -82,6 +93,7 @@ export const getLlmSettingsSnapshot = (): LlmSettingsSnapshot => snapshot
 export const resetLlmSettingsStoreForTest = (): void => {
   snapshot = initialSnapshot()
   loadPromise = null
+  writeGeneration = 0
   for (const listener of listeners) listener()
 }
 
