@@ -12,8 +12,8 @@ import {
   typeSource,
 } from './helpers.ts'
 
-// Full #19 fidelity matrix (owner direction + Boss addendum): what the user typed/pasted is what
-// the draft stores AND what the real Enter send path delivers — zero serialization, escaping,
+// Literal-source fidelity matrix: what the user typed/pasted is what the draft stores AND what
+// the real Enter send path delivers — zero serialization, escaping,
 // language injection, or underscore drift.
 const TYPED_CASES: Array<[string, string]> = [
   ['bold', '**粗体**'],

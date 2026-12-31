@@ -9,7 +9,10 @@ import {
   type VoiceInputPhase,
   voiceErrorToast,
 } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
-import type { VoicePolishRunnerDeps } from '../../src/renderer/src/components/chat/voice-polish-runner.ts'
+import type {
+  VoicePolishOutcome,
+  VoicePolishRunnerDeps,
+} from '../../src/renderer/src/components/chat/voice-polish-runner.ts'
 import type { VoiceErrorCode, VoiceStateEvent, VoiceTranscript } from '../../src/shared/voice.ts'
 import type { VoicePolishResult } from '../../src/shared/voice-polish.ts'
 import {
@@ -44,9 +47,11 @@ const createHarness = (
     caret?: FakeCaret | null
     polish?: VoicePolishRunnerDeps
     voice?: HostOrderedVoiceOptions
+    withOutcomeLog?: boolean
   } = {}
 ) => {
   const { bridge, emit, unsubscribe } = createHostOrderedVoiceBridge(options.voice)
+  const outcomes: VoicePolishOutcome[] = []
   const inserted: Array<{ text: string; caret: FakeCaret | null }> = []
   const partials: Array<{ text: string; caret: FakeCaret | null }> = []
   const order: string[] = []
@@ -68,6 +73,7 @@ const createHarness = (
     },
     toast,
     ...(options.polish ? { polish: options.polish } : {}),
+    ...(options.withOutcomeLog ? { onPolishOutcome: (o) => outcomes.push(o) } : {}),
   })
   controller.subscribe(() => {
     const { phase } = controller.getSnapshot()
@@ -82,6 +88,7 @@ const createHarness = (
     order,
     toast,
     send,
+    outcomes,
     unsubscribe,
     caret,
     emit,
@@ -689,17 +696,127 @@ describe('voice polish integration', () => {
     expect(h.send).not.toHaveBeenCalled()
   })
 
-  it('commits raw ASR once when polish is inactive, with zero polish/cancelPolish calls', async () => {
+  it('commits raw ASR without flashing polishing when polish is inactive (#25 flash fix)', async () => {
     const polish = createPolishDeps({ isPolishActive: vi.fn(async () => false) })
-    const h = createHarness({ polish })
+    const h = createHarness({ polish, withOutcomeLog: true })
     h.controller.mount()
     await startAndStop(h)
     await flushPolish()
     expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
     expect(polish.polish).not.toHaveBeenCalled()
     expect(polish.cancelPolish).not.toHaveBeenCalled()
-    expect(h.phases).toEqual(['starting', 'recording', 'transcribing', 'polishing', 'idle'])
+    expect(h.phases).toEqual(['starting', 'recording', 'transcribing', 'idle'])
+    expect(h.outcomes).toEqual([
+      { text: '你好世界', raw: '你好世界', polished: false, reason: 'inactive', elapsedMs: 0 },
+    ])
     expect(h.controller.getSnapshot().phase).toBe('idle')
+  })
+
+  it('stays in transcribing while activation resolves and enters polishing only when polish starts (#25)', async () => {
+    const active = createDeferred<boolean>()
+    const pending = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({
+      isPolishActive: vi.fn(() => active.promise),
+      polish: vi.fn(() => pending.promise),
+    })
+    const h = createHarness({ polish, withOutcomeLog: true })
+    h.controller.mount()
+    await startAndStop(h)
+    await flushPolish()
+    expect(h.controller.getSnapshot().phase).toBe('transcribing')
+    expect(h.phases).not.toContain('polishing')
+
+    active.resolve(true)
+    await flushPolish()
+    expect(h.controller.getSnapshot().phase).toBe('polishing')
+    pending.resolve({
+      request_id: 'req-1',
+      text: '你好世界',
+      polished: false,
+      reason: 'timeout',
+      elapsed_ms: 5000,
+    })
+    await flushPolish()
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+    expect(h.outcomes.at(-1)).toEqual({
+      text: '你好世界',
+      raw: '你好世界',
+      polished: false,
+      reason: 'timeout',
+      elapsedMs: 5000,
+    })
+  })
+
+  it('propagates fallback reasons (auth/timeout/truncated/guard_rejected) + elapsedMs and marks user skips (#25)', async () => {
+    const cases: Array<{
+      reason: 'unauthorized' | 'truncated' | 'guard_rejected'
+      elapsed: number
+    }> = [
+      { reason: 'unauthorized', elapsed: 210 },
+      { reason: 'truncated', elapsed: 640 },
+      { reason: 'guard_rejected', elapsed: 410 },
+    ]
+    for (const tc of cases) {
+      const polish = createPolishDeps({
+        polish: vi.fn(async () => ({
+          request_id: 'req-1',
+          text: '你好世界',
+          polished: false,
+          reason: tc.reason,
+          elapsed_ms: tc.elapsed,
+        })),
+      })
+      const h = createHarness({ polish, withOutcomeLog: true })
+      h.controller.mount()
+      await startAndStop(h)
+      await flushPolish()
+      expect(h.outcomes.at(-1)).toMatchObject({
+        polished: false,
+        reason: tc.reason,
+        elapsedMs: tc.elapsed,
+      })
+    }
+
+    const hung = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({ polish: vi.fn(() => hung.promise) })
+    const h = createHarness({ polish, withOutcomeLog: true })
+    h.controller.mount()
+    await reachPolishing(h)
+    // Shortcut parity (#25): toggle() during polishing skips polish (same path as Skip/Esc).
+    h.controller.toggle()
+    await flushPolish()
+    expect(polish.cancelPolish).toHaveBeenCalledTimes(1)
+    expect(h.outcomes.at(-1)).toMatchObject({ polished: false, reason: 'skipped' })
+    expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
+  })
+
+  it('never emits polish outcomes after dispose (unmounted/stale) and keeps toggle() inert during transcribing (#25)', async () => {
+    const pending = createDeferred<VoicePolishResult>()
+    const polish = createPolishDeps({ polish: vi.fn(() => pending.promise) })
+    const disposed = createHarness({ polish, withOutcomeLog: true })
+    disposed.controller.mount()
+    await reachPolishing(disposed)
+    disposed.controller.dispose()
+    pending.resolve(polished('迟到'))
+    await flushPolish()
+    expect(disposed.outcomes).toEqual([])
+
+    const stop = createDeferred<VoiceTranscript>()
+    const slow = createHarness({ polish: createPolishDeps(), withOutcomeLog: true })
+    slow.bridge.voiceStop.mockReturnValueOnce(stop.promise)
+    slow.controller.mount()
+    slow.controller.toggle()
+    await flush()
+    slow.controller.toggle()
+    slow.controller.toggle()
+    slow.controller.toggle()
+    expect(slow.controller.getSnapshot().phase).toBe('transcribing')
+    expect(slow.bridge.voiceStart).toHaveBeenCalledTimes(1)
+    expect(slow.bridge.voiceStop).toHaveBeenCalledTimes(1)
+    expect(slow.bridge.voiceCancel).not.toHaveBeenCalled()
+    stop.resolve({ sessionId: 'vs-1', text: '你好世界', durationMs: 900, elapsedMs: 60 })
+    await flushPolish()
+    expect(slow.inserted).toHaveLength(1)
   })
 
   it('commits raw ASR once with no toast when isPolishActive rejects', async () => {
@@ -908,14 +1025,13 @@ describe('voice polish integration', () => {
     expect(h.inserted).toEqual([{ text: '你好世界', caret: h.caret }])
   })
 
-  it('toggle() and stale host events during polishing neither restart nor clear the span', async () => {
+  it('stale host events / cancel() during polishing stay inert (toggle() skips — covered above)', async () => {
     const pending = createDeferred<VoicePolishResult>()
     const polish = createPolishDeps({ polish: vi.fn(() => pending.promise) })
     const h = createHarness({ polish })
     h.controller.mount()
     await reachPolishing(h)
 
-    h.controller.toggle()
     h.emit(idleState({ sessionId: 'vs-other', status: 'idle' }))
     h.emit(idleState({ sessionId: 'vs-1', status: 'idle' }))
     h.controller.cancel()

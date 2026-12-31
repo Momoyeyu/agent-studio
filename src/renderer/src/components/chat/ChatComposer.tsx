@@ -14,6 +14,7 @@ import { ChatComposerEditor } from './ChatComposerEditor.tsx'
 import { ComposerToolbar } from './ChatComposerToolbar.tsx'
 import { ComposerPtyDraftNotice } from './ComposerPtyDraftNotice.tsx'
 import { ComposerUnconfirmedNotice } from './ComposerUnconfirmedNotice.tsx'
+import { ComposerVoicePolishNotice } from './ComposerVoicePolishNotice.tsx'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
 import {
   resolveComposerAction,
@@ -151,6 +152,7 @@ export const ChatComposer = memo(function ChatComposer({
         canRestore={!gate.disabled && !draft && attachments.length === 0}
       />
       <ComposerUnconfirmedNotice key={node.id} nodeId={node.id} />
+      <ComposerVoicePolishNotice key={`voice-polish-${node.id}`} nodeId={node.id} />
       {ptyDraftBlocked ? (
         <ComposerPtyDraftNotice onDismiss={() => handlePtyDraftBlocked(false)} />
       ) : null}

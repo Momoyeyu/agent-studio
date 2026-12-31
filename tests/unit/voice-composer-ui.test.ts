@@ -503,6 +503,7 @@ describe('composer voice input UX', () => {
 
   const renderStubbedPhase = async (phase: 'polishing' | 'transcribing') => {
     const skipPolish = vi.fn()
+    const toggle = vi.fn()
     vi.resetModules()
     vi.doMock('../../src/renderer/src/components/chat/use-voice-input.ts', () => ({
       useVoiceInput: () => ({
@@ -510,7 +511,7 @@ describe('composer voice input UX', () => {
         elapsedMs: 0,
         level: 0,
         partialText: '',
-        toggle: vi.fn(),
+        toggle,
         cancel: vi.fn(),
         skipPolish,
       }),
@@ -525,21 +526,24 @@ describe('composer voice input UX', () => {
       const html = renderToStaticMarkup(
         createElement(StubbedAction, { nodeId: 'n-1', disabled: false, composerRef })
       )
-      return { html, skipPolish }
+      return { html, skipPolish, toggle }
     } finally {
       vi.doUnmock('../../src/renderer/src/components/chat/use-voice-input.ts')
       vi.resetModules()
     }
   }
 
-  it('renders polishing with a distinct Sparkles icon and a focus-safe skip-polish control', async () => {
-    const { html, skipPolish } = await renderStubbedPhase('polishing')
+  it('renders polishing with Sparkles, an enabled shortcut-skip mic button (tooltip/aria) and the Skip control', async () => {
+    const { html, skipPolish, toggle } = await renderStubbedPhase('polishing')
     expect(html).toContain('data-voice-state="polishing"')
-    expect(html).toContain('aria-label="正在润色…"')
-    expect(html).toContain('disabled=""')
+    expect(html).toContain('aria-label="跳过润色（⌘⇧M）"')
+    expect(html).toContain('正在润色…')
+    expect(html).not.toContain('disabled=""')
     expect(html).toContain('motion-safe:animate-pulse')
     expect(html).not.toContain('motion-safe:animate-spin')
-    expect(harness.clicks.has('composer-voice-action')).toBe(false)
+    expect(harness.clicks.has('composer-voice-action')).toBe(true)
+    harness.clicks.get('composer-voice-action')?.()
+    expect(toggle).toHaveBeenCalledTimes(1)
 
     expect(html).toContain('data-testid="composer-voice-skip-polish"')
     expect(html).toContain('aria-label="跳过润色"')
@@ -550,10 +554,11 @@ describe('composer voice input UX', () => {
     expect(skipPolish).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the transcribing spinner without offering polish skip', async () => {
+  it('keeps the transcribing spinner disabled without offering polish skip', async () => {
     const { html } = await renderStubbedPhase('transcribing')
     expect(html).toContain('data-voice-state="transcribing"')
     expect(html).toContain('aria-label="正在识别…"')
+    expect(html).toContain('disabled=""')
     expect(html).toContain('motion-safe:animate-spin')
     expect(html).not.toContain('motion-safe:animate-pulse')
     expect(html).not.toContain('composer-voice-skip-polish')

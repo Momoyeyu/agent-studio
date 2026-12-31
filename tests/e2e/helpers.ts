@@ -1,4 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
+import type { PolishScriptOutcome } from './harness/voice-settings-stub.tsx'
+
+export type { PolishScriptOutcome } from './harness/voice-settings-stub.tsx'
 
 export const EDITOR = '[data-testid="chat-composer-input"]'
 export const EDITOR_ROOT = '.as-composer-editor'
@@ -40,6 +43,23 @@ export type HarnessApi = {
   }
   setCaretAtEnd: () => void
   viewMode: () => string | undefined
+  polish: {
+    setActive: (active: boolean) => Promise<void>
+    holdActivation: () => void
+    releaseActivation: (active: boolean) => Promise<void>
+    setTranscript: (text: string) => void
+    holdStop: () => void
+    releaseStop: () => void
+    queueResult: (outcome: PolishScriptOutcome) => void
+    queueHang: () => void
+    queueReject: () => void
+    resolveHang: (outcome: PolishScriptOutcome) => void
+    cancelCalls: () => string[]
+    clearCancelCalls: () => void
+    resetNotices: () => void
+  }
+  phaseHistory: () => string[]
+  clearPhaseHistory: () => void
 }
 
 export const openHarness = async (page: Page): Promise<void> => {

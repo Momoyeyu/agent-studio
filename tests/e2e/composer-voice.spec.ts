@@ -18,7 +18,7 @@ import {
 // state machine, Enter send gating while recording/transcribing, Esc/skip polish-skip, #7
 // range-mapped + IME-deferred polished->raw revert) is pinned in unit suites: voice-composer-ui,
 // voice-composer-trust, voice-polish-revert, voice-polish-runner, voice-input-controller,
-// composer-voice-state (see invariant mapping in report).
+// composer-voice-state.
 
 test.beforeEach(async ({ page }) => {
   await openHarness(page)
