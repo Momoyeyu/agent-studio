@@ -103,7 +103,7 @@ const make = (deps: Setup) => {
     locateCli: async (brand: string) =>
       deps.locate
         ? deps.locate(brand)
-        : { binary: `/secret/home/bin/${brand}`, mtimeMs: stampMs, size: 42 },
+        : { binary: `/nonexistent/studio-fake/bin/${brand}`, mtimeMs: stampMs, size: 42 },
     execFile: (
       _f: string,
       args: string[],
@@ -465,7 +465,7 @@ describe('trusted CLI discovery retry, budget & cache semantics (#29)', () => {
       transient: true,
     })
     expect(JSON.stringify({ logs: failing.logs, diag })).not.toMatch(
-      /\/secret\/home|tooling-nd-retry-/
+      /\/nonexistent\/studio-fake|tooling-nd-retry-/
     )
   })
 
