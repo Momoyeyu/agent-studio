@@ -152,6 +152,65 @@ describe('acceptPolishOutput', () => {
     )
     expect(evaluatePolishOutput('Sure, <output>明天开会</output>', '嗯明天开会')).toBeNull()
   })
+
+  it('accepts faithful recognition-error repairs in code-mixed dictation (#10 shapes)', () => {
+    const cases: Array<[string, string]> = [
+      [
+        '用LLMpolilish这段提示词，然后检查JSON格式。',
+        '用 LLM polish 这段提示词，然后检查 JSON 格式。',
+      ],
+      ['先把这个文案po利1一下再发出去。', '先把这个文案 polish 一下再发出去。'],
+      ['先把这个文案 po 利 1 一下再发出去。', '先把这个文案 polish 一下再发出去。'],
+      ['你可以起一个subent去跑测试。', '你可以起一个 subagent 去跑测试。'],
+      ['Spawn a salvat to run the test harness.', 'Spawn a subagent to run the test harness.'],
+      [
+        'Hoollish the API response and check the JON format.',
+        'Polish the API response and check the JSON format.',
+      ],
+      ['这个改动在deloy之后才生效。', '这个改动在 deploy 之后才生效。'],
+      ['把返回的ch解析成对象。', '把返回的 JSON 解析成对象。'],
+    ]
+    for (const [raw, cleaned] of cases) {
+      expect(acceptPolishOutput(cleaned, raw), `${raw} -> ${cleaned}`).toBe(true)
+      expect(evaluatePolishOutput(`<output>${cleaned}</output>`, raw)).toBe(cleaned)
+    }
+  })
+
+  it('blocks rewrites, injections, and language switches around recognition-error repairs', () => {
+    // Identifier-like tokens stay verbatim even when the model "fixes" a garbled path.
+    expect(acceptPolishOutput('改一下 src/kernel/x.ts。', '改一下 src/kernal/x.ts。')).toBe(false)
+    // Invented numbers remain blocked; recognizer-inserted digits inside broken tokens may drop.
+    expect(acceptPolishOutput('把重试改成 3 次。', '把重试改成几次')).toBe(false)
+    // Wholesale translation / language drop is rejected in both directions.
+    expect(
+      acceptPolishOutput('Check the retry config before deploying.', '发布前先检查一下重试配置')
+    ).toBe(false)
+    expect(acceptPolishOutput('部署前请检查重试配置。', 'check retry config before deploy')).toBe(
+      false
+    )
+    // A faithful fix that keeps mixed languages stays accepted.
+    expect(acceptPolishOutput('发布前先检查一下 deploy 配置。', '发布前先检查一下deloy配置')).toBe(
+      true
+    )
+  })
+
+  it('rejects Markdown formatting and structural rewrites absent from the raw input', () => {
+    const raw = '嗯那个我们先把接口超时改成五秒，然后跑一下回归测试'
+    expect(acceptPolishOutput('# 发布计划\n把超时改成五秒。', raw)).toBe(false)
+    expect(acceptPolishOutput('- 把接口超时改成五秒\n- 跑一下回归测试', raw)).toBe(false)
+    expect(acceptPolishOutput('1. 把接口超时改成五秒\n2. 跑一下回归测试', raw)).toBe(false)
+    expect(acceptPolishOutput('**把接口超时改成五秒**，然后跑一下回归测试', raw)).toBe(false)
+    expect(acceptPolishOutput('把 `超时` 改成五秒，然后跑一下回归测试', raw)).toBe(false)
+    expect(acceptPolishOutput('> 先把接口超时改成五秒', raw)).toBe(false)
+
+    expect(acceptPolishOutput('把接口超时改成五秒，然后跑一下回归测试。', raw)).toBe(true)
+    expect(
+      acceptPolishOutput('- 把超时改成五秒\n- 跑一下回归测试', '- 超时改五秒\n- 回归测试')
+    ).toBe(true)
+    expect(acceptPolishOutput('1. 先跑回归测试', '1. 嗯先跑回归测试')).toBe(true)
+    expect(acceptPolishOutput('引用 **加粗** 这里', '引用 **加粗** 这里嗯')).toBe(true)
+    expect(acceptPolishOutput('看 `useState` 这个', '看 `useState` 这个嗯')).toBe(true)
+  })
 })
 
 describe('VOICE_POLISH_SYSTEM_PROMPT', () => {
@@ -176,6 +235,15 @@ describe('VOICE_POLISH_SYSTEM_PROMPT', () => {
     expect(demo).not.toBeNull()
     const [, demoInput = '', demoOutput = ''] = demo ?? []
     expect(evaluatePolishOutput(demoOutput, demoInput)).toBe(demoOutput)
+  })
+
+  it('instructs minimal editing, recognition-error recovery, and verbatim token care without a glossary', () => {
+    expect(VOICE_POLISH_SYSTEM_PROMPT).toMatch(/recognition/i)
+    expect(VOICE_POLISH_SYSTEM_PROMPT).toMatch(/split|merged/i)
+    expect(VOICE_POLISH_SYSTEM_PROMPT).toMatch(/paraphrase/i)
+    expect(VOICE_POLISH_SYSTEM_PROMPT).toMatch(/verbatim/i)
+    expect(VOICE_POLISH_SYSTEM_PROMPT).not.toMatch(/glossary|lexicon|word list/i)
+    expect(VOICE_POLISH_SYSTEM_PROMPT.length).toBeLessThan(2600)
   })
 })
 
