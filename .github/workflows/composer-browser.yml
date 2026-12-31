@@ -1,11 +1,8 @@
-# Lean composer-browser CI job (#19) — AUTHORING DRAFT (Boss-gated; no push/merge from this draft).
+# Lean composer-browser CI job (#19): runs `pnpm test:browser` (`tests/e2e/playwright.config.ts`, landed with #19;
+# the pre-check step below fails fast if absent). Targets: PRs to master/dev + push to master ONLY (never push to dev)
+# + manual dispatch.
 #
-# MERGE DEPENDENCY (#19): runs `pnpm test:browser` (`tests/e2e/playwright.config.ts`), which lands
-# ONLY when #19 merges (this branch sits pre-#19 at origin/dev 4af6fc81 solely because #19 isn't
-# pushed yet). Merge after #19 lands; a pre-check fails fast with a clear message if run earlier.
-# Targets: PRs to master/dev + push to master ONLY (never push to dev) + manual dispatch.
-#
-# ARTIFACT SCOPE (FOR COMPLIANCE PRE-MERGE APPROVAL): config pins `trace: 'off'`, `video: 'off'`,
+# ARTIFACT SCOPE: config pins `trace: 'off'`, `video: 'off'`,
 # `screenshot: 'only-on-failure'`, `retries: 0`, `reporter: [['list']]`, outputDir
 # `../../coverage/playwright/test-results` -> repo `coverage/playwright/test-results/`. Failure-only
 # upload (if: failure(), 7d retention) is restricted to that directory (failure screenshots + Playwright
