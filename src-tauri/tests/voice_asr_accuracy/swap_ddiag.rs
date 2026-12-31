@@ -1,13 +1,15 @@
-// [D-DIAG] DISCLOSED NON-GATING diagnostics (#17, lead-granted micro-slot; never wired into any
-// strict gate; asserts only completion/invariants — never script/content correctness). Goals:
-// (i) execute the two UNEXECUTED product-manager sub-checks from S2 block (d) (instant and 2 ms/
-// chunk trimmed-paced) on the identical 38 s digital-zero lead-in fixture with measured path
-// provenance; (ii) bounded direct engine-entry isolation (NO detector gate — loud label) over <=10
-// fixtures measuring WHERE filler emissions arise (per-piece shipped-engine replay on a test-side
-// RECONSTRUCTED no-hint plan — product capture/slice-guard internals are private and product edits
-// are forbidden in this slot; shipped whole-fixture output stays authoritative).
-// Boss rule: filler insertions (e.g. `嗯。`) and `饭->放` (`开饭/开放` homophone variation) are
-// reported as strictly SEPARATE buckets (distinct causes/policies/fixes).
+// DISCLOSED NON-GATING diagnostics (#17; never wired into any strict gate; asserts only
+// completion/invariants — never script/content correctness). Goals:
+// (i) execute the two product-manager sub-checks left unexecuted after the inline strict assert
+// in `leading_silence_over_35s_decodes_tail_script_accurately` (instant and 2 ms/chunk
+// trimmed-paced) on the identical 38 s digital-zero lead-in fixture with measured path
+// provenance; (ii) bounded direct engine-entry isolation (NO detector gate — loud label) over
+// <=10 fixtures measuring WHERE filler emissions arise (per-piece shipped-engine replay on a
+// test-side RECONSTRUCTED no-hint plan — product capture/slice-guard internals are private and
+// are not modified by this diagnostic; shipped whole-fixture output stays authoritative).
+// Measurement separation: silence/noise-induced filler insertions (e.g. `嗯。`) and `饭->放`
+// (`开饭/开放` homophone variation) are reported as strictly SEPARATE buckets (distinct
+// causes/policies/fixes).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -227,7 +229,7 @@ fn clip_with_lead(lead: Vec<f32>, speech: &[f32], tail: &[f32]) -> Vec<f32> {
 fn print_metrics(label: &str, script: &str, hyp: &str) {
     let s = score_against_script(script, hyp);
     let m = match_script_with_disputed(script, hyp);
-    // Boss one-line separation: filler insertions vs `开放/开饭` homophone vs other edits.
+    // Measurement separation: filler insertions vs `开放/开饭` homophone vs other edits.
     let homophone_known = (hyp.contains("开放时间") || hyp.contains("開放"))
         && script.contains("开饭时间")
         && !hyp.contains("开饭");
@@ -460,8 +462,9 @@ fn dump_calls(label: &str, calls: &[EngineCall]) {
     }
 }
 
-/// [D-DIAG] (i): run BOTH unexecuted S2 (d) manager sub-checks (instant + trimmed-paced @2ms/chunk,
-/// identical pacing label) on the IDENTICAL 38 s zeros lead-in fixture. NON-GATING.
+/// #17 non-gating diagnostic (i): run BOTH product-manager sub-checks left unexecuted after the
+/// inline strict assert in the leading-silence guardrail test (instant + trimmed-paced
+/// @2ms/chunk, same pacing) on the IDENTICAL 38 s zeros lead-in fixture. NON-GATING.
 #[test]
 fn ddiag_manager_paths_provenance_non_gating() {
     let Some((config, fixture_dir)) = resolve_harness_env() else {
@@ -484,7 +487,7 @@ fn ddiag_manager_paths_provenance_non_gating() {
     engine.prewarm(&config);
     println!("D-DIAG [managers] prewarm_ms={} (single persistent shipped engine across both manager paths)", t_warm.elapsed().as_millis());
 
-    // (1) Instant manager (unpolled Stop path — matches S2 (d) instant sub-check).
+    // (1) Instant manager (unpolled Stop path — same sub-check as the leading-silence guardrail).
     let calls = Arc::new(Mutex::new(Vec::new()));
     let det = Arc::new(Mutex::new(DetRecord::default()));
     let prov = Arc::new(ProvenanceEngine {
@@ -514,7 +517,8 @@ fn ddiag_manager_paths_provenance_non_gating() {
     dump_calls("instant", &calls_i);
     print_metrics("manager-instant final", ZH_SCRIPT, &instant);
 
-    // (2) Trimmed-paced manager (EXACT S2 (d) condition: 2 ms/chunk feeder, labeled fast-paced).
+    // (2) Trimmed-paced manager (same condition as the leading-silence guardrail: 2 ms/chunk
+    // feeder, labeled fast-paced).
     let calls = Arc::new(Mutex::new(Vec::new()));
     let det = Arc::new(Mutex::new(DetRecord::default()));
     let prov = Arc::new(ProvenanceEngine {
@@ -548,7 +552,7 @@ fn ddiag_manager_paths_provenance_non_gating() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(pushed.load(Ordering::SeqCst), pcm.len(), "feeder stalled");
-    // Mirror S2 run_paced settle (bounded <=1.5 s, labeled).
+    // Mirror the guardrail paced-run settle (bounded <=1.5 s, labeled).
     let (mut prev_c, mut stable) = (manager.last_commit_count(), 0);
     let settle = Instant::now() + Duration::from_millis(1_500);
     while stable < 3 && Instant::now() < settle {
@@ -590,7 +594,7 @@ fn ddiag_manager_paths_provenance_non_gating() {
     print_metrics("manager-trimmed-paced final", ZH_SCRIPT, &paced);
 }
 
-// ---- [D-DIAG] (ii): bounded direct engine-entry origin isolation (NO detector gate) ----
+// ---- #17 non-gating diagnostic (ii): bounded direct engine-entry origin isolation (NO detector gate) ----
 struct DirectFixture {
     name: &'static str,
     pcm: Vec<f32>,
@@ -599,7 +603,8 @@ struct DirectFixture {
     notes: &'static str,
 }
 
-/// [D-DIAG] (ii): exactly 10 fixtures (direct engine entry ONLY — NO detector gate!). Zeros-alone
+/// #17 non-gating diagnostic (ii): exactly 10 fixtures (direct engine entry ONLY — NO detector
+/// gate!). Zeros-alone
 /// [1, 5, 15, 30] s; (d) verbatim (38 s zeros); matched seeded pink-noise lead-ins (-50 / -40 dBFS,
 /// pinned synth seed 0x9E3779B9); ceiling-straddling zero lead-ins at 28.0 s (448,000 samples) and
 /// 33.0 s (528,000 samples); post-speech retained trailing zeros (zh+en speech + 25.0 s zeros).
