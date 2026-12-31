@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agent_studio_lib::voice::types::{
-    VoiceError, VoiceModelConfig, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV,
+use agent_studio_lib::voice::types::{VoiceError, VoiceModelConfig, MODEL_DIR_ENV};
+use agent_studio_lib::voice::{
+    postprocess_asr_text, SenseVoiceEngine, SpeechDetector, VoiceEngine, VoiceManager,
+    DEFAULT_SAMPLE_RATE,
 };
-use agent_studio_lib::voice::{SenseVoiceEngine, SpeechDetector, VoiceEngine, VoiceManager};
 use sherpa_onnx::{
     OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig,
 };
@@ -24,10 +25,12 @@ const POST_WAIT_ENV: &str = "AGENT_STUDIO_VOICE_CODEMIX_POST_WAIT_MS";
 const PACE_REALTIME: Duration = Duration::from_millis(100);
 // sherpa-onnx hotwords require `modified_beam_search`, which its SenseVoice backend rejects
 // (`Only greedy_search is supported at present`) by exiting the process, so no hotword path exists.
-const PATH_LABELS: [&str; 5] = [
+const PATH_COUNT: usize = 6;
+const PATH_LABELS: [&str; PATH_COUNT] = [
     "raw_single_pass",
     "raw_lang_zh",
     "engine_split",
+    "engine_clean",
     "pipeline_silero",
     "pipeline_energy",
 ];
@@ -331,6 +334,48 @@ fn describe(text: &str, english: &[&str]) -> String {
     )
 }
 
+// Isolates what cleanup alone changes on identical pre-cleanup decodes: recovered tokens (missing
+// pre-cleanup, present after) vs broken ones (present before, missing after — must stay empty).
+#[derive(Default)]
+struct CleanupDelta {
+    edited: usize,
+    recovered: Vec<(String, Vec<String>)>,
+    broken: Vec<(String, Vec<String>)>,
+}
+
+impl CleanupDelta {
+    fn record(&mut self, label: String, raw: &str, english: &[&str]) -> (Vec<String>, Vec<String>) {
+        let clean = postprocess_asr_text(raw);
+        self.edited += usize::from(clean != raw.trim());
+        let raw_missing = missing_tokens(raw, english);
+        let clean_missing = missing_tokens(&clean, english);
+        let recovered: Vec<String> = raw_missing
+            .iter()
+            .filter(|token| !clean_missing.contains(token))
+            .cloned()
+            .collect();
+        let broken: Vec<String> = clean_missing
+            .iter()
+            .filter(|token| !raw_missing.contains(token))
+            .cloned()
+            .collect();
+        if !recovered.is_empty() {
+            self.recovered.push((label.clone(), recovered.clone()));
+        }
+        if !broken.is_empty() {
+            self.broken.push((label, broken.clone()));
+        }
+        (recovered, broken)
+    }
+
+    fn summary_line(&self, name: &str) -> String {
+        format!(
+            "{name:<13} edited={} recovered={:?} broken={:?}",
+            self.edited, self.recovered, self.broken
+        )
+    }
+}
+
 #[test]
 fn code_mixed_english_token_recall_across_decode_paths() {
     let Some((config, dir, post_wait)) = resolve_codemix_env() else {
@@ -341,8 +386,10 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     let raw_zh = raw_recognizer(&config, "zh");
     let rate = DEFAULT_SAMPLE_RATE as f64;
 
-    let mut groups: Vec<(&str, [Tally; 5])> = Vec::new();
-    let mut overall: [Tally; 5] = Default::default();
+    let mut groups: Vec<(&str, [Tally; PATH_COUNT])> = Vec::new();
+    let mut overall: [Tally; PATH_COUNT] = Default::default();
+    let mut engine_delta = CleanupDelta::default();
+    let mut stop_delta = CleanupDelta::default();
     let mut non_empty = 0;
 
     println!(
@@ -355,10 +402,13 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             continue;
         }
         let pcm = load_fixture_16k(&dir, &format!("{}.wav", case.stem));
+        let engine_text = engine.transcribe(&config, &pcm).expect("engine decode");
+        let engine_clean = postprocess_asr_text(&engine_text);
         let texts = [
             raw_single_pass(&raw, &config, &pcm),
             raw_single_pass(&raw_zh, &config, &pcm),
-            engine.transcribe(&config, &pcm).expect("engine decode"),
+            engine_text,
+            engine_clean,
         ];
         let silero = run_pipeline(Arc::clone(&engine), pcm.clone(), false, post_wait);
         let energy = run_pipeline(Arc::clone(&engine), pcm.clone(), true, post_wait);
@@ -366,6 +416,7 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             texts[0].as_str(),
             texts[1].as_str(),
             texts[2].as_str(),
+            texts[3].as_str(),
             silero.text.as_str(),
             energy.text.as_str(),
         ];
@@ -392,12 +443,17 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             case.script,
             case.english
         );
-        for (index, text) in all.iter().take(3).enumerate() {
+        for (index, text) in all.iter().take(4).enumerate() {
             println!(
                 "  {:<16}: {}",
                 PATH_LABELS[index],
                 describe(text, case.english)
             );
+        }
+        let (recovered, broken) =
+            engine_delta.record(case.stem.to_string(), &texts[2], case.english);
+        if !recovered.is_empty() || !broken.is_empty() {
+            println!("  cleanup(engine)  : recovered={recovered:?} broken={broken:?}");
         }
         println!(
             "  pipeline_silero : {} | commits={} stop={}/{}",
@@ -419,6 +475,19 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             energy.stop_samples,
             energy.total_samples
         );
+        // Probe finals capture pre-cleanup Stop-tail decodes (committed chunks are cleaned per commit).
+        for (label, run) in [("silero", &silero), ("energy", &energy)] {
+            for (n, final_text) in &run.probe.finals {
+                let (recovered, broken) = stop_delta.record(
+                    format!("{}({label})@{:.2}s", case.stem, *n as f64 / rate),
+                    final_text,
+                    case.english,
+                );
+                if !recovered.is_empty() || !broken.is_empty() {
+                    println!("  cleanup(stop {label}) : recovered={recovered:?} broken={broken:?}");
+                }
+            }
+        }
     }
 
     println!("\n=== code_mixed summary ===");
@@ -431,9 +500,49 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             println!("  {}", tally.line(PATH_LABELS[index]));
         }
     }
+    println!("\n=== cleanup stage delta (pre-cleanup decode -> postprocess_asr_text) ===");
+    println!("  {}", engine_delta.summary_line("engine_split"));
+    println!("  {}", stop_delta.summary_line("stop_tail"));
+    assert!(
+        engine_delta.broken.is_empty() && stop_delta.broken.is_empty(),
+        "cleanup lost previously recognized English tokens"
+    );
     assert!(
         overall[0].cases > 0,
         "no fixtures loaded from {CODEMIX_DIR_ENV}"
     );
     assert!(non_empty > 0, "pipeline produced no transcripts");
+}
+
+// Model-free checks (run in default `cargo test`): pin the out-of-crate funnel exposure to the
+// documented cleanup contract and pin CleanupDelta's recovered/broken classification.
+#[test]
+fn exposed_cleanup_funnel_matches_documented_contract() {
+    assert_eq!(
+        postprocess_asr_text("嗯，先把这个文案polish一下，。"),
+        "先把这个文案 polish 一下。"
+    );
+    assert_eq!(
+        postprocess_asr_text("它就一一直就是那个 voxt"),
+        "它就一直就是那个 voxt"
+    );
+    assert_eq!(postprocess_asr_text("，。！"), "");
+    assert_eq!(
+        postprocess_asr_text("ship version 2.0.3 for 3 users"),
+        "ship version 2.0.3 for 3 users"
+    );
+    assert_eq!(
+        postprocess_asr_text("see https://example.com/a?b=1 now"),
+        "see https://example.com/a?b=1 now"
+    );
+
+    let mut delta = CleanupDelta::default();
+    let (recovered, broken) = delta.record("rec".into(), "polish", &["polish"]);
+    assert!(recovered.is_empty() && broken.is_empty());
+    assert_eq!(delta.edited, 0);
+    // Cleanup never repairs model-bound truncation/substitution (spacing only).
+    let (recovered, broken) = delta.record("miss".into(), "先把这个文案polilish一下", &["polish"]);
+    assert!(recovered.is_empty() && broken.is_empty());
+    assert_eq!(delta.edited, 1);
+    assert!(delta.recovered.is_empty() && delta.broken.is_empty());
 }

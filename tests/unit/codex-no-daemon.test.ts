@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import {
   chmodSync,
   mkdirSync,
@@ -34,6 +35,16 @@ Options:
   -m, --model <MODEL>
   -c, --config <key=value>
 `
+
+// Real-subprocess specs give fresh temp scripts room for first-exec scanning/contention (prod
+// defaults stay covered by the stubbed error/timeout specs above) and await a warm-up exec first.
+const REAL_PROBE_TIMEOUT_MS = 10_000
+const warmUpExecutable = (file: string): Promise<void> =>
+  new Promise((resolve) => {
+    execFile(file, ['--help'], { timeout: REAL_PROBE_TIMEOUT_MS, windowsHide: true }, () =>
+      resolve()
+    )
+  })
 
 describe('withCodexNoDaemon', () => {
   it('injects --no-daemon before subcommands and preserves option/value pairs', () => {
@@ -301,7 +312,7 @@ describe('CodexNoDaemonProbe', () => {
           join(dir, 'codex.cmd'),
           '@echo off\r\necho Usage: codex [OPTIONS]\r\necho   --no-daemon  Run without daemon\r\n'
         )
-        const probe = new CodexNoDaemonProbe()
+        const probe = new CodexNoDaemonProbe({ timeoutMs: REAL_PROBE_TIMEOUT_MS })
         const env = {
           PATH: dir,
           ComSpec: process.env.ComSpec || 'cmd.exe',
@@ -313,7 +324,8 @@ describe('CodexNoDaemonProbe', () => {
           await probe.resolveLaunchArgs({ brand: 'codex', command: 'codex', args: [] }, { env })
         ).toEqual(['--no-daemon'])
       }
-    }
+    },
+    45_000
   )
 
   it.runIf(process.platform !== 'win32')(
@@ -326,20 +338,26 @@ describe('CodexNoDaemonProbe', () => {
       mkdirSync(pkgDir, { recursive: true })
 
       const realBin = join(pkgDir, 'codex-real')
-      const writeCli = (helpText: string) => {
+      const writeCli = async (helpText: string) => {
         writeFileSync(realBin, `#!/bin/sh\nprintf '%s\\n' '${helpText}'\n`)
         chmodSync(realBin, 0o755)
+        await warmUpExecutable(realBin)
       }
-      writeCli(LEGACY_CODEX_HELP)
+      await writeCli(LEGACY_CODEX_HELP)
       symlinkSync(realBin, join(binDir, 'codex'))
 
-      const probe = new CodexNoDaemonProbe({ platform: 'darwin' })
+      const probe = new CodexNoDaemonProbe({
+        platform: 'darwin',
+        timeoutMs: REAL_PROBE_TIMEOUT_MS,
+      })
       const env = { PATH: binDir }
 
       expect(await probe.supportsNoDaemon('codex', env)).toBe(false)
 
-      writeCli(CODEX_0177_HELP)
+      writeFileSync(realBin, `#!/bin/sh\nprintf '%s\\n' '${CODEX_0177_HELP}'\n`)
+      chmodSync(realBin, 0o755)
       utimesSync(realBin, new Date(Date.now() + 5000), new Date(Date.now() + 5000))
+      await warmUpExecutable(realBin)
       expect(await probe.supportsNoDaemon('codex', env)).toBe(true)
 
       expect(
@@ -348,6 +366,7 @@ describe('CodexNoDaemonProbe', () => {
           { env }
         )
       ).toEqual(['--no-daemon', 'resume', 'sess-2'])
-    }
+    },
+    45_000
   )
 })

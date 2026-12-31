@@ -22,6 +22,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildInstallerApp, planDmgLayout } from './build-mac-installer.mjs'
 import { buildDsStore } from './mac-installer/dsstore.mjs'
 import { renderDmgBackgroundTiff } from './mac-installer/generate-assets.mjs'
+import { verifyWindowsReleaseBinaries } from './verify-windows-pe.mjs'
+import {
+  buildEncodedRustflags,
+  DEPRECATED_VC_RUNTIME_ENV,
+  joinEncodedFlags,
+  resolveWindowsCrtPolicy,
+  windowsMsvcTauriConfigOverlay,
+} from './windows-msvc-crt.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BUNDLE_CONFIG = 'src-tauri/tauri.bundle.conf.json'
@@ -202,16 +210,23 @@ export const buildTauriArgs = ({
   bundles = 'dmg',
   version,
   platform = process.platform,
-}) => [
-  'tauri',
-  'build',
-  '--ci',
-  '--bundles',
-  resolveTauriBundles(bundles, platform),
-  '--config',
-  BUNDLE_CONFIG,
-  ...(channel === 'beta' ? ['--config', BETA_CONFIG, '--config', JSON.stringify({ version })] : []),
-]
+  crtPolicy = null,
+}) => {
+  const crtOverlay = windowsMsvcTauriConfigOverlay(crtPolicy)
+  return [
+    'tauri',
+    'build',
+    '--ci',
+    '--bundles',
+    resolveTauriBundles(bundles, platform),
+    '--config',
+    BUNDLE_CONFIG,
+    ...(channel === 'beta'
+      ? ['--config', BETA_CONFIG, '--config', JSON.stringify({ version })]
+      : []),
+    ...(crtOverlay ? ['--config', crtOverlay] : []),
+  ]
+}
 
 const realpathIfExists = (path) => {
   if (!path) return ''
@@ -258,15 +273,28 @@ export const buildChildEnv = ({
   noNode = false,
   baseEnv = process.env,
   remapFlags = null,
+  platform = process.platform,
+  targetTriple = '',
+  rustcHost = undefined,
+  crtPolicy = null,
 }) => {
   const flags = remapFlags ?? buildRemapRustflags({ env: baseEnv })
-  const existing = (baseEnv.CARGO_ENCODED_RUSTFLAGS ?? '').split('\x1f').filter(Boolean)
+  const policy =
+    crtPolicy ?? resolveWindowsCrtPolicy({ platform, targetTriple, env: baseEnv, rustcHost })
+  const strippedKeys = policy.enabled
+    ? new Set([...STRIPPED_ENV_KEYS, DEPRECATED_VC_RUNTIME_ENV])
+    : STRIPPED_ENV_KEYS
+  const encoded = buildEncodedRustflags({
+    existingEncoded: baseEnv.CARGO_ENCODED_RUSTFLAGS,
+    remapFlags: flags,
+    injectCrtStatic: policy.enabled,
+  })
   return {
-    ...Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !STRIPPED_ENV_KEYS.has(key))),
+    ...Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !strippedKeys.has(key))),
     CI: '1',
     AGENT_STUDIO_CHANNEL: channel,
     AGENT_STUDIO_BUILD_SHA: channel === 'beta' ? sha.slice(0, 7) : sha,
-    CARGO_ENCODED_RUSTFLAGS: [...existing, ...flags].join('\x1f'),
+    CARGO_ENCODED_RUSTFLAGS: joinEncodedFlags(encoded),
     ...(noNode ? { AGENT_STUDIO_BUNDLE_NODE: '0' } : {}),
   }
 }
@@ -453,7 +481,7 @@ export const windowsArtifactNames = (channel, version) => {
   }
 }
 
-const packageWindows = (options, version, outDir) => {
+const packageWindows = (options, version, outDir, crtPolicy) => {
   if (process.platform !== 'win32' || process.arch !== 'x64') {
     throw new Error('NSIS packaging requires Windows x64')
   }
@@ -470,6 +498,11 @@ const packageWindows = (options, version, outDir) => {
     const root = item.startsWith('runtime/') ? staging : REPO_ROOT
     if (!existsSync(join(root, item))) throw new Error(`Missing Windows resource: ${item}`)
   }
+  verifyWindowsReleaseBinaries({
+    releaseDir: release,
+    stagingRuntimeDir: join(staging, 'runtime'),
+    crtStatic: crtPolicy?.enabled === true,
+  })
   mkdirSync(outDir, { recursive: true })
   copyFileSync(join(release, 'bundle', 'nsis', names.bundled), installer)
   assertPackageSizeWithinCap(statSync(installer).size, names.installer)
@@ -505,11 +538,18 @@ const main = () => {
   const shortSha = sha.slice(0, 7)
   const version = resolveVersion(options.channel, String(pkg.version), sha)
   const outDir = resolveOutDir({ channel: options.channel, version, outDir: options.outDir })
-  const env = buildChildEnv({ channel: options.channel, sha, noNode: options.noNode })
+  const crtPolicy = resolveWindowsCrtPolicy({ env: process.env })
+  const env = buildChildEnv({
+    channel: options.channel,
+    sha,
+    noNode: options.noNode,
+    crtPolicy,
+  })
   const tauriArgs = buildTauriArgs({
     channel: options.channel,
     bundles: options.bundles,
     version,
+    crtPolicy,
   })
   if (options.dryRun) {
     const plan = {
@@ -518,6 +558,7 @@ const main = () => {
       shortSha,
       outDir,
       tauriArgs,
+      ...(crtPolicy.enabled ? { windowsCrt: { target: crtPolicy.target, static: true } } : {}),
       env: {
         AGENT_STUDIO_CHANNEL: env.AGENT_STUDIO_CHANNEL,
         AGENT_STUDIO_BUILD_SHA: env.AGENT_STUDIO_BUILD_SHA,
@@ -535,7 +576,7 @@ const main = () => {
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
   if (options.bundles === 'nsis') {
-    const artifacts = packageWindows(options, version, outDir)
+    const artifacts = packageWindows(options, version, outDir, crtPolicy)
     console.log(JSON.stringify({ channel: options.channel, version, sha, ...artifacts }, null, 2))
     return
   }

@@ -70,6 +70,38 @@ export const listUserMessagesToReconcile = (
     )
     .all(since, limit) as unknown as UserMessageRow[]
 
+export const listUserMessagesToReconcileForNode = (
+  db: StudioDb,
+  nodeId: string,
+  since: number,
+  limit: number
+): UserMessageRow[] =>
+  db
+    .prepare(
+      `SELECT * FROM (
+         SELECT ${COLUMNS} FROM messages
+         WHERE to_node_id = ? AND kind = 'user' AND from_node_id IS NULL AND dismissed_at IS NULL
+           AND delivery IN ('pending', 'unconfirmed', 'delivered')
+           AND COALESCE(resent_at, created_at) >= ?
+           AND EXISTS (SELECT 1 FROM nodes WHERE nodes.id = messages.to_node_id AND nodes.task_id = messages.task_id)
+         ORDER BY delivery = 'delivered', attempted_at DESC, rowid DESC
+         LIMIT ?
+       ) ORDER BY attempted_at ASC, id ASC`
+    )
+    .all(nodeId, since, limit) as unknown as UserMessageRow[]
+
+export const hasUnconfirmedUserMessages = (db: StudioDb, nodeId: string, since: number): boolean =>
+  Boolean(
+    db
+      .prepare(
+        `SELECT 1 FROM messages
+         WHERE to_node_id = ? AND kind = 'user' AND from_node_id IS NULL AND dismissed_at IS NULL
+           AND delivery = 'unconfirmed' AND COALESCE(resent_at, created_at) >= ?
+         LIMIT 1`
+      )
+      .get(nodeId, since)
+  )
+
 export const dismissUserMessage = (
   db: StudioDb,
   messageId: string,
