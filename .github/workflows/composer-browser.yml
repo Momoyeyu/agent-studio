@@ -1,0 +1,138 @@
+# Lean composer-browser CI job (#19): runs `pnpm test:browser` (`tests/e2e/playwright.config.ts`, landed with #19;
+# the pre-check step below fails fast if absent). Targets: PRs to master/dev + push to master ONLY (never push to dev)
+# + manual dispatch.
+#
+# ARTIFACT SCOPE: config pins `trace: 'off'`, `video: 'off'`,
+# `screenshot: 'only-on-failure'`, `retries: 0`, `reporter: [['list']]`, outputDir
+# `../../coverage/playwright/test-results` -> repo `coverage/playwright/test-results/`. Failure-only
+# upload (if: failure(), 7d retention) is restricted to that directory (failure screenshots + Playwright
+# failure context files for synthetic stubbed-bridge fixtures; NO trace/video recordings are made
+# (`list` reporter only); harness Vite cache (coverage/playwright/vite-cache) and all build outputs
+# are excluded). Harness runs stubbed composer sessions with synthetic drafts (no mic/audio capture or
+# playback, no host/engine calls, no user data/secrets/PIDs; scrubbed cases). Linux Chromium/WebKit
+# != macOS WKWebView / Windows WebView2 -> Beta QA remains the release gate (no speaker audio; zero
+# secrets anywhere).
+name: Composer Browser CI
+
+on:
+  pull_request:
+    branches: [master, dev]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: composer-browser-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  composer-browser:
+    name: composer-browser (chromium + webkit, headless)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CI: '1'
+      E2E_GLOBAL_TIMEOUT_MS: '420000'
+      E2E_WORKERS: '1'
+      E2E_PORT: '5196'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies (lockfile pinned)
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve @playwright/test version & #19 suite pre-check
+        id: pw
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            if (!pkg.scripts?.["test:browser"] || !fs.existsSync("tests/e2e/playwright.config.ts")) {
+              console.error("browser suite not present (requires #19 to merge before this job can pass)");
+              process.exit(1);
+            }
+            console.log(require("./node_modules/@playwright/test/package.json").version);
+          ' > "$RUNNER_TEMP/pw-version.txt"
+          version=$(cat "$RUNNER_TEMP/pw-version.txt")
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Playwright Test version: $version"
+
+      - name: Cache Playwright browsers (Linux default ~/.cache/ms-playwright)
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.pw.outputs.version }}-${{ hashFiles('pnpm-lock.yaml') }}
+          # Same-version prefix fallback tolerates unrelated lockfile churn; install step below
+          # still runs every time (idempotent) so binaries are never skipped wrongly.
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.pw.outputs.version }}-
+
+      - name: Install Chromium + WebKit & system deps
+        # --with-deps: Playwright invokes runner sudo for apt system libs (GitHub-hosted ubuntu-latest
+        # allows passwordless sudo; restricted/self-hosted runners without sudo need pre-baked deps or
+        # dropping to browser-only install). Runs every time: cached binaries skip download fast on
+        # cache hits while fresh runners still get both binaries and system dependencies.
+        run: |
+          set -euo pipefail
+          echo "browser cache hit: ${{ steps.pw-cache.outputs.cache-hit || 'false' }}"
+          pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run composer browser suite (headless, bounded, loopback harness)
+        id: browser-suite
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          pnpm test:browser
+
+      - name: Summarize suite outcome (text only)
+        if: always()
+        env:
+          SUITE_OUTCOME: ${{ steps.browser-suite.outcome || 'not-run' }}
+        run: |
+          outcome="$SUITE_OUTCOME"
+          status="pass"
+          case "$outcome" in
+            success) status="pass" ;;
+            failure|timed_out|cancelled) status="fail ($outcome)" ;;
+            skipped) status="skip" ;;
+            *) status="not-run (pre-check/install step failed)" ;;
+          esac
+          files=0
+          if [ -d coverage/playwright/test-results ]; then
+            files=$(find coverage/playwright/test-results -type f | wc -l | tr -d ' ')
+          fi
+          {
+            echo "## Composer browser suite (chromium + webkit, headless)"
+            echo "- suite step: $status (Playwright: @playwright/test ${{ steps.pw.outputs.version }}, workers=${E2E_WORKERS}, global cap ${E2E_GLOBAL_TIMEOUT_MS} ms)"
+            echo "- failure artifact files present: ${files} (uploaded on failure only)"
+            echo "- engines: Linux Chromium/WebKit (not WKWebView/WebView2; Beta QA still gates)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "composer-browser suite: $status (artifact files: ${files})"
+
+      - name: Upload failure-only test artifacts (synthetic-only; 7d retention)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: composer-browser-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            coverage/playwright/test-results/
