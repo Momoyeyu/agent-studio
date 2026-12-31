@@ -4,10 +4,18 @@ use agent_studio_lib::voice::{OfflineAsrEngine, VoiceEngine};
 use serde::Serialize;
 
 use super::metrics::{char_cer, mixed_cer, word_wer};
-use super::polish::{run_loopback_harness, sse_response, PolishScorecardReport};
+use super::polish::{run_loopback_harness, PolishScorecardReport};
 use super::script_scoring::{match_script_with_disputed, score_against_script};
 use super::stress::{run_stress_baseline, StressBaselineReport};
 use super::{load_reference_clips, resolve_harness_env};
+
+mod faithful_polish;
+
+use self::faithful_polish::{
+    check_numeric_representation, contract_probes_from_clip, model_free_contract_probes,
+    run_and_assert_contract_probes, NumericRepresentationCheck, ProbeOutcome,
+    NUMERIC_METRICS_SCOPE_NOTE, POLISH_CONTRACT_SCORE_BASIS,
+};
 
 #[derive(Debug, Serialize)]
 struct ReferenceAsrScore {
@@ -24,6 +32,7 @@ struct ReferenceAsrScore {
     exact_match_without_disputed: bool,
     disputed_substitutions: usize,
     accepted_except_one_disputed: bool,
+    numeric_representation: NumericRepresentationCheck,
 }
 
 #[derive(Debug, Serialize)]
@@ -31,6 +40,9 @@ struct OptInBaselineReport {
     commit_label: String,
     stress_and_m1: StressBaselineReport,
     reference_asr_scores: Vec<ReferenceAsrScore>,
+    numeric_metrics_scope_note: &'static str,
+    polish_contract_score_basis: &'static str,
+    polish_contract_outcomes: Vec<ProbeOutcome>,
     polish_loopback_scorecard: PolishScorecardReport,
     mock_polish_scorecard: PolishScorecardReport,
     polish_loopback_stderr_fallback_lines: usize,
@@ -74,17 +86,20 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
 
     let clips = load_reference_clips(&fixture_dir);
     let mut reference_asr_scores = Vec::new();
-    let mut polish_cases = Vec::new();
+    let mut polish_probes = Vec::new();
     for (name, samples, expected) in clips.iter().take(3) {
         let text = engine
             .transcribe(&config, samples)
             .expect("transcribe reference clip");
         let score = score_against_script(expected, &text);
         let matched = match_script_with_disputed(expected, &text);
+        let numeric = check_numeric_representation(&text, expected);
         println!(
-            "[opt-in-baseline:{name}] raw_script_cer/wer={:.4}/{:.4} digit_norm_cer/wer/tok={:.4}/{:.4}/{:.4} exact_without_disputed={} disputed={}",
+            "[numeric-representation:{name}] model_vs_script raw_cer/wer={:.4}/{:.4} digit_norm_cer/wer/tok={:.4}/{:.4}/{:.4} exact_without_disputed={} disputed={} relation_vs_script={:?} format_only_gap={} detail={}",
             score.raw_char_cer, score.raw_word_wer, score.norm_char_cer, score.norm_word_wer,
-            score.norm_token_cer, matched.exact_without_disputed(), matched.disputed_substitutions
+            score.norm_token_cer, matched.exact_without_disputed(), matched.disputed_substitutions,
+            numeric.relation_vs_reference_script, numeric.format_only_numeric_gap_vs_reference_script,
+            numeric.detail_vs_reference_script
         );
         reference_asr_scores.push(ReferenceAsrScore {
             name: name.clone(),
@@ -101,36 +116,44 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
             exact_match_without_disputed: matched.exact_without_disputed(),
             disputed_substitutions: matched.disputed_substitutions,
             accepted_except_one_disputed: matched.accepted(1),
+            numeric_representation: numeric,
         });
 
-        let ideal = sse_response(expected, 0, 2, "stop");
-        polish_cases.push(super::polish::PolishMockCase {
-            id: format!("real_asr_{name}_ideal_polish"),
-            text: text.clone(),
-            reference: expected.to_string(),
-            identifiers: Vec::new(),
-            polish_enabled: true,
-            runner_polish_active: true,
-            run_runner: true,
-            responses: vec![ideal],
-        });
+        polish_probes.extend(contract_probes_from_clip(name, &text, expected));
     }
+    polish_probes.extend(model_free_contract_probes());
 
-    let loopback = run_loopback_harness(&polish_cases)
+    let polish_contract = run_and_assert_contract_probes(&polish_probes)
         .expect("loopback polish harness must run (node >=22.7 required for opt-in baseline)");
-    let polished_mean_cer: f64 = loopback
-        .scorecard
-        .cases
-        .iter()
-        .map(|c| c.polished_char_cer_rate)
-        .sum::<f64>()
-        / loopback.scorecard.cases.len().max(1) as f64;
-    assert!(
-        polished_mean_cer < 1e-9,
-        "ideal scripted polish against reference should have 0 CER"
+    for outcome in &polish_contract.outcomes {
+        println!(
+            "[polish-contract:{}] expected={:?} observed={:?} guard_allows={} polished={} reason={:?} raw_kept={} runner_raw_kept={} absent_runs={:?} applied={:?} format_only_gap_vs_script={:?} basis={} detail={}",
+            outcome.id,
+            outcome.expected_relation,
+            outcome.observed_relation,
+            outcome.guard_allows_by_classifier,
+            outcome.polished_rpc,
+            outcome.reason,
+            outcome.exact_raw_kept_on_reject,
+            outcome.runner_exact_raw_kept_on_reject,
+            outcome.output_runs_absent_from_raw,
+            outcome.faithful_applied,
+            outcome.format_only_numeric_gap_vs_script,
+            outcome.score_reference_basis,
+            outcome.detail
+        );
+    }
+    println!(
+        "[polish-contract-summary] cases={} accepted={} fallback={} mean_scored_cer={:.4} basis={} scope={}",
+        polish_contract.scorecard.aggregate.cases_total,
+        polish_contract.scorecard.aggregate.polished_rpc_count,
+        polish_contract.scorecard.aggregate.fallback_rpc_count,
+        polish_contract.scorecard.aggregate.mean_polished_char_cer,
+        POLISH_CONTRACT_SCORE_BASIS,
+        NUMERIC_METRICS_SCOPE_NOTE
     );
 
-    let stderr_fallback_lines = loopback.stderr_text.lines().count();
+    let stderr_fallback_lines = polish_contract.stderr_fallback_lines;
 
     let mock_loopback = run_loopback_harness(&super::polish_tests::default_loopback_cases())
         .expect("mock loopback polish harness must run");
@@ -138,7 +161,10 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
         commit_label: commit_label(),
         stress_and_m1: stress_report,
         reference_asr_scores,
-        polish_loopback_scorecard: loopback.scorecard,
+        numeric_metrics_scope_note: NUMERIC_METRICS_SCOPE_NOTE,
+        polish_contract_score_basis: POLISH_CONTRACT_SCORE_BASIS,
+        polish_contract_outcomes: polish_contract.outcomes,
+        polish_loopback_scorecard: polish_contract.scorecard,
         mock_polish_scorecard: mock_loopback.scorecard,
         polish_loopback_stderr_fallback_lines: stderr_fallback_lines,
     };
