@@ -575,7 +575,7 @@ fn target_matching_tiers_and_pause_stripping_stay_explicit() {
     assert_eq!(strip_pause_frames(&pcm).len(), FRAME * 3);
 }
 
-// DISCLOSED DIAGNOSTIC / NON-GATING (#17, lead-authorized): runs ONLY the two items aborted after
+// DISCLOSED DIAGNOSTIC / NON-GATING (#17): runs ONLY the two items aborted after
 // clip 6's inline strict-gate assert in `offline_asr_transcribes_reference_and_attenuated_clips_
 // accurately` (en.wav -25dB, and the main.rs quiet-zh padded check with ORIGINAL assert semantics
 // recorded as booleans) plus its live streaming view. Records verbatim output + script/disputed
