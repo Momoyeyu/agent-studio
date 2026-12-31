@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { type ComponentType, createElement } from 'react'
+import { type ComponentType, createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -40,12 +40,39 @@ vi.mock('@/ui', async () => {
   const { cn } = await import('../../src/ui/cn.ts')
   const { formatErrorMessage } = await import('../../src/ui/format-error.ts')
   const { createImeCompositionTracker } = await import('../../src/ui/ime-guard.ts')
+  const register = (id: string, props: Record<string, unknown>) => {
+    h.byTestId.set(id, props)
+  }
+  const ConfirmDialog = (props: Record<string, unknown>) => {
+    const prefix = typeof props['data-testid'] === 'string' ? props['data-testid'] : 'dialog'
+    register(prefix, props)
+    const confirm = () => {
+      void (async () => {
+        await (props.onConfirm as (() => Promise<void> | void) | undefined)?.()
+        ;(props.onClose as (() => void) | undefined)?.()
+      })().catch(() => undefined)
+    }
+    const cancelProps = record({
+      'data-testid': `${prefix}-cancel`,
+      onClick: () => (props.onClose as (() => void) | undefined)?.(),
+    })
+    const confirmProps = record({ 'data-testid': `${prefix}-confirm`, onClick: confirm })
+    return createElement(
+      'div',
+      { role: 'dialog', 'data-testid': prefix },
+      createElement('h2', null, props.title as never),
+      createElement('p', null, props.description as never),
+      createElement('button', { type: 'button', ...cancelProps }, props.cancelLabel as never),
+      createElement('button', { type: 'button', ...confirmProps }, props.confirmLabel as never)
+    )
+  }
   return {
     Input: wrap(Input),
     Button: wrap(Button),
     Switch: wrap(Switch),
     Badge: wrap(Badge),
     IconButton: wrap(IconButton),
+    ConfirmDialog,
     cn,
     formatErrorMessage,
     useImeCompositionGuard: () => {
@@ -66,6 +93,9 @@ interface LlmProps {
 const { LlmSection } = await vi.importActual<{ LlmSection: ComponentType<LlmProps> }>(
   '../../src/renderer/src/components/settings/LlmSection.tsx'
 )
+const { TooltipProvider } = await vi.importActual<{
+  TooltipProvider: ComponentType<{ children?: ReactNode }>
+}>('../../src/ui/Tooltip.tsx')
 
 const cfg = (base_url: string, model: string, api_key = '') =>
   toLlmConfigView({ base_url, model, api_key })
@@ -85,7 +115,9 @@ const renderLlm = (props: LlmProps): string => {
   for (let pass = 0; pass < 10; pass += 1) {
     const before = harness.version()
     harness.begin()
-    html = renderToStaticMarkup(createElement(LlmSection, props))
+    html = renderToStaticMarkup(
+      createElement(TooltipProvider, null, createElement(LlmSection, props))
+    )
     harness.flush()
     if (harness.version() === before) break
   }
@@ -322,6 +354,9 @@ describe('LlmSection drafts, API key and save semantics', () => {
     expect(onSave).toHaveBeenNthCalledWith(1, { api_key: 'sk-new-key-9999' })
 
     click('setting-llm-clear-key')
+    renderLlm(props)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    click('setting-llm-clear-key-confirm-confirm')
     await settle()
     expect(onSave).toHaveBeenNthCalledWith(2, { api_key: null })
     expect(onSave.mock.calls[1]?.[0]).toEqual({ api_key: null })
@@ -352,6 +387,8 @@ describe('LlmSection drafts, API key and save semantics', () => {
     expect(html).not.toContain('Error invoking remote method')
 
     click('setting-llm-clear-key')
+    renderLlm(props)
+    click('setting-llm-clear-key-confirm-confirm')
     await settle()
     html = renderLlm(props)
     expect(html).toContain('清除失败：服务拒绝')
@@ -439,5 +476,219 @@ describe('LlmSection 测试连接 and pure patch helpers', () => {
     expect(src).not.toMatch(/语音|音频|听写|润色|识别|\bvoice\b|\basr\b|\bpolish\b|\bspeech\b/i)
     expect(src).not.toMatch(/\/Users\//)
     expect(src).toContain('export const LlmSection: (props: LlmSectionProps) => JSX.Element')
+  })
+})
+
+describe('LlmSection API-key draft across Base URL edits (#26.1)', () => {
+  const NOTICE = 'data-testid="setting-llm-key-draft-notice"'
+
+  it('keeps the typed key draft and warns explicitly when switching away from its endpoint', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://one.example/v1', 'old-m', 'test-old-value'),
+      onSave,
+    })
+    renderLlm(props)
+    change('setting-llm-api-key', 'sk-typed-draft')
+    expect(renderLlm(props)).not.toContain(NOTICE)
+
+    change('setting-llm-base-url', 'https://two.example/v1')
+    const html = renderLlm(props)
+    expect(propsOf('setting-llm-api-key').value).toBe('sk-typed-draft')
+    expect(html).toContain(NOTICE)
+    expect(html).toContain('role="alert"')
+
+    blur('setting-llm-base-url')
+    blur('setting-llm-api-key')
+    await settle()
+    expect(onSave).not.toHaveBeenCalled()
+    expect(propsOf('setting-llm-save').disabled).toBe(false)
+
+    click('setting-llm-save')
+    await settle()
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      base_url: 'https://two.example/v1',
+      model: 'old-m',
+      api_key: 'sk-typed-draft',
+    })
+  })
+
+  it('clears the warning when the draft is emptied or the URL returns to its origin endpoint', () => {
+    const props = makeProps({
+      config: cfg('https://one.example/v1', 'old-m', 'test-old-value'),
+    })
+    renderLlm(props)
+    change('setting-llm-api-key', 'sk-typed-draft')
+    renderLlm(props)
+    change('setting-llm-base-url', 'https://one.example/v1/')
+    expect(renderLlm(props)).not.toContain(NOTICE)
+
+    change('setting-llm-base-url', 'https://two.example/v1')
+    expect(renderLlm(props)).toContain(NOTICE)
+
+    change('setting-llm-base-url', 'https://one.example/v1')
+    expect(renderLlm(props)).not.toContain(NOTICE)
+
+    change('setting-llm-base-url', 'https://two.example/v1')
+    expect(renderLlm(props)).toContain(NOTICE)
+    click('setting-llm-discard-key-draft')
+    expect(renderLlm(props)).not.toContain(NOTICE)
+    expect(propsOf('setting-llm-api-key').value).toBe('')
+  })
+
+  it('does not warn during first-time setup when typing a key before a URL from an empty endpoint', () => {
+    const props = makeProps()
+    renderLlm(props)
+    change('setting-llm-api-key', 'sk-first-time')
+    renderLlm(props)
+    change('setting-llm-base-url', 'https://one.example/v1')
+    expect(renderLlm(props)).not.toContain(NOTICE)
+    expect(propsOf('setting-llm-api-key').value).toBe('sk-first-time')
+  })
+})
+
+describe('LlmSection clear-key confirmation (#26.2)', () => {
+  it('opens a danger confirm dialog and does not clear on click or cancel', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://api.openai.com/v1', 'gpt-4o-mini', 'sk-test-abcd1234'),
+      onSave,
+    })
+    expect(renderLlm(props)).not.toContain('setting-llm-clear-key-confirm')
+
+    click('setting-llm-clear-key')
+    const html = renderLlm(props)
+    expect(html).toContain('role="dialog"')
+    expect(propsOf('setting-llm-clear-key-confirm').danger).toBe(true)
+    expect(onSave).not.toHaveBeenCalled()
+
+    click('setting-llm-clear-key-confirm-cancel')
+    await settle()
+    expect(renderLlm(props)).not.toContain('setting-llm-clear-key-confirm-confirm')
+    expect(onSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('LlmSection auto-save feedback cue (#26.3)', () => {
+  const CUE = 'data-testid="setting-llm-autosaved"'
+
+  it('shows a transient icon-led saved cue after blur/Enter auto-saves only, and clears on edit/expiry', async () => {
+    vi.useFakeTimers()
+    try {
+      const onSave = saveMock()
+      const props = makeProps({
+        config: cfg('http://127.0.0.1:11434/v1', 'old-m'),
+        onSave,
+      })
+      expect(renderLlm(props)).not.toContain(CUE)
+
+      change('setting-llm-model', 'new-m')
+      renderLlm(props)
+      blur('setting-llm-model')
+      await settle()
+      expect(onSave).toHaveBeenCalledWith({ model: 'new-m' })
+      const html = renderLlm(props)
+      expect(html).toContain(CUE)
+      expect(html).toContain('role="status"')
+      expect(html).toContain('lucide-check')
+
+      vi.advanceTimersByTime(1999)
+      expect(renderLlm(props)).toContain(CUE)
+      vi.advanceTimersByTime(1)
+      expect(renderLlm(props)).not.toContain(CUE)
+
+      change('setting-llm-model', 'next-m')
+      renderLlm(props)
+      enter('setting-llm-model')
+      await settle()
+      expect(renderLlm(props)).toContain(CUE)
+      change('setting-llm-model', 'edited-m')
+      expect(renderLlm(props)).not.toContain(CUE)
+
+      renderLlm(props)
+      click('setting-llm-save')
+      await settle()
+      expect(renderLlm(props)).not.toContain(CUE)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not show a saved cue when an auto-save fails', async () => {
+    const onSave = vi
+      .fn<(patch: LlmConfigPatch) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('保存失败：测试'))
+    const props = makeProps({ config: cfg('http://127.0.0.1:11434/v1', 'old-m'), onSave })
+    renderLlm(props)
+    change('setting-llm-model', 'bad-m')
+    renderLlm(props)
+    blur('setting-llm-model')
+    await settle()
+    const html = renderLlm(props)
+    expect(html).not.toContain('data-testid="setting-llm-autosaved"')
+    expect(html).toContain('保存失败：测试')
+  })
+})
+
+describe('LlmSection clearing Base URL with a saved key (#26.4)', () => {
+  const CLEAR_BOTH = 'setting-llm-clear-endpoint'
+
+  it('guides explicitly with a confirmed one-step clear-endpoint-and-key action while keeping binding safety', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://one.example/v1', 'old-m', 'test-old-value'),
+      onSave,
+    })
+    renderLlm(props)
+    change('setting-llm-base-url', '')
+    let html = renderLlm(props)
+    blur('setting-llm-base-url')
+    await settle()
+    expect(onSave).not.toHaveBeenCalled()
+    expect(propsOf('setting-llm-save').disabled).toBe(true)
+    expect(html).toContain('data-testid="setting-llm-clear-endpoint-hint"')
+    expect(html).toContain(`data-testid="${CLEAR_BOTH}"`)
+
+    click(CLEAR_BOTH)
+    renderLlm(props)
+    expect(onSave).not.toHaveBeenCalled()
+    expect(propsOf(`${CLEAR_BOTH}-confirm`).danger).toBe(true)
+    click(`${CLEAR_BOTH}-confirm-cancel`)
+    await settle()
+    expect(onSave).not.toHaveBeenCalled()
+
+    click(CLEAR_BOTH)
+    renderLlm(props)
+    click(`${CLEAR_BOTH}-confirm-confirm`)
+    await settle()
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ base_url: '', api_key: null })
+
+    const cleared = { ...props, config: cfg('', '') }
+    html = renderLlm(cleared)
+    expect(html).not.toContain('data-testid="setting-llm-clear-endpoint-hint"')
+    expect(propsOf('setting-llm-save').disabled).toBe(false)
+  })
+
+  it('does not show the clear-both affordance when no key is saved', () => {
+    const props = makeProps({ config: cfg('https://one.example/v1', 'old-m') })
+    renderLlm(props)
+    change('setting-llm-base-url', '')
+    const html = renderLlm(props)
+    expect(html).not.toContain('data-testid="setting-llm-clear-endpoint-hint"')
+    expect(harness.byTestId.has(CLEAR_BOTH)).toBe(false)
+  })
+})
+
+describe('LlmSection model input reasoning-model hint (#26.5)', () => {
+  it('renders an icon-led tooltip hint next to the model field without inline clutter', () => {
+    const html = renderLlm(makeProps())
+    const hint = propsOf('setting-llm-model-hint')
+    const tip = String(hint.tooltip ?? '')
+    expect(tip).toContain('推理模型')
+    expect(tip).toMatch(/截断|超时/)
+    expect(tip).not.toMatch(/语音|音频|听写|润色|识别|\bvoice\b|\basr\b|\bpolish\b/i)
+    expect(html).toContain('lucide-info')
+    expect(hint['aria-label']).toBe('模型选择说明')
+    expect(html).not.toContain(`>${tip}<`)
   })
 })
