@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::live_loop::{run_live_loop, LiveLoopOptions, LiveRunReport};
 use super::metrics::{char_cer, DistanceScore};
+use super::script_scoring::{match_script_with_disputed, score_against_script};
 use super::stress_gate::{
     click_gate_sweep, latch_curve_gate_points, overlay_at, snr_gate_sweep, speech_onset_sample,
     swell_gate_points, GatePoint,
@@ -17,7 +18,7 @@ use super::synth::{
     swelling_pink_noise,
 };
 use super::wav::load_fixture_16k;
-use super::ZH_EXPECTED;
+use super::ZH_SCRIPT;
 
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct NonSpeechModelCase {
@@ -76,6 +77,10 @@ pub(super) struct QuietSpeechRecallCase {
     pub final_nonempty: bool,
     pub cer: DistanceScore,
     pub exact_normalized_match: bool,
+    pub digit_norm_char_cer: f64,
+    pub digit_norm_word_wer: f64,
+    pub exact_match_without_disputed: bool,
+    pub disputed_substitutions: usize,
     pub stop_wall_ms: u64,
 }
 
@@ -98,6 +103,10 @@ pub(super) struct StressAggregate {
 pub(super) struct NamedLiveRun {
     pub label: String,
     pub cer_vs_reference_rate: f64,
+    pub digit_norm_char_cer: f64,
+    pub digit_norm_word_wer: f64,
+    pub exact_match_without_disputed: bool,
+    pub disputed_substitutions: usize,
     pub report: LiveRunReport,
 }
 
@@ -150,9 +159,15 @@ fn run_recall_case(
             ..LiveLoopOptions::default()
         },
     );
-    let cer = char_cer(ZH_EXPECTED, &report.final_text);
-    let exact = super::normalize_for_compare(&report.final_text)
-        == super::normalize_for_compare(ZH_EXPECTED);
+    let cer = char_cer(ZH_SCRIPT, &report.final_text);
+    let exact =
+        super::normalize_for_compare(&report.final_text) == super::normalize_for_compare(ZH_SCRIPT);
+    let score = score_against_script(ZH_SCRIPT, &report.final_text);
+    let matched = match_script_with_disputed(ZH_SCRIPT, &report.final_text);
+    println!(
+        "[stress-quiet:{label}] raw_script_cer={:.4} digit_norm_cer/wer={:.4}/{:.4} exact_without_disputed={} disputed={}",
+        cer.rate, score.norm_char_cer, score.norm_word_wer, matched.exact_without_disputed(), matched.disputed_substitutions
+    );
     QuietSpeechRecallCase {
         label,
         gate_pass_final_clip: gate_pass,
@@ -160,6 +175,10 @@ fn run_recall_case(
         final_nonempty: report.final_text.chars().any(char::is_alphanumeric),
         cer,
         exact_normalized_match: exact,
+        digit_norm_char_cer: score.norm_char_cer,
+        digit_norm_word_wer: score.norm_word_wer,
+        exact_match_without_disputed: matched.exact_without_disputed(),
+        disputed_substitutions: matched.disputed_substitutions,
         stop_wall_ms: report.stop_wall_ms,
     }
 }
@@ -215,9 +234,20 @@ fn run_realtime_named_run(
             max_wait_ms: 40_000,
         },
     );
+    let raw_cer = char_cer(reference, &report.final_text).rate;
+    let score = score_against_script(reference, &report.final_text);
+    let matched = match_script_with_disputed(reference, &report.final_text);
+    println!(
+        "[stress-rt:{label}] raw_script_cer={raw_cer:.4} digit_norm_cer/wer={:.4}/{:.4} exact_without_disputed={} disputed={}",
+        score.norm_char_cer, score.norm_word_wer, matched.exact_without_disputed(), matched.disputed_substitutions
+    );
     NamedLiveRun {
         label,
-        cer_vs_reference_rate: char_cer(reference, &report.final_text).rate,
+        cer_vs_reference_rate: raw_cer,
+        digit_norm_char_cer: score.norm_char_cer,
+        digit_norm_word_wer: score.norm_word_wer,
+        exact_match_without_disputed: matched.exact_without_disputed(),
+        disputed_substitutions: matched.disputed_substitutions,
         report,
     }
 }
@@ -235,21 +265,21 @@ pub(super) fn run_stress_baseline(
             dyn_engine.clone(),
             "zh.wav real-time pace=100ms full clip immediate Stop".to_string(),
             zh.clone(),
-            ZH_EXPECTED,
+            ZH_SCRIPT,
             None,
         ),
         run_realtime_named_run(
             dyn_engine.clone(),
             "en.wav real-time pace=100ms full clip immediate Stop".to_string(),
             en.clone(),
-            super::EN_EXPECTED,
+            super::EN_SCRIPT,
             None,
         ),
         run_realtime_named_run(
             dyn_engine.clone(),
             "zh.wav real-time immediate Stop at 2.5s audio offset".to_string(),
             zh.clone(),
-            ZH_EXPECTED,
+            ZH_SCRIPT,
             Some(40_000),
         ),
     ];
