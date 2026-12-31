@@ -1,13 +1,20 @@
-import { execFile } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { isNativeLaunchValue } from '../shared/native-controls.ts'
-import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import { stripAnsi } from './ansi.ts'
-import { findCliExecutable } from './cli-probe.ts'
-import { clearEffortLevels, nativeCapabilitiesFor, rememberEffortLevels } from './native-launch.ts'
-import { discoverUserPath, readEnvPathKey } from './paths.ts'
+import { defaultProbeSleep, type ExecFileRunner } from './cli-probe-retry.ts'
+import {
+  defaultTrustedProbeContext,
+  type LocateCliFn,
+  type ProbeOutcome,
+  probeTrustedCli,
+  type TrustedDiscoveryDiagnostic,
+  type TrustedProbeContext,
+} from './cli-trusted-probe.ts'
+import { clearEffortLevels, rememberEffortLevels } from './native-launch.ts'
+
+export type {
+  TrustedDiscoveryDiagnostic,
+  TrustedDiscoveryFailureKind,
+} from './cli-trusted-probe.ts'
 
 export interface TrustedHelpFacts {
   version: string | null
@@ -18,9 +25,18 @@ export interface TrustedHelpFacts {
 
 const HELP_TIMEOUT_MS = 5_000
 const CATALOG_TIMEOUT_MS = 10_000
-const OUTPUT_CAP_BYTES = 512 * 1024
-const CATALOG_CAP_BYTES = 4 * 1024 * 1024
 const MAX_MODELS = 200
+
+// Defaults unchanged per attempt (5s help/version, 10s catalog, SIGKILL); bounded retry/backoff
+// (timeout/transient errors only) stays inside a clamped per-read wall budget (one-shot unref'd
+// sleeps only — no polling/intervals and nothing left armed after settle).
+export const TRUSTED_DISCOVERY_DEFAULTS = Object.freeze({
+  helpTimeoutMs: HELP_TIMEOUT_MS,
+  catalogTimeoutMs: CATALOG_TIMEOUT_MS,
+  maxAttempts: 2,
+  retryDelayMs: 250,
+  readBudgetMs: 35_000,
+})
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -90,156 +106,181 @@ export const parseCodexModels = (stdout: string): TrustedHelpFacts['models'] => 
   return models.length > 0 ? models : null
 }
 
-const MODEL_CATALOGS: Record<string, { args: string[]; label: string }> = {
-  codex: { args: ['debug', 'models'], label: '`codex debug models`' },
+export interface TrustedDiscoveryDeps {
+  platform?: NodeJS.Platform
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+  locateCli?: LocateCliFn
+  execFile?: ExecFileRunner
+  makeHome?: () => string
+  remember?: (brand: string, model: string | null, levels: readonly string[]) => void
+  clearRemembered?: (brand: string) => void
+  log?: (message: string, meta: Record<string, unknown>) => void
+  helpTimeoutMs?: number
+  catalogTimeoutMs?: number
+  maxAttempts?: number
+  retryDelayMs?: number
+  readBudgetMs?: number
 }
 
-const isolatedEnv = (home: string, path: string): NodeJS.ProcessEnv => {
-  const env: NodeJS.ProcessEnv = {}
-  if (process.platform === 'win32') {
-    for (const key of ['SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT']) {
-      if (process.env[key]) env[key] = process.env[key]
-    }
-  }
-  env[readEnvPathKey(env, process.platform)] = path
-  return {
-    ...env,
-    LANG: 'en_US.UTF-8',
-    TMPDIR: home,
-    TMP: home,
-    TEMP: home,
-    HOME: home,
-    PWD: home,
-    USERPROFILE: home,
-    APPDATA: join(home, 'AppData', 'Roaming'),
-    LOCALAPPDATA: join(home, 'AppData', 'Local'),
-    XDG_CONFIG_HOME: join(home, '.config'),
-    XDG_DATA_HOME: join(home, '.local', 'share'),
-    XDG_CACHE_HOME: join(home, '.cache'),
-    XDG_STATE_HOME: join(home, '.local', 'state'),
-    CLAUDE_CONFIG_DIR: join(home, '.claude'),
-    CODEX_HOME: join(home, '.codex'),
-    KIMI_CODE_HOME: join(home, '.kimi-code'),
-    DISABLE_AUTOUPDATER: '1',
-    DISABLE_TELEMETRY: '1',
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-    KIMI_DISABLE_TELEMETRY: '1',
-    NO_UPDATE_NOTIFIER: '1',
-    NO_COLOR: '1',
-  }
+export interface TrustedDiscovery {
+  read: (brand: string, options?: { refresh?: boolean }) => Promise<TrustedHelpFacts | null>
+  models: (brand: string) => TrustedHelpFacts['models']
+  diagnostics: (brand?: string) => TrustedDiscoveryDiagnostic[]
 }
 
-const runTrusted = (
-  file: string,
-  args: string[],
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-  timeout: number,
-  maxBuffer = OUTPUT_CAP_BYTES
-) =>
-  new Promise<string>((resolve) => {
-    // npm shims on Windows are batch files, which only cmd.exe can run; the path comes from PATH.
-    const isBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(file)
-    try {
-      execFile(
-        isBatch ? env.ComSpec || 'cmd.exe' : file,
-        isBatch ? ['/d', '/s', '/c', `"${file}" ${args.join(' ')}`] : args,
-        {
-          env,
-          cwd,
-          timeout,
-          killSignal: 'SIGKILL',
-          maxBuffer,
-          windowsHide: true,
-          windowsVerbatimArguments: isBatch,
-          encoding: 'utf8',
-        },
-        (error, stdout, stderr) =>
-          resolve(error ? '' : String(stdout || stderr || '').slice(0, maxBuffer))
-      )
-    } catch {
-      resolve('')
-    }
+type FailureEpisode = { stamp: string | null; diag: TrustedDiscoveryDiagnostic }
+
+type SnapshotStore = {
+  cache: Map<string, { stamp: string; facts: TrustedHelpFacts }>
+  inFlight: Map<string, Promise<TrustedHelpFacts | null>>
+  failures: Map<string, FailureEpisode>
+  remember: (brand: string, model: string | null, levels: readonly string[]) => void
+  clearRemembered: (brand: string) => void
+  log: (message: string, meta: Record<string, unknown>) => void
+}
+
+const GENERIC_HELP_FAILURE = 'The trusted CLI help could not be read.'
+
+export const describeDiscoveryFailure = (
+  diag?: Pick<TrustedDiscoveryDiagnostic, 'kind' | 'attempts' | 'transient'>
+): string => {
+  if (!diag?.transient) return GENERIC_HELP_FAILURE
+  let cause = 'transient launch error while probing'
+  if (diag.kind === 'budget_exhausted') cause = 'read time budget exhausted while probing'
+  else if (diag.kind === 'transient_exhausted')
+    cause = 'timed out while probing (or transient error)'
+  return `${GENERIC_HELP_FAILURE.slice(0, -1)} (${cause}; ${diag.attempts} attempts; same-binary hints kept, retried on next refresh).`
+}
+
+const sameEpisode = (previous: FailureEpisode | undefined, next: FailureEpisode): boolean =>
+  previous !== undefined &&
+  previous.stamp === next.stamp &&
+  previous.diag.kind === next.diag.kind &&
+  previous.diag.command === next.diag.command &&
+  previous.diag.code === next.diag.code &&
+  previous.diag.transient === next.diag.transient
+
+// Metadata-only log-once per episode (direct field compare; no path-bearing keys or output).
+const recordEpisode = (store: SnapshotStore, episode: FailureEpisode): void => {
+  const continuing = sameEpisode(store.failures.get(episode.diag.brand), episode)
+  store.failures.set(episode.diag.brand, episode)
+  if (continuing) return
+  const { brand, kind, command, attempts, code, transient } = episode.diag
+  store.log('[cli-discovery] trusted CLI probe failed; will retry on next refresh', {
+    brand,
+    kind,
+    command,
+    attempts,
+    code,
+    transient,
   })
+}
 
-type HelpSnapshot = { stamp: string; facts: TrustedHelpFacts }
-const helpCache = new Map<string, HelpSnapshot>()
-const inFlight = new Map<string, Promise<TrustedHelpFacts | null>>()
-
-const probeHelp = async (brand: string, refresh: boolean): Promise<HelpSnapshot | null> => {
-  const command = PUBLIC_CLI_CAPABILITIES[brand]?.command
-  if (!command) return null
-  const path = await discoverUserPath()
-  const found = findCliExecutable(command, { PATH: path }, process.platform)
-  if (!found) return null
-  let binary: string
-  let stamp: string
-  try {
-    binary = realpathSync(found)
-    const stat = statSync(binary)
-    stamp = `${binary}\u0000${stat.mtimeMs}\u0000${stat.size}`
-  } catch {
-    return null
+// Transient/budget-exhausted failures never cache negatives and preserve hints ONLY for the
+// identical binary stamp (never across stamp changes); other failures retire hints as before.
+const applyOutcome = (
+  store: SnapshotStore,
+  brand: string,
+  outcome: ProbeOutcome
+): TrustedHelpFacts | null => {
+  if (outcome.kind === 'cached') return store.cache.get(brand)?.facts ?? null
+  if (outcome.kind === 'ok') {
+    store.clearRemembered(brand)
+    if (outcome.facts.effort_levels) store.remember(brand, null, outcome.facts.effort_levels)
+    for (const model of outcome.facts.models ?? []) {
+      store.remember(brand, model.id, model.effort_levels)
+    }
+    store.cache.set(brand, { stamp: outcome.stamp, facts: outcome.facts })
+    if (outcome.diag) recordEpisode(store, { stamp: outcome.stamp, diag: outcome.diag })
+    else store.failures.delete(brand)
+    return outcome.facts
   }
-  const cached = helpCache.get(brand)
-  if (!refresh && cached?.stamp === stamp) return cached
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'studio-cli-help-')))
-  try {
-    const env = isolatedEnv(home, path)
-    if (brand === 'codex' && env.CODEX_HOME) mkdirSync(env.CODEX_HOME, { mode: 0o700 })
-    const help = await runTrusted(binary, ['--help'], env, home, HELP_TIMEOUT_MS)
-    if (!help.trim()) return null
-    const effort = nativeCapabilitiesFor(brand)?.effort
-    const facts: TrustedHelpFacts = {
-      version: parseCliVersion(await runTrusted(binary, ['--version'], env, home, HELP_TIMEOUT_MS)),
-      effort_levels: effort && !effort.key ? parseHelpEffortLevels(help, effort.flag) : null,
-      models: null,
-      unavailable: [],
-    }
-    const catalog = MODEL_CATALOGS[brand]
-    if (catalog) {
-      facts.models = parseCodexModels(
-        await runTrusted(binary, catalog.args, env, home, CATALOG_TIMEOUT_MS, CATALOG_CAP_BYTES)
-      )
-      if (!facts.models) {
-        facts.unavailable.push({
-          what: 'per-model effort levels',
-          reason: `${catalog.label} could not be read offline in an isolated home.`,
-        })
-      }
-    }
-    return { stamp, facts }
-  } finally {
-    rmSync(home, { recursive: true, force: true })
+  const keepSameStampHints =
+    outcome.record.transient &&
+    outcome.stamp !== null &&
+    store.cache.get(brand)?.stamp === outcome.stamp
+  if (!keepSameStampHints) {
+    store.clearRemembered(brand)
+    store.cache.delete(brand)
+  }
+  recordEpisode(store, { stamp: outcome.stamp, diag: outcome.record })
+  return null
+}
+
+const toProbeContext = (deps: TrustedDiscoveryDeps): TrustedProbeContext => {
+  const platform = deps.platform ?? process.platform
+  const now = deps.now ?? Date.now
+  const base = defaultTrustedProbeContext(platform, now)
+  return {
+    ...base,
+    ...(deps.sleep ? { sleep: deps.sleep } : { sleep: defaultProbeSleep }),
+    ...(deps.locateCli ? { locateCli: deps.locateCli } : {}),
+    ...(deps.execFile ? { execFileImpl: deps.execFile } : {}),
+    ...(deps.makeHome ? { makeHome: deps.makeHome } : {}),
+    helpTimeoutMs: deps.helpTimeoutMs ?? TRUSTED_DISCOVERY_DEFAULTS.helpTimeoutMs,
+    catalogTimeoutMs: deps.catalogTimeoutMs ?? TRUSTED_DISCOVERY_DEFAULTS.catalogTimeoutMs,
+    maxAttempts: deps.maxAttempts ?? TRUSTED_DISCOVERY_DEFAULTS.maxAttempts,
+    retryDelayMs: deps.retryDelayMs ?? TRUSTED_DISCOVERY_DEFAULTS.retryDelayMs,
+    readBudgetMs: deps.readBudgetMs ?? TRUSTED_DISCOVERY_DEFAULTS.readBudgetMs,
+    parsers: {
+      version: parseCliVersion,
+      effortLevels: parseHelpEffortLevels,
+      codexModels: parseCodexModels,
+    },
   }
 }
+
+export const createTrustedDiscovery = (deps: TrustedDiscoveryDeps = {}): TrustedDiscovery => {
+  const ctx = toProbeContext(deps)
+  const store: SnapshotStore = {
+    cache: new Map(),
+    inFlight: new Map(),
+    failures: new Map(),
+    remember: deps.remember ?? rememberEffortLevels,
+    clearRemembered: deps.clearRemembered ?? clearEffortLevels,
+    log: deps.log ?? ((message, meta) => console.warn(message, meta)),
+  }
+  const runProbe = async (brand: string, refresh: boolean) => {
+    try {
+      const outcome = await probeTrustedCli(ctx, brand, refresh, store.cache.get(brand)?.stamp)
+      return applyOutcome(store, brand, outcome)
+    } catch {
+      store.failures.delete(brand)
+      store.clearRemembered(brand)
+      store.cache.delete(brand)
+      return null
+    }
+  }
+  const read = (
+    brand: string,
+    { refresh = false }: { refresh?: boolean } = {}
+  ): Promise<TrustedHelpFacts | null> => {
+    const current = store.inFlight.get(brand)
+    if (current) return current
+    const pending = runProbe(brand, refresh).finally(() => store.inFlight.delete(brand))
+    store.inFlight.set(brand, pending)
+    return pending
+  }
+  return {
+    read,
+    models: (brand) => store.cache.get(brand)?.facts.models ?? null,
+    diagnostics: (brand) =>
+      [...store.failures.values()]
+        .filter((entry) => brand === undefined || entry.diag.brand === brand)
+        .map((entry) => ({ ...entry.diag })),
+  }
+}
+
+const defaultDiscovery = createTrustedDiscovery()
 
 export const readTrustedHelp = (
   brand: string,
-  { refresh = false }: { refresh?: boolean } = {}
-): Promise<TrustedHelpFacts | null> => {
-  const current = inFlight.get(brand)
-  if (current) return current
-  const pending = probeHelp(brand, refresh)
-    .catch(() => null)
-    .then((snapshot) => {
-      if (snapshot && snapshot === helpCache.get(brand)) return snapshot.facts
-      clearEffortLevels(brand)
-      if (!snapshot) {
-        helpCache.delete(brand)
-        return null
-      }
-      const { facts } = snapshot
-      if (facts.effort_levels) rememberEffortLevels(brand, null, facts.effort_levels)
-      for (const model of facts.models ?? [])
-        rememberEffortLevels(brand, model.id, model.effort_levels)
-      helpCache.set(brand, snapshot)
-      return facts
-    })
-    .finally(() => inFlight.delete(brand))
-  inFlight.set(brand, pending)
-  return pending
-}
+  options: { refresh?: boolean } = {}
+): Promise<TrustedHelpFacts | null> => defaultDiscovery.read(brand, options)
 
 export const discoveredModels = (brand: string): TrustedHelpFacts['models'] =>
-  helpCache.get(brand)?.facts.models ?? null
+  defaultDiscovery.models(brand)
+
+export const readTrustedDiscoveryDiagnostics = (brand?: string): TrustedDiscoveryDiagnostic[] =>
+  defaultDiscovery.diagnostics(brand)
