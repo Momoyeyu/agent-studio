@@ -3,6 +3,10 @@
 // silence, manifest-driven hotword traps/coined/seam probes (A/B vs unassisted), and a persistent-
 // recognizer multi-session RSS/phys_footprint curve. Every test SKIPs cleanly when its env is unset.
 
+#[cfg(test)]
+#[path = "swap_ddiag.rs"]
+mod swap_ddiag;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
