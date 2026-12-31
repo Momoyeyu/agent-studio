@@ -82,6 +82,32 @@ const extractIdentifiers = (rawInput: string): string[] => {
 const hasPreservedIdentifiers = (cleaned: string, rawInput: string): boolean =>
   extractIdentifiers(rawInput).every((identifier) => cleaned.includes(identifier))
 
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
+const LATIN_WORD = /[A-Za-z]{2,}/g
+const LATIN_LETTER = /[A-Za-z]/
+
+const countMatches = (text: string, pattern: RegExp): number => (text.match(pattern) ?? []).length
+
+// Translation/rewrite drops a whole script; faithful code-mixed repair keeps the surrounding script.
+const hasDroppedSourceScript = (cleaned: string, rawInput: string): boolean => {
+  const rawCjk = countMatches(rawInput, CJK_CHAR)
+  const cleanedCjk = countMatches(cleaned, CJK_CHAR)
+  if (rawCjk >= 4 && cleanedCjk === 0 && LATIN_LETTER.test(cleaned)) return true
+  return countMatches(rawInput, LATIN_WORD) >= 2 && cleanedCjk >= 4 && !LATIN_LETTER.test(cleaned)
+}
+
+const MARKDOWN_PATTERNS = [
+  /^#{1,6}\s+\S/m,
+  /^[ \t]*[-*+]\s+\S/m,
+  /^[ \t]*\d+[.)]\s+\S/m,
+  /^>\s?\S/m,
+  /\*\*[^\s*][^\n]*?\*\*|__[^\s_][^\n]*?__/,
+  /`[^`\n]+`/,
+]
+
+const introducesMarkdown = (cleaned: string, rawInput: string): boolean =>
+  MARKDOWN_PATTERNS.some((pattern) => pattern.test(cleaned) && !pattern.test(rawInput))
+
 export const acceptPolishOutput = (cleaned: string, rawInput: string): boolean => {
   if (!cleaned || !HAS_LETTER_OR_DIGIT.test(cleaned)) return false
   if (cleaned.length > Math.max(2 * rawInput.length, rawInput.length + 16)) return false
@@ -90,6 +116,8 @@ export const acceptPolishOutput = (cleaned: string, rawInput: string): boolean =
   if (hasAddedMetaPreamble(cleaned, rawInput)) return false
   if (!hasOnlyOriginalDigitRuns(cleaned, rawInput)) return false
   if (!hasPreservedIdentifiers(cleaned, rawInput)) return false
+  if (hasDroppedSourceScript(cleaned, rawInput)) return false
+  if (introducesMarkdown(cleaned, rawInput)) return false
   return true
 }
 

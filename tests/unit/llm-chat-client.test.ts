@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   type ChatCompletionRequest,
+  LLM_TEST_MAX_TOKENS,
   streamChatCompletion,
   testLlmConnection,
 } from '../../src/kernel/llm/chat-client.ts'
@@ -340,13 +341,14 @@ describe('streamChatCompletion (injected fetch + fake timers)', () => {
       fetchImpl: fetchImpl as unknown as typeof fetch,
     })
     expect(result.ok).toBe(true)
+    expect(LLM_TEST_MAX_TOKENS).toBe(16)
     const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
     const body = JSON.parse(String(init.body))
     expect(body).toEqual({
       model: 'gpt-4o-mini',
       stream: false,
       temperature: 0,
-      max_tokens: 1,
+      max_tokens: LLM_TEST_MAX_TOKENS,
       messages: [{ role: 'user', content: 'Hi' }],
     })
   })
@@ -771,6 +773,144 @@ interface RecordedRequest {
   headers: IncomingHttpHeaders
   body: string
 }
+
+const USE_COMPLETION_TOKENS_400 = JSON.stringify({
+  error: {
+    message:
+      "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+    type: 'invalid_request_error',
+  },
+})
+
+describe('streamChatCompletion reasoning-model parameter fallback', () => {
+  const okSseFetch = () => {
+    const manual = createManualStream()
+    manual.push(`${deltaFrame('你好')}data: [DONE]\n\n`)
+    return sseResponse(manual.stream)
+  }
+
+  it.each([
+    false,
+    true,
+  ])('switches max_tokens to max_completion_tokens when a 400 asks for it (stream=%s)', async (stream) => {
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      if ('max_tokens' in body) return new Response(USE_COMPLETION_TOKENS_400, { status: 400 })
+      return stream ? okSseFetch() : jsonResponse({ choices: [{ message: { content: 'pong' } }] })
+    })
+    const outcome = await streamChatCompletion(
+      cloudConfig,
+      { ...baseRequest, stream },
+      { deps: { fetchImpl: fetchImpl as unknown as typeof fetch } }
+    )
+    expect(outcome).toMatchObject({ ok: true, text: stream ? '你好' : 'pong' })
+    expect(JSON.stringify(outcome)).not.toContain(SECRET)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(requestBodyAt(fetchImpl, 0).max_tokens).toBe(256)
+    const second = requestBodyAt(fetchImpl, 1)
+    expect('max_tokens' in second).toBe(false)
+    expect(second.max_completion_tokens).toBe(256)
+    expect(second.temperature).toBe(0)
+  })
+
+  it('composes temperature and token-parameter fallbacks and never exceeds three attempts', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      if ('temperature' in body) return new Response(TEMPERATURE_400_BODY, { status: 400 })
+      if ('max_tokens' in body) return new Response(USE_COMPLETION_TOKENS_400, { status: 400 })
+      return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+    })
+    const outcome = await streamChatCompletion(
+      cloudConfig,
+      { ...baseRequest, stream: false },
+      { deps: { fetchImpl: fetchImpl as unknown as typeof fetch } }
+    )
+    expect(outcome).toMatchObject({ ok: true, text: 'ok' })
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    expect(Object.keys(requestBodyAt(fetchImpl, 2))).toEqual([
+      'model',
+      'stream',
+      'max_completion_tokens',
+      'messages',
+    ])
+
+    const alwaysTemperature = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      if ('temperature' in body) return new Response(TEMPERATURE_400_BODY, { status: 400 })
+      return new Response(USE_COMPLETION_TOKENS_400, { status: 400 })
+    })
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: alwaysTemperature as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: false, error_code: 'bad_request', status: 400 })
+    expect(alwaysTemperature).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not bounce back to max_tokens or switch on context-length 400s', async () => {
+    const bounce = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      return 'max_tokens' in body
+        ? new Response(USE_COMPLETION_TOKENS_400, { status: 400 })
+        : new Response(
+            JSON.stringify({
+              error: {
+                message: "Unsupported parameter: 'max_completion_tokens'. Use max_tokens instead.",
+              },
+            }),
+            { status: 400 }
+          )
+    })
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: bounce as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: false, error_code: 'bad_request', status: 400 })
+    expect(bounce).toHaveBeenCalledTimes(2)
+
+    const contextLength = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              message:
+                'This model supports at most 8192 context tokens; you requested 5000 tokens and max_tokens=4096.',
+            },
+          }),
+          { status: 400 }
+        )
+    )
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: contextLength as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: false, error_code: 'bad_request', status: 400 })
+    expect(contextLength).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets testLlmConnection succeed via the token-parameter switch without logging the 400 body', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const marker = `unsupported-max-tokens ${SECRET}`
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      if ('max_tokens' in body) {
+        return new Response(
+          JSON.stringify({ error: { message: `${marker} use max_completion_tokens` } }),
+          { status: 400 }
+        )
+      }
+      return jsonResponse({ choices: [{ message: { content: '' } }] })
+    })
+    const result = await testLlmConnection(cloudConfig, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    expect(requestBodyAt(fetchImpl, 1).max_completion_tokens).toBe(LLM_TEST_MAX_TOKENS)
+    expect(JSON.stringify(result)).not.toContain(SECRET)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+})
 
 describe('streamChatCompletion against a loopback node:http fake SSE server', () => {
   const servers: Server[] = []

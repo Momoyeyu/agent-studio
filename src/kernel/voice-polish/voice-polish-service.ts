@@ -23,6 +23,12 @@ interface ActivePolish {
   controller: AbortController
 }
 
+const TOKEN_LIMIT_FINISH_REASONS = new Set(['length', 'max_tokens'])
+const MAX_LOGGED_REQUEST_ID_CHARS = 64
+
+const isTokenLimitFinishReason = (reason: string | undefined): boolean =>
+  reason !== undefined && TOKEN_LIMIT_FINISH_REASONS.has(reason.trim().toLowerCase())
+
 export class VoicePolishService {
   private active: ActivePolish | null = null
 
@@ -33,17 +39,20 @@ export class VoicePolishService {
     const startedAt = now()
     const raw = input.text
     const fallback = (reason: VoicePolishFallbackReason, status?: number): VoicePolishResult => {
+      const elapsedMs = Math.max(0, now() - startedAt)
       console.warn('[voice-polish] fallback', {
+        request_id: input.request_id.slice(0, MAX_LOGGED_REQUEST_ID_CHARS),
         reason,
         ...(status === undefined ? {} : { status }),
-        elapsed_ms: Math.max(0, now() - startedAt),
+        input_chars: raw.length,
+        elapsed_ms: elapsedMs,
       })
       return {
         request_id: input.request_id,
         text: raw,
         polished: false,
         reason,
-        elapsed_ms: Math.max(0, now() - startedAt),
+        elapsed_ms: elapsedMs,
       }
     }
 
@@ -73,7 +82,7 @@ export class VoicePolishService {
         { signal: controller.signal, deps: this.deps.chatDeps }
       )
       if (!outcome.ok) return fallback(outcome.error_code, outcome.status)
-      if (outcome.finish_reason === 'length') return fallback('truncated')
+      if (isTokenLimitFinishReason(outcome.finish_reason)) return fallback('truncated')
       const accepted = evaluatePolishOutput(outcome.text, raw)
       if (accepted === null) return fallback('guard_rejected')
       return {

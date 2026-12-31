@@ -85,13 +85,25 @@ export const readCompletionBody = async (
   signal: AbortSignal,
   onActivity: () => void
 ): Promise<{ ok: true; body: CompletionBody } | { ok: false }> => {
-  const json = response.headers.get('content-type')?.toLowerCase().includes('application/json')
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  const json = contentType.includes('application/json')
+  const eventStream = contentType.includes('text/event-stream')
+  // JSON bodies carry no SSE comments, so arriving bytes renew TTFT/idle directly. A generic
+  // content type stays on data-line activity unless its first non-blank byte looks like JSON.
+  let jsonBody = json
   const state: SseState = { content: '', sawDataLine: false, streamError: false, done: false }
   let pending = ''
   let full = ''
   for await (const chunk of responseTextChunks(response, signal)) {
-    if (!state.sawDataLine) full += chunk
-    if (json) continue
+    if (!state.sawDataLine) {
+      full += chunk
+      if (!jsonBody && !eventStream) {
+        const first = full.trimStart()[0]
+        jsonBody = first === '{' || first === '['
+      }
+      if (jsonBody) onActivity()
+    }
+    if (jsonBody) continue
     const lines = (pending + chunk).split(/\r?\n/)
     pending = lines.pop() ?? ''
     for (const line of lines) {

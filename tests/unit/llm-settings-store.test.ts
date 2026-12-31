@@ -128,3 +128,73 @@ describe('llm-settings-store', () => {
     })
   })
 })
+
+describe('llm-settings-store ordering and partial failures', () => {
+  const defer = <T>() => {
+    let resolve!: (value: T) => void
+    let reject!: (reason: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  beforeEach(() => {
+    resetLlmSettingsStoreForTest()
+    vi.clearAllMocks()
+  })
+
+  it('never lets an older initial load overwrite a newer LLM save', async () => {
+    const staleLlm = defer<LlmConfigView>()
+    const staleVoice = defer<VoiceSettingsView>()
+    harness.api.getLlmConfig.mockReturnValue(staleLlm.promise)
+    harness.api.getVoiceSettings.mockReturnValue(staleVoice.promise)
+    const loading = ensureLlmSettingsLoaded()
+
+    const saved: LlmConfigView = { ...configuredLlm, model: 'Example-Model-2' }
+    harness.api.updateLlmConfig.mockResolvedValue(saved)
+    await updateLlmConfig({ model: 'Example-Model-2' })
+    const afterSave = getLlmSettingsSnapshot()
+
+    staleLlm.resolve(DEFAULT_LLM_CONFIG_VIEW)
+    staleVoice.resolve({ polish_enabled: true, polish_active: false, llm_configured: false })
+    await loading
+
+    expect(getLlmSettingsSnapshot()).toEqual({ ...afterSave, loaded: true })
+    expect(getLlmSettingsSnapshot().llm).toEqual(saved)
+    expect(getLlmSettingsSnapshot().voice).toEqual({
+      polish_enabled: false,
+      polish_active: false,
+      llm_configured: true,
+    })
+  })
+
+  it('never lets an older refresh overwrite a newer voice toggle', async () => {
+    const staleLlm = defer<LlmConfigView>()
+    const staleVoice = defer<VoiceSettingsView>()
+    harness.api.getLlmConfig.mockReturnValueOnce(staleLlm.promise)
+    harness.api.getVoiceSettings.mockReturnValueOnce(staleVoice.promise)
+    const refreshing = refreshLlmSettings()
+
+    harness.api.updateVoiceSettings.mockResolvedValue(activeVoice)
+    await updateVoiceSettings({ polish_enabled: true })
+
+    staleLlm.resolve(configuredLlm)
+    staleVoice.resolve(DEFAULT_VOICE_SETTINGS_VIEW)
+    await refreshing
+
+    expect(getLlmSettingsSnapshot().voice).toEqual(activeVoice)
+  })
+
+  it('applies the fulfilled half when one settings fetch fails', async () => {
+    harness.api.getLlmConfig.mockResolvedValue(configuredLlm)
+    harness.api.getVoiceSettings.mockRejectedValue(new Error('kernel hiccup'))
+    await ensureLlmSettingsLoaded()
+    expect(getLlmSettingsSnapshot()).toEqual({
+      llm: configuredLlm,
+      voice: DEFAULT_VOICE_SETTINGS_VIEW,
+      loaded: true,
+    })
+  })
+})

@@ -314,3 +314,104 @@ describe('temperature retry edge cases', () => {
     }
   })
 })
+
+describe('streamChatCompletion JSON body streaming activity', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const manualStream = () => {
+    let ctrl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl = controller
+      },
+    })
+    return {
+      stream,
+      push: (text: string) => ctrl.enqueue(encoder.encode(text)),
+      close: () => ctrl.close(),
+    }
+  }
+
+  const settleFlag = (pending: Promise<unknown>) => {
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+    return () => settled
+  }
+
+  it('clears TTFT and renews idle timers while application/json bytes keep streaming', async () => {
+    vi.useFakeTimers()
+    const body = manualStream()
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(body.stream, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+    )
+    const pending = streamChatCompletion(
+      config,
+      { ...baseRequest, stream: false },
+      { deps: { fetchImpl: asFetch(fetchImpl), now: () => Date.now() } }
+    )
+    const isSettled = settleFlag(pending)
+    const json = JSON.stringify({
+      choices: [{ message: { content: 'pong' }, finish_reason: 'stop' }],
+    })
+    const stepSize = Math.ceil(json.length / 5)
+    body.push(json.slice(0, stepSize))
+    for (let step = 1; step < 5; step += 1) {
+      await vi.advanceTimersByTimeAsync(900)
+      await Promise.resolve()
+      expect(isSettled()).toBe(false)
+      body.push(json.slice(step * stepSize, (step + 1) * stepSize))
+    }
+    body.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await pending).toMatchObject({ ok: true, text: 'pong', finish_reason: 'stop' })
+  })
+
+  it('expires the idle timeout once a streaming JSON body starts then stalls', async () => {
+    vi.useFakeTimers()
+    const body = manualStream()
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(body.stream, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+    )
+    const pending = streamChatCompletion(
+      config,
+      { ...baseRequest, stream: false },
+      { deps: { fetchImpl: asFetch(fetchImpl), now: () => Date.now() } }
+    )
+    const isSettled = settleFlag(pending)
+    await vi.advanceTimersByTimeAsync(200)
+    body.push('{"choices":[')
+    await vi.advanceTimersByTimeAsync(1499)
+    await Promise.resolve()
+    expect(isSettled()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pending).toMatchObject({ ok: false, error_code: 'timeout', latency_ms: 1700 })
+  })
+
+  it('still expires TTFT for comment-only streams sent without an SSE content type', async () => {
+    vi.useFakeTimers()
+    const body = manualStream()
+    const fetchImpl = vi.fn(async () => new Response(body.stream, { status: 200 }))
+    const pending = streamChatCompletion(config, baseRequest, {
+      deps: { fetchImpl: asFetch(fetchImpl), now: () => Date.now() },
+    })
+    for (let t = 0; t < 2500; t += 500) {
+      await vi.advanceTimersByTimeAsync(500)
+      body.push(': ping\n\n')
+    }
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await pending).toMatchObject({ ok: false, error_code: 'timeout', latency_ms: 3000 })
+  })
+})

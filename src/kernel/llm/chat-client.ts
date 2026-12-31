@@ -8,7 +8,7 @@ import {
   resolveLlmEndpoint,
 } from '../../shared/llm.ts'
 import { readCompletionBody } from './completion-body.ts'
-import { errorBodyMentionsTemperature } from './error-body-probe.ts'
+import { type ProviderFallbackHints, probeProviderFallbacks } from './error-body-probe.ts'
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
@@ -120,10 +120,18 @@ const buildHeaders = (apiKey: string): Record<string, string> => {
   return headers
 }
 
+interface RequestParams {
+  includeTemperature: boolean
+  tokenParam: 'max_tokens' | 'max_completion_tokens'
+}
+
+const MAX_PROVIDER_ATTEMPTS = 3
+export const LLM_TEST_MAX_TOKENS = 16
+
 const buildRequestInit = (
   apiKey: string,
   request: ChatCompletionRequest,
-  includeTemperature: boolean,
+  params: RequestParams,
   signal: AbortSignal
 ): RequestInit => ({
   method: 'POST',
@@ -131,13 +139,47 @@ const buildRequestInit = (
   body: JSON.stringify({
     model: request.model,
     stream: request.stream,
-    ...(includeTemperature ? { temperature: request.temperature } : {}),
-    max_tokens: request.maxTokens,
+    ...(params.includeTemperature ? { temperature: request.temperature } : {}),
+    [params.tokenParam]: request.maxTokens,
     messages: request.messages,
   }),
   redirect: 'error',
   signal,
 })
+
+const nextFallbackParams = (
+  current: RequestParams,
+  hints: ProviderFallbackHints
+): RequestParams | null => {
+  const includeTemperature = current.includeTemperature && !hints.omitTemperature
+  const tokenParam =
+    current.tokenParam === 'max_tokens' && hints.preferCompletionTokens
+      ? 'max_completion_tokens'
+      : current.tokenParam
+  if (includeTemperature === current.includeTemperature && tokenParam === current.tokenParam) {
+    return null
+  }
+  return { includeTemperature, tokenParam }
+}
+
+const readSuccessOutcome = async (
+  response: Response,
+  signal: AbortSignal,
+  aborted: Promise<never>,
+  onActivity: () => void,
+  abortCode: () => LlmErrorCode,
+  elapsed: () => number
+): Promise<ChatCompletionOutcome> => {
+  const result = await Promise.race([readCompletionBody(response, signal, onActivity), aborted])
+  if (signal.aborted) return { ok: false, error_code: abortCode(), latency_ms: elapsed() }
+  if (!result.ok) return { ok: false, error_code: 'bad_response', latency_ms: elapsed() }
+  return {
+    ok: true,
+    text: result.body.text,
+    ...(result.body.finish_reason ? { finish_reason: result.body.finish_reason } : {}),
+    latency_ms: elapsed(),
+  }
+}
 
 export const streamChatCompletion = async (
   config: LlmProviderConfig,
@@ -180,55 +222,48 @@ export const streamChatCompletion = async (
   aborted.catch(() => undefined)
 
   let activeBody: ReadableStream<Uint8Array> | null = null
+  const fail = (code: LlmErrorCode, status?: number): ChatCompletionOutcome =>
+    status === undefined
+      ? { ok: false, error_code: code, latency_ms: elapsed() }
+      : { ok: false, error_code: code, status, latency_ms: elapsed() }
   try {
     const fetchImpl = options.deps?.fetchImpl ?? fetch
-    let includeTemperature = true
-    for (;;) {
+    let params: RequestParams = { includeTemperature: true, tokenParam: 'max_tokens' }
+    for (let attempt = 1; ; attempt += 1) {
       const response = await Promise.race([
         fetchImpl(
           endpoint.url,
-          buildRequestInit(config.api_key, request, includeTemperature, controller.signal)
+          buildRequestInit(config.api_key, request, params, controller.signal)
         ),
         aborted,
       ])
       activeBody = response.body
       if (response.ok) {
-        const result = await Promise.race([
-          readCompletionBody(response, controller.signal, timers.noteDataActivity),
+        return await readSuccessOutcome(
+          response,
+          controller.signal,
           aborted,
-        ])
-        if (controller.signal.aborted)
-          return { ok: false, error_code: abortCode, latency_ms: elapsed() }
-        if (!result.ok) return { ok: false, error_code: 'bad_response', latency_ms: elapsed() }
-        return {
-          ok: true,
-          text: result.body.text,
-          ...(result.body.finish_reason ? { finish_reason: result.body.finish_reason } : {}),
-          latency_ms: elapsed(),
-        }
+          timers.noteDataActivity,
+          () => abortCode,
+          elapsed
+        )
       }
       const status = response.status
-      const retryable =
-        includeTemperature &&
-        status === 400 &&
-        (await Promise.race([errorBodyMentionsTemperature(response, controller.signal), aborted]))
-      if (controller.signal.aborted)
-        return { ok: false, error_code: abortCode, latency_ms: elapsed() }
-      if (!retryable) {
-        return {
-          ok: false,
-          error_code: mapHttpStatus(status),
-          status,
-          latency_ms: elapsed(),
-        }
+      if (status !== 400 || attempt >= MAX_PROVIDER_ATTEMPTS) {
+        return fail(mapHttpStatus(status), status)
       }
-      includeTemperature = false
+      const hints = await Promise.race([
+        probeProviderFallbacks(response, controller.signal),
+        aborted,
+      ])
+      if (controller.signal.aborted) return fail(abortCode)
+      const next = nextFallbackParams(params, hints)
+      if (!next) return fail(mapHttpStatus(status), status)
+      params = next
       timers.resetAttempt()
     }
   } catch {
-    if (controller.signal.aborted)
-      return { ok: false, error_code: abortCode, latency_ms: elapsed() }
-    return { ok: false, error_code: 'network_error', latency_ms: elapsed() }
+    return fail(controller.signal.aborted ? abortCode : 'network_error')
   } finally {
     timers.clearAll()
     options.signal?.removeEventListener('abort', onExternalAbort)
@@ -246,7 +281,7 @@ export const testLlmConnection = async (
     {
       model: config.model,
       messages: [{ role: 'user', content: 'Hi' }],
-      maxTokens: 1,
+      maxTokens: LLM_TEST_MAX_TOKENS,
       temperature: 0,
       stream: false,
       firstChunkTimeoutMs: LLM_TEST_TIMEOUT_MS,
