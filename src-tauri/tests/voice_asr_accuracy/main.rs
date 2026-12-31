@@ -42,6 +42,8 @@ mod stress;
 mod stress_gate;
 #[cfg(test)]
 mod stress_tests;
+#[cfg(test)]
+mod swap_guardrails;
 mod synth;
 mod wav;
 

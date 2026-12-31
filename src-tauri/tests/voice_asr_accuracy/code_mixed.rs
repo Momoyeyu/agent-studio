@@ -518,6 +518,120 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     assert!(non_empty > 0, "pipeline produced no transcripts");
 }
 
+// #10 three-arm A/B (persistent recognizer per arm, file-only): greedy (unassisted) vs MBS
+// (unassisted) vs shipped Q3a per-stream hotwords@1.5 (MBS@4). Reports exact-token, historical
+// case-insensitive substring, and permissive letters-only (spacing-insensitive) hits separately
+// (labeled — never conflated) plus cleanup-stage deltas (shipped arm keeps hard broken==[]).
+#[test]
+fn code_mixed_q3a_hotword_ab_three_arms() {
+    use super::swap_guardrails::{score_target, shipped_arms};
+
+    let Some((config, dir, _post_wait)) = resolve_codemix_env() else {
+        return;
+    };
+    let arms = shipped_arms();
+    let mut load_ms = Vec::new();
+    let mut tallies: Vec<Tally> = vec![Tally::default(); arms.len()];
+    let mut exact_hits = vec![0usize; arms.len()];
+    let mut letters_hits = vec![0usize; arms.len()];
+    let mut total_targets = 0usize;
+    let mut deltas: Vec<CleanupDelta> = arms.iter().map(|_| CleanupDelta::default()).collect();
+    let mut decode_ms = vec![0u128; arms.len()];
+    let mut cases_seen = 0usize;
+    let mbs_idx = arms
+        .iter()
+        .position(|(name, _)| *name == "mbs_unassisted")
+        .expect("mbs arm");
+    let shipped_idx = arms
+        .iter()
+        .position(|(name, _)| *name == "q3a_shipped")
+        .expect("shipped arm");
+    let mut fixed_exact_vs_mbs: Vec<String> = Vec::new();
+    let mut lost_exact_vs_mbs: Vec<String> = Vec::new();
+    let mut fixed_letters_vs_mbs: Vec<String> = Vec::new();
+    let mut lost_letters_vs_mbs: Vec<String> = Vec::new();
+    let mut spacing_splits_shipped: Vec<String> = Vec::new();
+    for (_, engine) in &arms {
+        let t = Instant::now();
+        engine.prewarm(&config);
+        load_ms.push(t.elapsed().as_millis());
+    }
+    for case in CASES {
+        let wav = dir.join(format!("{}.wav", case.stem));
+        if !wav.is_file() {
+            continue;
+        }
+        cases_seen += 1;
+        let pcm = load_fixture_16k(&dir, &format!("{}.wav", case.stem));
+        total_targets += case.english.len();
+        let mut per_arm_flags: Vec<Vec<(bool, bool)>> = Vec::with_capacity(arms.len());
+        for (index, (name, engine)) in arms.iter().enumerate() {
+            let t = Instant::now();
+            let raw = engine
+                .transcribe(&config, &pcm)
+                .unwrap_or_else(|e| panic!("{} {name} decode failed: {e}", case.stem));
+            decode_ms[index] += t.elapsed().as_millis();
+            deltas[index].record(case.stem.to_string(), &raw, case.english);
+            let text = postprocess_asr_text(&raw);
+            tallies[index].record(case, &text);
+            let flags: Vec<(bool, bool)> = case
+                .english
+                .iter()
+                .map(|target| {
+                    let hit = score_target(&text, target);
+                    exact_hits[index] += usize::from(hit.exact_token);
+                    letters_hits[index] += usize::from(hit.letters_only);
+                    if index == shipped_idx && hit.letters_only && !hit.exact_token {
+                        spacing_splits_shipped.push(format!("{}:{target}", case.stem));
+                    }
+                    (hit.exact_token, hit.letters_only)
+                })
+                .collect();
+            per_arm_flags.push(flags);
+        }
+        for (target_idx, target) in case.english.iter().enumerate() {
+            let (mbs_exact, mbs_letters) = per_arm_flags[mbs_idx][target_idx];
+            let (ship_exact, ship_letters) = per_arm_flags[shipped_idx][target_idx];
+            let label = format!("{}:{target}", case.stem);
+            if !mbs_exact && ship_exact {
+                fixed_exact_vs_mbs.push(label.clone());
+            }
+            if mbs_exact && !ship_exact {
+                lost_exact_vs_mbs.push(label.clone());
+            }
+            if !mbs_letters && ship_letters {
+                fixed_letters_vs_mbs.push(label.clone());
+            }
+            if mbs_letters && !ship_letters {
+                lost_letters_vs_mbs.push(label);
+            }
+        }
+    }
+    println!("\n=== #10 Q3a A/B (cases={cases_seen}, targets={total_targets}) ===");
+    for (index, (name, _)) in arms.iter().enumerate() {
+        println!(
+            "  {name:<18} load_ms={:<5} decode_ms_total={:<6} {} | exact_token={}/{} letters_only={}/{}",
+            load_ms[index],
+            decode_ms[index],
+            tallies[index].line("substring"),
+            exact_hits[index],
+            total_targets,
+            letters_hits[index],
+            total_targets
+        );
+        println!("    {}", deltas[index].summary_line("cleanup"));
+    }
+    println!("  shipped_vs_mbs exact fixed={fixed_exact_vs_mbs:?} lost={lost_exact_vs_mbs:?}");
+    println!(
+        "  shipped_vs_mbs letters_only fixed={fixed_letters_vs_mbs:?} lost={lost_letters_vs_mbs:?} shipped_spacing_splits(letters_only && !exact)={spacing_splits_shipped:?}"
+    );
+    assert!(cases_seen > 0, "no fixtures loaded from {CODEMIX_DIR_ENV}");
+    assert!(
+        deltas[shipped_idx].broken.is_empty(),
+        "cleanup broke tokens on shipped arm"
+    );
+}
+
 // Model-free checks (run in default `cargo test`): pin the out-of-crate funnel exposure to the
 // documented cleanup contract and pin CleanupDelta's recovered/broken classification.
 #[test]

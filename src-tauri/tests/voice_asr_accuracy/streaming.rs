@@ -410,9 +410,14 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     let zh = load_fixture_16k(&fixture_dir, "zh.wav");
     let en = load_fixture_16k(&fixture_dir, "en.wav");
     let pause = vec![0.0_f32; rate * 3 / 10];
-    // Ten zh+en pairs (~133 s) with a 1 s closing pause so the final phrase ends cleanly.
+    // Default ten zh+en pairs (~133 s) with a 1 s closing pause; opt-in knob scales (#3 ~4 min).
+    let pairs: usize = std::env::var("AGENT_STUDIO_VOICE_CONTINUOUS_PAIRS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(10)
+        .max(10);
     let mut pcm = Vec::new();
-    for _ in 0..10 {
+    for _ in 0..pairs {
         for clip in [&zh, &en] {
             pcm.extend_from_slice(clip);
             pcm.extend_from_slice(&pause);
@@ -455,7 +460,7 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     };
     let started = manager.start().expect("start");
     let mut peak_retained = 0;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(60u64.max(pairs as u64 * 10));
     let mut fed_at: Option<Instant> = None;
     while Instant::now() < deadline {
         if let Some(current) = retained() {
@@ -531,7 +536,7 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     // Homophone-tolerant cores (`开饭`/`开放` vary across decodes) scored digit-normalized against
     // the upstream scripts; the disputed final word (`gold`/`code`) is handled explicitly per clip
     // (immediately-after-core token must be one of them, counted/surfaced; anything else fails).
-    // Every one of the 20 clips must survive all commit seams, opening & closing tail intact.
+    // Every one of the `2 * pairs` clips must survive all commit seams, opening & closing intact.
     let canonical_text = canonical_compact(&transcript.text);
     let tokens = canonical_tokens(&transcript.text);
     let zh_core_src = "早上9点至下午5点";
@@ -549,26 +554,26 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     );
     assert_eq!(
         canonical_text.matches(&zh_core).count(),
-        10,
+        pairs,
         "zh clips lost across commit seams: {}",
         transcript.text
     );
     assert_eq!(
         canonical_text.matches(&en_core).count(),
-        10,
+        pairs,
         "en clips lost across commit seams: {}",
         transcript.text
     );
     assert_eq!(
         find_core_ends(&tokens, &canonical_tokens(zh_core_src)).len(),
-        10,
+        pairs,
         "zh clip cores lost across commit seams (token stream): {}",
         transcript.text
     );
     let en_core_ends = find_core_ends(&tokens, en_core_tokens);
     assert_eq!(
         en_core_ends.len(),
-        10,
+        pairs,
         "en clip cores lost across commit seams (token stream): {}",
         transcript.text
     );
