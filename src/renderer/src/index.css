@@ -306,29 +306,30 @@ body,
 }
 
 .as-composer-editor .as-md-quote {
-  border-left: 3px solid color-mix(in srgb, var(--as-accent) 45%, var(--as-border-strong));
-  padding-left: 10px;
-  margin-left: 2px;
   color: color-mix(in srgb, var(--as-label-primary) 82%, var(--as-label-secondary));
 }
 
-.as-composer-editor .as-md-list-item {
-  padding-left: 0;
+/* Padding overrides on CM6 lines must out-rank the `.cm-line { padding: 0 }` reset above. */
+.as-composer-editor .cm-editor .cm-line.as-md-quote {
+  border-left: 3px solid color-mix(in srgb, var(--as-accent) 45%, var(--as-border-strong));
+  padding-left: 10px;
+  margin-left: 2px;
 }
-.as-composer-editor .as-md-indent-1 {
-  padding-left: 1.25em;
+
+.as-composer-editor .cm-editor .cm-line.as-md-indent-1 {
+  padding-left: 0.75em;
 }
-.as-composer-editor .as-md-indent-2 {
-  padding-left: 2.5em;
+.as-composer-editor .cm-editor .cm-line.as-md-indent-2 {
+  padding-left: 1.5em;
 }
-.as-composer-editor .as-md-indent-3 {
+.as-composer-editor .cm-editor .cm-line.as-md-indent-3 {
+  padding-left: 2.25em;
+}
+.as-composer-editor .cm-editor .cm-line.as-md-indent-4 {
+  padding-left: 3em;
+}
+.as-composer-editor .cm-editor .cm-line.as-md-indent-5 {
   padding-left: 3.75em;
-}
-.as-composer-editor .as-md-indent-4 {
-  padding-left: 5em;
-}
-.as-composer-editor .as-md-indent-5 {
-  padding-left: 6.25em;
 }
 
 .as-composer-editor .as-md-ordered-mark {
@@ -381,20 +382,23 @@ body,
   font-size: 0.88em;
   line-height: 1.6;
   background: var(--as-fill-1);
-  padding-left: 12px;
-  padding-right: 12px;
   border-left: 1px solid var(--as-border);
   border-right: 1px solid var(--as-border);
 }
 
-.as-composer-editor .as-md-code-first {
+.as-composer-editor .cm-editor .cm-line.as-md-code-block {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.as-composer-editor .cm-editor .cm-line.as-md-code-first {
   border-top: 1px solid var(--as-border);
   border-top-left-radius: var(--as-radius-sm);
   border-top-right-radius: var(--as-radius-sm);
   padding-top: 6px;
 }
 
-.as-composer-editor .as-md-code-last {
+.as-composer-editor .cm-editor .cm-line.as-md-code-last {
   border-bottom: 1px solid var(--as-border);
   border-bottom-left-radius: var(--as-radius-sm);
   border-bottom-right-radius: var(--as-radius-sm);

@@ -42,6 +42,10 @@ export class TaskCheckboxWidget extends WidgetType {
     el.textContent = this.checked ? '✓' : ''
     return el
   }
+  // Let CM6 dispatch DOM events from the checkbox to the composer's handlers (mousedown toggle).
+  override ignoreEvent(): boolean {
+    return false
+  }
 }
 
 export class HiddenMarkerWidget extends WidgetType {
