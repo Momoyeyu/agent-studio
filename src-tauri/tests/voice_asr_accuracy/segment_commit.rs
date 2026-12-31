@@ -9,9 +9,10 @@ use agent_studio_lib::voice::types::{VoiceModelConfig, DEFAULT_SAMPLE_RATE};
 use agent_studio_lib::voice::{OfflineAsrEngine, VoiceEngine, VoiceManager};
 
 use super::metrics::{char_cer, compare_meaning_preservation, identifier_exact_recall};
+use super::script_scoring::{match_script_with_disputed, score_against_script};
 use super::streaming::{ChunkedCapture, DecodeProbe, ProbedEngine};
 use super::wav::load_fixture_16k;
-use super::{resolve_harness_env, EN_EXPECTED, ZH_EXPECTED};
+use super::{resolve_harness_env, EN_SCRIPT, ZH_SCRIPT};
 
 const PACE_2X: Duration = Duration::from_millis(50);
 
@@ -74,11 +75,17 @@ fn run_segmented(
     }
 }
 
-// Prints the accuracy row and returns `(segmented_cer_vs_script, unsegmented_cer_vs_script)`.
+// Prints the accuracy row (raw-script + symmetric digit-normalized upstream-script scores) and
+// returns `(segmented_norm_cer_vs_script, unsegmented_norm_cer_vs_script)`.
 fn report_case(label: &str, script: &str, run: &SegmentedRun, identifiers: &[&str]) -> (f64, f64) {
     let rate = DEFAULT_SAMPLE_RATE as usize;
-    let seg_cer = char_cer(script, &run.final_text).rate;
-    let raw_cer = char_cer(script, &run.unsegmented_text).rate;
+    let seg_raw_cer = char_cer(script, &run.final_text).rate;
+    let raw_raw_cer = char_cer(script, &run.unsegmented_text).rate;
+    let seg_norm = score_against_script(script, &run.final_text);
+    let raw_norm = score_against_script(script, &run.unsegmented_text);
+    let seg_match = match_script_with_disputed(script, &run.final_text);
+    let raw_match = match_script_with_disputed(script, &run.unsegmented_text);
+    let (seg_cer, raw_cer) = (seg_norm.norm_char_cer, raw_norm.norm_char_cer);
     let seam_cer = char_cer(&run.unsegmented_text, &run.final_text).rate;
     let seg_script = compare_meaning_preservation(script, &run.final_text);
     let raw_script = compare_meaning_preservation(script, &run.unsegmented_text);
@@ -93,11 +100,17 @@ fn report_case(label: &str, script: &str, run: &SegmentedRun, identifiers: &[&st
         .max()
         .unwrap_or(0);
     println!(
-        "[segment-commit:{label}] duration_s={:.2} commits={} partial_ticks={} max_tick_ms={max_tick_ms} stop_decoded_s={:.2} stop_ms={stop_ms} cer_seg={seg_cer:.4} cer_unseg={raw_cer:.4} cer_vs_unseg={seam_cer:.4} script_digits_seg={}/{} script_digits_unseg={}/{} script_neg_eq={} id_recall={:.4} missing={:?}",
+        "[segment-commit:{label}] duration_s={:.2} commits={} partial_ticks={} max_tick_ms={max_tick_ms} stop_decoded_s={:.2} stop_ms={stop_ms} cer_seg={seg_cer:.4} cer_unseg={raw_cer:.4} cer_vs_unseg={seam_cer:.4} raw_script_cer_seg/unseg={seg_raw_cer:.4}/{raw_raw_cer:.4} norm_wer_seg/unseg={:.4}/{:.4} disputed_seg/unseg={}/{} mismatches_seg/unseg={}/{} script_digits_seg={}/{} script_digits_unseg={}/{} script_neg_eq={} id_recall={:.4} missing={:?}",
         run.total_samples as f64 / rate as f64,
         run.commits,
         run.probe.partials.len(),
         stop_samples as f64 / rate as f64,
+        seg_norm.norm_word_wer,
+        raw_norm.norm_word_wer,
+        seg_match.disputed_substitutions,
+        raw_match.disputed_substitutions,
+        seg_match.mismatch_count,
+        raw_match.mismatch_count,
         kept_digit_runs(&seg_script.digit_runs_before, &seg_script.digit_runs_after),
         seg_script.digit_runs_before.len(),
         kept_digit_runs(&raw_script.digit_runs_before, &raw_script.digit_runs_after),
@@ -142,7 +155,7 @@ fn pause_aligned_commit_matches_unsegmented_accuracy_on_multi_sentence_speech() 
         pcm.extend_from_slice(&pause);
     }
     pcm.truncate(pcm.len() - pause.len());
-    let script = format!("{ZH_EXPECTED} {EN_EXPECTED} {ZH_EXPECTED} {EN_EXPECTED}");
+    let script = format!("{ZH_SCRIPT} {EN_SCRIPT} {ZH_SCRIPT} {EN_SCRIPT}");
 
     let engine = Arc::new(OfflineAsrEngine::default());
     let run = run_segmented(engine, &config, pcm, true);
@@ -191,7 +204,7 @@ fn long_dictation_without_inserted_pauses_bounds_commit_accuracy_loss() {
     for clip in [&zh, &en, &zh, &en] {
         pcm.extend_from_slice(clip);
     }
-    let script = format!("{ZH_EXPECTED} {EN_EXPECTED} {ZH_EXPECTED} {EN_EXPECTED}");
+    let script = format!("{ZH_SCRIPT} {EN_SCRIPT} {ZH_SCRIPT} {EN_SCRIPT}");
     let engine = Arc::new(OfflineAsrEngine::default());
 
     for (label, use_silero) in [

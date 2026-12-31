@@ -10,6 +10,10 @@ import {
   createImeCompositionTracker,
 } from '../components/ime-guard.ts'
 import type { SettingsSectionId } from '../components/settings/settings-sections.ts'
+import {
+  consumePendingSettingsSection,
+  subscribeSettingsSectionRequests,
+} from '../settings-nav-store.ts'
 import { focusWorkspaceAfterSettings, hasOpenWorkspacePopup } from '../view-focus.ts'
 
 const useSettingsShortcuts = (
@@ -63,29 +67,50 @@ const useSettingsShortcuts = (
   }, [settingsOpen, settingsGearRef])
 }
 
-export const useSettingsView = () => {
-  const [settingsOpen, setSettingsOpen] = useState(false)
+interface SettingsSectionNavDeps {
+  isDirty: () => boolean
+  openSection: (section: SettingsSectionId) => void
+  requestClose: (afterClose: () => void) => void
+}
+
+const useSettingsSectionRequests = (depsRef: { current: SettingsSectionNavDeps }) => {
+  useEffect(() => {
+    const consume = () => {
+      consumePendingSettingsSection({
+        isDirty: () => depsRef.current.isDirty(),
+        openSection: (section) => depsRef.current.openSection(section),
+        requestClose: (afterClose) => depsRef.current.requestClose(afterClose),
+      })
+    }
+    consume()
+    return subscribeSettingsSectionRequests(consume)
+  }, [depsRef])
+}
+
+const useSettingsPanelState = (settingsOpen: boolean, setSettingsOpen: (open: boolean) => void) => {
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general')
   const [settingsVisit, setSettingsVisit] = useState(0)
   const [archivedTaskTarget, setArchivedTaskTarget] = useState<{ taskId: string } | null>(null)
   const [settingsFormDirty, setSettingsFormDirty] = useState(false)
   const [pendingSettingsExit, setPendingSettingsExit] = useState<(() => void) | null>(null)
   const pendingSettingsExitRef = useRef<(() => void) | null>(null)
-  const settingsGearRef = useRef<HTMLButtonElement | null>(null)
 
-  const openSettings = useCallback((section: SettingsSectionId = 'general') => {
-    pendingSettingsExitRef.current = null
-    setPendingSettingsExit(null)
-    setSettingsSection(section)
-    setArchivedTaskTarget(null)
-    setSettingsVisit((current) => current + 1)
-    setSettingsOpen(true)
-  }, [])
+  const openSettings = useCallback(
+    (section: SettingsSectionId = 'general') => {
+      pendingSettingsExitRef.current = null
+      setPendingSettingsExit(null)
+      setSettingsSection(section)
+      setArchivedTaskTarget(null)
+      setSettingsVisit((current) => current + 1)
+      setSettingsOpen(true)
+    },
+    [setSettingsOpen]
+  )
 
   const closeSettings = useCallback(() => {
     setSettingsFormDirty(false)
     setSettingsOpen(false)
-  }, [])
+  }, [setSettingsOpen])
 
   const requestCloseSettings = useCallback(
     (afterClose?: () => void) => {
@@ -131,18 +156,15 @@ export const useSettingsView = () => {
     setPendingSettingsExit(null)
   }, [])
 
-  useSettingsShortcuts(settingsOpen, settingsGearRef, toggleSettings, requestCloseSettings)
-
   return useMemo(
     () => ({
-      settingsOpen,
       settingsSection,
       settingsVisit,
       archivedTaskTarget,
+      settingsFormDirty,
       setSettingsSection,
       setSettingsFormDirty,
       hasPendingSettingsExit: pendingSettingsExit !== null,
-      settingsGearRef,
       openSettings,
       openArchivedTask,
       requestCloseSettings,
@@ -151,10 +173,10 @@ export const useSettingsView = () => {
       cancelSettingsExit,
     }),
     [
-      settingsOpen,
       settingsSection,
       settingsVisit,
       archivedTaskTarget,
+      settingsFormDirty,
       pendingSettingsExit,
       openSettings,
       openArchivedTask,
@@ -163,5 +185,47 @@ export const useSettingsView = () => {
       confirmSettingsExit,
       cancelSettingsExit,
     ]
+  )
+}
+
+export const useSettingsView = () => {
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const panel = useSettingsPanelState(settingsOpen, setSettingsOpen)
+  const settingsGearRef = useRef<HTMLButtonElement | null>(null)
+  const navDeps = useRef({
+    isDirty: () => panel.settingsFormDirty,
+    openSection: panel.openSettings,
+    requestClose: panel.requestCloseSettings,
+  })
+  navDeps.current = {
+    isDirty: () => panel.settingsFormDirty,
+    openSection: panel.openSettings,
+    requestClose: panel.requestCloseSettings,
+  }
+  useSettingsSectionRequests(navDeps)
+  useSettingsShortcuts(
+    settingsOpen,
+    settingsGearRef,
+    panel.toggleSettings,
+    panel.requestCloseSettings
+  )
+  return useMemo(
+    () => ({
+      settingsOpen,
+      settingsGearRef,
+      settingsSection: panel.settingsSection,
+      settingsVisit: panel.settingsVisit,
+      archivedTaskTarget: panel.archivedTaskTarget,
+      setSettingsSection: panel.setSettingsSection,
+      setSettingsFormDirty: panel.setSettingsFormDirty,
+      hasPendingSettingsExit: panel.hasPendingSettingsExit,
+      openSettings: panel.openSettings,
+      openArchivedTask: panel.openArchivedTask,
+      requestCloseSettings: panel.requestCloseSettings,
+      toggleSettings: panel.toggleSettings,
+      confirmSettingsExit: panel.confirmSettingsExit,
+      cancelSettingsExit: panel.cancelSettingsExit,
+    }),
+    [settingsOpen, panel]
   )
 }

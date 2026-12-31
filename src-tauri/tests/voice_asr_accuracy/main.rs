@@ -32,6 +32,9 @@ mod polish;
 mod polish_score;
 #[cfg(test)]
 mod polish_tests;
+mod script_scoring;
+#[cfg(test)]
+mod script_scoring_tests;
 #[cfg(test)]
 mod segment_commit;
 mod streaming;
@@ -58,9 +61,16 @@ use wav::load_fixture_16k;
 
 const FIXTURE_DIR_ENV: &str = "AGENT_STUDIO_VOICE_FIXTURE_DIR";
 
-const ZH_EXPECTED: &str = "开饭时间早上9点至下午5点。";
-const EN_EXPECTED: &str =
-    "The tribal chieftain called for the boy and presented him with 50 pieces of code.";
+// Upstream scripts (not output-pinned): SenseVoice card (EN/ZH/JA), FunASR docs (SV CPU demo), and
+// older sherpa non-ITN capture (2024-07-17.txt) read "gold"; official sherpa ITN capture
+// (2024-07-17-itn.txt) plus local ITN-on AND ITN-off decode read "code" (byte-identical weights;
+// runtime/flag drift plausible, ITN-only causation UNVERIFIED; ear/playback checks forbidden).
+// Historical Stage-1/2 pinned EN_EXPECTED ("…code.", a7747e98, model output), so those baselines
+// are not 1:1 comparable here. Scoring digit-normalizes numerals (fifty<->50, 九/9, 五/5); only the
+// documented gold<->code substitution (<=1/clip) is tolerated, counted & printed; others fail.
+const ZH_SCRIPT: &str = "开饭时间早上9点至下午5点。";
+const EN_SCRIPT: &str =
+    "The tribal chieftain called for the boy and presented him with 50 pieces of gold.";
 
 fn normalize_for_compare(text: &str) -> String {
     text.chars()
@@ -255,24 +265,24 @@ fn load_reference_clips(fixture_dir: &Path) -> Vec<(String, Vec<f32>, String)> {
     mixed.extend_from_slice(&en);
 
     let mut clips = vec![
-        ("zh.wav".to_string(), zh.clone(), ZH_EXPECTED.to_owned()),
-        ("en.wav".to_string(), en.clone(), EN_EXPECTED.to_owned()),
+        ("zh.wav".to_string(), zh.clone(), ZH_SCRIPT.to_owned()),
+        ("en.wav".to_string(), en.clone(), EN_SCRIPT.to_owned()),
         (
             "mixed(zh+300ms+en)".to_string(),
             mixed,
-            format!("{ZH_EXPECTED} {EN_EXPECTED}"),
+            format!("{ZH_SCRIPT} {EN_SCRIPT}"),
         ),
     ];
     for db in [20.0_f32, 25.0] {
         clips.push((
             format!("zh.wav -{db:.0}dB"),
             attenuate(&zh, db),
-            ZH_EXPECTED.to_owned(),
+            ZH_SCRIPT.to_owned(),
         ));
         clips.push((
             format!("en.wav -{db:.0}dB"),
             attenuate(&en, db),
-            EN_EXPECTED.to_owned(),
+            EN_SCRIPT.to_owned(),
         ));
     }
     clips
@@ -293,12 +303,9 @@ fn offline_asr_transcribes_reference_and_attenuated_clips_accurately() {
             .transcribe(&config, &samples)
             .unwrap_or_else(|e| panic!("{name} decode failed: {e}"));
         let decode_ms = started.elapsed().as_millis();
-        println!("  decode_ms={decode_ms}\n  expected: {expected}\n  actual:   {actual}");
-        assert_eq!(
-            normalize_for_compare(&actual),
-            normalize_for_compare(&expected),
-            "{name} transcript mismatch"
-        );
+        println!("  decode_ms={decode_ms}\n  script:   {expected}\n  actual:   {actual}");
+        // Narrow digit-normalized upstream-script gate (zh clips cannot trigger gold<->code).
+        script_scoring::assert_script_match_except_disputed(&name, &expected, &actual, 1);
     }
 
     let zh_quiet = attenuate(&load_fixture_16k(&fixture_dir, "zh.wav"), 25.0);

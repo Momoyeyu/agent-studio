@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use super::metrics::{char_cer, mixed_cer, word_wer};
 use super::polish::{run_loopback_harness, sse_response, PolishScorecardReport};
+use super::script_scoring::{match_script_with_disputed, score_against_script};
 use super::stress::{run_stress_baseline, StressBaselineReport};
 use super::{load_reference_clips, resolve_harness_env};
 
@@ -17,6 +18,12 @@ struct ReferenceAsrScore {
     word_wer_rate: f64,
     mixed_cer_rate: f64,
     exact_normalized_match: bool,
+    digit_norm_char_cer_rate: f64,
+    digit_norm_word_wer_rate: f64,
+    digit_norm_token_cer_rate: f64,
+    exact_match_without_disputed: bool,
+    disputed_substitutions: usize,
+    accepted_except_one_disputed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +79,13 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
         let text = engine
             .transcribe(&config, samples)
             .expect("transcribe reference clip");
+        let score = score_against_script(expected, &text);
+        let matched = match_script_with_disputed(expected, &text);
+        println!(
+            "[opt-in-baseline:{name}] raw_script_cer/wer={:.4}/{:.4} digit_norm_cer/wer/tok={:.4}/{:.4}/{:.4} exact_without_disputed={} disputed={}",
+            score.raw_char_cer, score.raw_word_wer, score.norm_char_cer, score.norm_word_wer,
+            score.norm_token_cer, matched.exact_without_disputed(), matched.disputed_substitutions
+        );
         reference_asr_scores.push(ReferenceAsrScore {
             name: name.clone(),
             reference: expected.to_string(),
@@ -81,6 +95,12 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
             mixed_cer_rate: mixed_cer(expected, &text).rate,
             exact_normalized_match: super::normalize_for_compare(&text)
                 == super::normalize_for_compare(expected),
+            digit_norm_char_cer_rate: score.norm_char_cer,
+            digit_norm_word_wer_rate: score.norm_word_wer,
+            digit_norm_token_cer_rate: score.norm_token_cer,
+            exact_match_without_disputed: matched.exact_without_disputed(),
+            disputed_substitutions: matched.disputed_substitutions,
+            accepted_except_one_disputed: matched.accepted(1),
         });
 
         let ideal = sse_response(expected, 0, 2, "stop");

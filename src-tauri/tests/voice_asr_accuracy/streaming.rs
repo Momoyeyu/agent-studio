@@ -11,9 +11,14 @@ use agent_studio_lib::voice::{
 };
 
 use super::live_loop::RecordingEngine;
+use super::script_scoring::{
+    assert_script_match_except_disputed, canonical_compact, canonical_tokens, find_core_ends,
+    is_disputed_word_token, match_script_with_disputed, score_against_script,
+    DISPUTED_BASELINE_WORD, DISPUTED_SCRIPT_WORD,
+};
 use super::synth::{pink_noise, room_noise_cases};
 use super::wav::load_fixture_16k;
-use super::{normalize_for_compare, resolve_harness_env, EN_EXPECTED, ZH_EXPECTED};
+use super::{normalize_for_compare, resolve_harness_env, EN_SCRIPT, ZH_SCRIPT};
 
 const CHUNK_SAMPLES: usize = DEFAULT_SAMPLE_RATE as usize / 10;
 
@@ -212,7 +217,7 @@ fn offline_asr_streams_live_partials_before_stop() {
         return;
     };
     let engine = Arc::new(OfflineAsrEngine::default());
-    for (name, expected) in [("zh.wav", ZH_EXPECTED), ("en.wav", EN_EXPECTED)] {
+    for (name, expected) in [("zh.wav", ZH_SCRIPT), ("en.wav", EN_SCRIPT)] {
         let clip = load_fixture_16k(&fixture_dir, name);
         let clip_ms = (clip.len() * 1_000 / DEFAULT_SAMPLE_RATE as usize) as u64;
         let run = run_live(Arc::clone(&engine), clip, Duration::from_millis(100));
@@ -230,11 +235,8 @@ fn offline_asr_streams_live_partials_before_stop() {
             run.partials[0].0 < clip_ms,
             "{name}: first partial arrived only after the clip ended"
         );
-        assert_eq!(
-            normalize_for_compare(&run.final_text),
-            normalize_for_compare(expected),
-            "{name}: final transcript regressed"
-        );
+        // Narrow digit-normalized upstream-script gate (only gold<->code tolerated, max 1).
+        assert_script_match_except_disputed(name, expected, &run.final_text, 1);
     }
 
     let mut padded = pink_noise(32_000, -45.0);
@@ -526,39 +528,99 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
         "committed PCM must be discarded before Stop, retained {:.1}s",
         retained_before_stop as f64 / rate as f64
     );
-    // Homophone-tolerant cores (`开饭`/`开放`, `code`/`gold` vary across decodes): every one of the
-    // 20 clips must survive all commit seams, and the closing tail must reach the end of the clip.
-    let zh_core = normalize_for_compare("早上9点至下午5点");
-    let en_core = normalize_for_compare(
-        EN_EXPECTED
-            .strip_suffix("code.")
-            .expect("EN_EXPECTED ends with code."),
+    // Homophone-tolerant cores (`开饭`/`开放` vary across decodes) scored digit-normalized against
+    // the upstream scripts; the disputed final word (`gold`/`code`) is handled explicitly per clip
+    // (immediately-after-core token must be one of them, counted/surfaced; anything else fails).
+    // Every one of the 20 clips must survive all commit seams, opening & closing tail intact.
+    let canonical_text = canonical_compact(&transcript.text);
+    let tokens = canonical_tokens(&transcript.text);
+    let zh_core_src = "早上9点至下午5点";
+    let zh_core = canonical_compact(zh_core_src);
+    let en_tokens = canonical_tokens(EN_SCRIPT);
+    assert_eq!(
+        en_tokens.last().map(String::as_str),
+        Some(DISPUTED_SCRIPT_WORD)
+    );
+    let en_core_tokens = &en_tokens[..en_tokens.len() - 1];
+    let en_core = canonical_compact(
+        EN_SCRIPT
+            .strip_suffix(&format!("{DISPUTED_SCRIPT_WORD}."))
+            .expect("EN_SCRIPT ends with disputed script word."),
     );
     assert_eq!(
-        normalized.matches(&zh_core).count(),
+        canonical_text.matches(&zh_core).count(),
         10,
         "zh clips lost across commit seams: {}",
         transcript.text
     );
     assert_eq!(
-        normalized.matches(&en_core).count(),
+        canonical_text.matches(&en_core).count(),
         10,
         "en clips lost across commit seams: {}",
         transcript.text
     );
+    assert_eq!(
+        find_core_ends(&tokens, &canonical_tokens(zh_core_src)).len(),
+        10,
+        "zh clip cores lost across commit seams (token stream): {}",
+        transcript.text
+    );
+    let en_core_ends = find_core_ends(&tokens, en_core_tokens);
+    assert_eq!(
+        en_core_ends.len(),
+        10,
+        "en clip cores lost across commit seams (token stream): {}",
+        transcript.text
+    );
+    let mut disputed_closes = 0usize;
+    for (idx, end) in en_core_ends.iter().enumerate() {
+        let closing = tokens
+            .get(*end)
+            .map(String::as_str)
+            .unwrap_or("<end-of-transcript>");
+        assert!(
+            is_disputed_word_token(closing),
+            "en clip #{idx} closing word lost/unexpected ({closing:?}) after core: {}",
+            transcript.text
+        );
+        disputed_closes += usize::from(closing == DISPUTED_BASELINE_WORD);
+    }
     assert!(
-        normalized.starts_with(&normalize_for_compare(ZH_EXPECTED)),
+        canonical_text.starts_with(&canonical_compact(ZH_SCRIPT)),
         "opening phrase lost: {}",
         transcript.text
     );
-    let tail = normalized
+    let tail = canonical_text
         .rsplit_once(&en_core)
         .map(|(_, rest)| rest)
         .expect("closing en clip present");
+    let raw_tail = normalized
+        .rsplit_once(&normalize_for_compare(
+            EN_SCRIPT
+                .strip_suffix(&format!("{DISPUTED_SCRIPT_WORD}."))
+                .expect("suffix"),
+        ))
+        .map(|(_, rest)| rest)
+        .unwrap_or("<no-core>");
     assert!(
         tail.len() >= 4,
         "closing tail truncated after `{en_core}`: {}",
         transcript.text
+    );
+    let full_script = [ZH_SCRIPT, EN_SCRIPT].repeat(10).join(" ");
+    let full_score = score_against_script(&full_script, &transcript.text);
+    let full_match = match_script_with_disputed(&full_script, &transcript.text);
+    println!(
+        "[continuous>120s] seams: closing_word code(disputed)={disputed_closes}/10 gold={}/10 closing_compact_tail={tail:?} raw_tail_len={} | full-script raw_cer/wer={:.4}/{:.4} norm_cer/wer/tok={:.4}/{:.4}/{:.4} disputed_subst={} mismatches={}",
+        10 - disputed_closes,
+        raw_tail.len(),
+        full_score.raw_char_cer,
+        full_score.raw_word_wer,
+        full_score.norm_char_cer,
+        full_score.norm_word_wer,
+        full_score.norm_token_cer,
+        full_match.disputed_substitutions,
+        full_match.mismatch_count,
     );
     assert_eq!(stats.final_calls, 1, "Stop must decode the tail once");
 }
