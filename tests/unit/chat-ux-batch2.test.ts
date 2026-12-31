@@ -39,8 +39,15 @@ describe('composer sizing/tokens and lossless markdown (CSS + Lezer parser)', ()
     expect(block).toContain('min-height: 44px')
     expect(block).toContain('max-height: 260px')
     expect(block).toMatch(/overflow-y:\s*auto/)
-    // Outline/focus override exists (CM6's default dotted focus outline must never show).
-    expect(block).toMatch(/\.cm-editor\.as-composer-editor\.cm-focused\s*\{\s*outline:\s*none/)
+    // EditorView renders `.cm-editor` INSIDE our `.as-composer-editor` wrapper (not on it):
+    // pin wrapper -> child focus-outline overrides (CM6's dotted focus outline must never show).
+    expect(block).toMatch(
+      /\.as-composer-editor\s*>\s*\.cm-editor\.cm-focused[^{]*\{\s*outline:\s*none/
+    )
+    expect(block).not.toMatch(/\.cm-editor\.as-composer-editor/)
+    expect(block).toMatch(
+      /\.as-composer-editor\s+\.cm-editor\s+\.cm-line\.as-md-fence-collapsed[^{]*\{[^}]*visibility:\s*hidden/
+    )
     expect(block).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
   })
 
