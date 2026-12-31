@@ -40,7 +40,9 @@ const CJK_ONSET_STUTTER_WORDS: [(char, char); 30] = [
     ('而', '且'),
 ];
 
-pub(crate) fn postprocess_asr_text(raw: &str) -> String {
+// Public only for the out-of-crate attribution harness (re-exported `#[doc(hidden)]` from `voice`).
+#[doc(hidden)]
+pub fn postprocess_asr_text(raw: &str) -> String {
     drop_punctuation_only(clean_transcript(raw))
 }
 
