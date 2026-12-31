@@ -176,4 +176,15 @@ describe('voice polish settings contract', () => {
       previous = budget
     }
   })
+
+  it('never clamps below the scaled budget across the whole allowed input range', () => {
+    const scaled = (chars: number) =>
+      Math.ceil((chars * 3) / 2) + VOICE_POLISH_LIMITS.MIN_MAX_TOKENS
+    for (let chars = 0; chars <= VOICE_POLISH_LIMITS.MAX_INPUT_CHARS; chars += 100) {
+      expect(voicePolishMaxTokens(chars)).toBe(scaled(chars))
+    }
+    expect(voicePolishMaxTokens(VOICE_POLISH_LIMITS.MAX_INPUT_CHARS)).toBe(
+      scaled(VOICE_POLISH_LIMITS.MAX_INPUT_CHARS)
+    )
+  })
 })

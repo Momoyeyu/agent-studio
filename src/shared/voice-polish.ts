@@ -49,7 +49,7 @@ export const VOICE_POLISH_LIMITS = {
   HARD_TIMEOUT_MS: 5000,
   SSE_IDLE_TIMEOUT_MS: 1500,
   MIN_MAX_TOKENS: 512,
-  MAX_MAX_TOKENS: 4096,
+  MAX_MAX_TOKENS: 8192,
 } as const
 
 export const voicePolishMaxTokens = (charCount: number): number => {
