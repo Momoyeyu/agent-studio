@@ -289,17 +289,17 @@ describe('pinned archive extraction (synthetic .tar.bz2 built at test time)', ()
     async () => {
       const stem = 'fake-model-symlink'
       const archivePath = buildTarBz2(stem, { 'real.bin': 'payload' }, (src) => {
-        symlinkSync('real.bin', join(src, 'link.bin'))
+        symlinkSync('real.bin', join(src, 'alias.bin'))
       })
       const dest = join(makeTempDir(), 'out')
       await expect(
         archiveMod.extractPinnedArchiveMembers({
           archivePath,
           archiveStem: stem,
-          files: [pin('link.bin', 'link.bin', 'payload'), pin('real.bin', 'real.bin', 'payload')],
+          files: [pin('alias.bin', 'alias.bin', 'payload'), pin('real.bin', 'real.bin', 'payload')],
           destDir: dest,
         })
-      ).rejects.toThrow(/link/)
+      ).rejects.toThrow(/\(link\)/)
       expect(existsSync(dest)).toBe(false)
     }
   )
