@@ -443,6 +443,8 @@ describe('LlmSection 测试连接 and pure patch helpers', () => {
 })
 
 describe('LlmSection API-key draft across Base URL edits (#26.1)', () => {
+  const NOTICE = 'data-testid="setting-llm-key-draft-notice"'
+
   it('keeps the typed key draft and warns explicitly when switching away from its endpoint', async () => {
     const onSave = saveMock()
     const props = makeProps({
@@ -451,13 +453,12 @@ describe('LlmSection API-key draft across Base URL edits (#26.1)', () => {
     })
     renderLlm(props)
     change('setting-llm-api-key', 'sk-typed-draft')
-    renderLlm(props)
-    expect(harness.byTestId.has('setting-llm-key-draft-notice')).toBe(false)
+    expect(renderLlm(props)).not.toContain(NOTICE)
 
     change('setting-llm-base-url', 'https://two.example/v1')
     const html = renderLlm(props)
     expect(propsOf('setting-llm-api-key').value).toBe('sk-typed-draft')
-    expect(html).toContain('data-testid="setting-llm-key-draft-notice"')
+    expect(html).toContain(NOTICE)
     expect(html).toContain('role="alert"')
 
     blur('setting-llm-base-url')
@@ -483,33 +484,28 @@ describe('LlmSection API-key draft across Base URL edits (#26.1)', () => {
     change('setting-llm-api-key', 'sk-typed-draft')
     renderLlm(props)
     change('setting-llm-base-url', 'https://one.example/v1/')
-    renderLlm(props)
-    expect(harness.byTestId.has('setting-llm-key-draft-notice')).toBe(false)
+    expect(renderLlm(props)).not.toContain(NOTICE)
 
     change('setting-llm-base-url', 'https://two.example/v1')
-    renderLlm(props)
-    expect(harness.byTestId.has('setting-llm-key-draft-notice')).toBe(true)
+    expect(renderLlm(props)).toContain(NOTICE)
 
     change('setting-llm-base-url', 'https://one.example/v1')
-    renderLlm(props)
-    expect(harness.byTestId.has('setting-llm-key-draft-notice')).toBe(false)
+    expect(renderLlm(props)).not.toContain(NOTICE)
 
     change('setting-llm-base-url', 'https://two.example/v1')
-    renderLlm(props)
-    expect(harness.byTestId.has('setting-llm-key-draft-notice')).toBe(true)
+    expect(renderLlm(props)).toContain(NOTICE)
     click('setting-llm-discard-key-draft')
-    renderLlm(props)
+    expect(renderLlm(props)).not.toContain(NOTICE)
     expect(propsOf('setting-llm-api-key').value).toBe('')
-    expect(harness.byTestId.has('setting-llm-key-draft-notice')).toBe(false)
   })
 
   it('does not warn during first-time setup when typing a key before a URL from an empty endpoint', () => {
-    renderLlm(makeProps())
+    const props = makeProps()
+    renderLlm(props)
     change('setting-llm-api-key', 'sk-first-time')
-    renderLlm(makeProps())
+    renderLlm(props)
     change('setting-llm-base-url', 'https://one.example/v1')
-    renderLlm(makeProps())
+    expect(renderLlm(props)).not.toContain(NOTICE)
     expect(propsOf('setting-llm-api-key').value).toBe('sk-first-time')
-    expect(harness.byTestId.has('setting-llm-key-draft-notice')).toBe(false)
   })
 })
