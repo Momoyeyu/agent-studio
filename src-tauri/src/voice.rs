@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 pub use capture::{AudioCapture, CaptureBuffer, CaptureStream, CpalCapture};
+// Harness-only funnel hook so attribution probes can score text before vs after cleanup.
+#[doc(hidden)]
+pub use cleanup::postprocess_asr_text;
 pub use engine::{SenseVoiceEngine, VoiceEngine};
 pub use session::samples_to_ms;
 pub use types::{
