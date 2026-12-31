@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -34,6 +35,7 @@ interface StageSummary {
   bytes: number
   nodeBundled: boolean
   nodeVersion: string | null
+  voiceStaged: boolean
 }
 
 interface PackageTauriModule {
@@ -92,6 +94,7 @@ interface StageRuntimeModule {
     bundleNode?: boolean
     checkOnly?: boolean
     env?: NodeJS.ProcessEnv
+    voiceFiles?: Array<{ name: string; bytes: number; sha256: string }>
   }) => StageSummary
 }
 
@@ -651,10 +654,62 @@ describe('stage-tauri-runtime staging and self-checks', () => {
       stageMod.stageRuntime({ ...config, checkOnly: true, env })
     expect(check({})).toMatchObject({ voiceStaged: false })
     expect(() => check({ AGENT_STUDIO_REQUIRE_VOICE: '1' })).toThrow(/Staged voice model missing/)
-    const model = '.tauri-staging/runtime/voice/sensevoice/model.int8.onnx'
+    const model = '.tauri-staging/runtime/voice/asr/encoder.int8.onnx'
     writeFile(sandboxRoot, model, 'truncated')
-    expect(() => check({})).toThrow(/Staged voice model corrupt: model\.int8\.onnx/)
+    expect(() => check({})).toThrow(/Staged voice model corrupt: encoder\.int8\.onnx/)
     expect(readFileSync(join(sandboxRoot, model), 'utf8')).toBe('truncated')
+  })
+
+  it('stages tiny pinned contract files into voice/asr, wipes stale legacy dirs, check-only never reads cache', () => {
+    const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+    sandboxRoot = createSandboxRepo().root
+    const files = [
+      { name: 'enc.bin', bytes: 3, sha256: sha('enc') },
+      { name: 'lic.txt', bytes: 3, sha256: sha('lic') },
+    ]
+    writeFile(sandboxRoot, '.voice-model/asr/enc.bin', 'enc')
+    writeFile(sandboxRoot, '.voice-model/asr/lic.txt', 'lic')
+    const legacyDir = join(sandboxRoot, '.tauri-staging/runtime/voice/sensevoice')
+    writeFile(sandboxRoot, '.tauri-staging/runtime/voice/sensevoice/leftover.onnx', 'stale')
+    const config = {
+      repoRoot: sandboxRoot,
+      channel: 'stable' as const,
+      target: HOST_TARGET,
+      bundleNode: false,
+      voiceFiles: files,
+    }
+    expect(stageMod.stageRuntime({ ...config, env: {} }).voiceStaged).toBe(true)
+    const stagedDir = join(sandboxRoot, '.tauri-staging/runtime/voice/asr')
+    expect(readFileSync(join(stagedDir, 'enc.bin'), 'utf8')).toBe('enc')
+    expect(existsSync(legacyDir)).toBe(false)
+    expect(() =>
+      stageMod.stageRuntime({
+        ...config,
+        env: { AGENT_STUDIO_REQUIRE_VOICE: '1' },
+        voiceFiles: [...files, { name: 'missing.bin', bytes: 1, sha256: sha('m') }],
+      })
+    ).toThrow(/Voice model cache corrupt: missing\.bin/)
+    // Corrupting the cache afterwards must not affect check-only (staged copy is verified instead).
+    writeFile(sandboxRoot, '.voice-model/asr/enc.bin', 'bad!')
+    expect(
+      stageMod.stageRuntime({
+        ...config,
+        checkOnly: true,
+        env: { AGENT_STUDIO_REQUIRE_VOICE: '1' },
+      }).voiceStaged
+    ).toBe(true)
+    writeFileSync(join(stagedDir, 'lic.txt'), 'bad')
+    expect(() => stageMod.stageRuntime({ ...config, checkOnly: true, env: {} })).toThrow(
+      /Staged voice model corrupt: lic\.txt/
+    )
+    mkdirSync(legacyDir, { recursive: true })
+    expect(() => stageMod.stageRuntime({ ...config, checkOnly: true, env: {} })).toThrow(
+      /Stale legacy voice staging/
+    )
+    rmSync(legacyDir, { recursive: true, force: true })
+    expect(() =>
+      stageMod.stageRuntime({ ...config, env: { AGENT_STUDIO_REQUIRE_VOICE: '1' } })
+    ).toThrow(/Voice model cache corrupt: enc\.bin/)
   })
 
   it('requires beta icons on beta, rejects Node < 24, and supports --no-node', () => {

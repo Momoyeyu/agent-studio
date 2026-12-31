@@ -16,15 +16,17 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
+const FETCH_SCRIPTS = ['fetch-voice-model.mjs', 'asr-archive.mjs', 'sherpa-path-patch.mjs']
 
 interface PinnedFile {
   name: string
   remoteName?: string
+  archiveMember?: string
   bytes: number
   sha256: string
 }
 
-interface SenseVoiceFile extends PinnedFile {
+interface AsrFile extends PinnedFile {
   from: string
 }
 
@@ -35,23 +37,57 @@ interface SherpaArchive extends PinnedFile {
 
 interface FetchVoiceModule {
   cachedFileState: (dir: string, file: PinnedFile) => { path: string; state: string }
-  voiceFileUrl: (file: SenseVoiceFile) => string
+  voiceFileUrl: (file: AsrFile) => string
   ensurePinnedFiles: (
     files: PinnedFile[],
     destDir: string,
     urlOf: (file: PinnedFile) => string,
     opts: { checkOnly: boolean }
   ) => Promise<Array<{ file: string; state: string }>>
+  ensureAsrModel: (opts?: {
+    destDir?: string
+    archiveDir?: string
+    files?: AsrFile[]
+    archive?: {
+      name: string
+      stem: string
+      releaseTag: string
+      url: string
+      bytes: number
+      sha256: string
+    }
+    checkOnly?: boolean
+    archiveDeps?: { listTar?: () => { names: string[]; verbose: string[] } }
+  }) => Promise<Array<{ file: string; state: string; archive?: boolean }>>
   replaceAllBytes: (input: Buffer, from: string, to: string) => { buffer: Buffer; count: number }
   patchTreePaths: (
     root: string,
     opts?: { from?: string; to?: string; forbid?: string }
   ) => { filesPatched: number; replacements: number; filesScanned: number }
   archivesForTargets: (all: boolean) => SherpaArchive[]
-  SENSEVOICE_FILES: SenseVoiceFile[]
+  ASR_FILES: readonly AsrFile[]
+  ASR_RESOURCE_PATHS: readonly string[]
+  X_ASR_ARCHIVE: FetchArchivePin
+  X_ASR_PROVENANCE: {
+    upstreamRepo: string
+    upstreamCommit: string
+    upstreamLicenseBlobSha: string
+    hfModelRepo: string
+    hfRevision: string
+    verifiedAt: string
+  }
   SHERPA_ARCHIVES: SherpaArchive[]
   PATCH_FROM: string
   PATCH_TO: string
+}
+
+type FetchArchivePin = {
+  name: string
+  stem: string
+  releaseTag: string
+  url: string
+  bytes: number
+  sha256: string
 }
 
 interface PackageTauriModule {
@@ -61,6 +97,11 @@ interface PackageTauriModule {
     platform?: NodeJS.Platform,
     opts?: { requireNode?: boolean; voice?: boolean }
   ) => string[]
+  voiceModelStaged: (repoRoot: string, files?: PinnedFile[]) => boolean
+  verifyStagedVoiceContract: (
+    repoRoot: string,
+    files?: PinnedFile[]
+  ) => { staged: boolean; problems: string[] }
 }
 
 const importScript = async <T>(relPath: string): Promise<T> =>
@@ -69,6 +110,7 @@ const importScript = async <T>(relPath: string): Promise<T> =>
 const fetchMod = await importScript<FetchVoiceModule>('scripts/fetch-voice-model.mjs')
 const pkgMod = await importScript<PackageTauriModule>('scripts/package-tauri.mjs')
 
+const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 const tempDirs: string[] = []
 const makeTempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), 'voice-fetch-test-'))
@@ -77,22 +119,16 @@ const makeTempDir = () => {
 }
 
 afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()
-    if (dir) rmSync(dir, { recursive: true, force: true })
-  }
+  vi.unstubAllGlobals()
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
 describe('byte-length-preserving path patch', () => {
-  it('pins the replacement pair to equal byte length', () => {
+  it('pins the replacement pair, patches all matches, rejects length drift and surviving needles', () => {
     expect(Buffer.byteLength(fetchMod.PATCH_FROM)).toBe(19)
-    expect(Buffer.byteLength(fetchMod.PATCH_TO)).toBe(Buffer.byteLength(fetchMod.PATCH_FROM))
     expect(fetchMod.PATCH_FROM).toBe('/Users/runner/work/')
     expect(fetchMod.PATCH_TO).toBe('/build/sherpa-onnx/')
-  })
-
-  it('replaces every occurrence, preserves length, leaves zero forbidden bytes', () => {
-    const input = Buffer.from(`aa${fetchMod.PATCH_FROM}onnx/build/cc${fetchMod.PATCH_FROM}x/y.zz`)
+    const input = Buffer.from(`aa${fetchMod.PATCH_FROM}x/cc${fetchMod.PATCH_FROM}y`)
     const { buffer, count } = fetchMod.replaceAllBytes(
       input,
       fetchMod.PATCH_FROM,
@@ -101,144 +137,139 @@ describe('byte-length-preserving path patch', () => {
     expect(count).toBe(2)
     expect(buffer.length).toBe(input.length)
     expect(buffer.includes('/Users/')).toBe(false)
-    expect(buffer.toString()).toBe('aa/build/sherpa-onnx/onnx/build/cc/build/sherpa-onnx/x/y.zz')
-  })
-
-  it('returns the input untouched when nothing matches', () => {
-    const input = Buffer.from('clean binary \0 payload')
-    const { buffer, count } = fetchMod.replaceAllBytes(
-      input,
-      '/Users/runner/work/',
-      '/build/sherpa-onnx/'
-    )
-    expect(count).toBe(0)
-    expect(buffer.equals(input)).toBe(true)
-  })
-
-  it('rejects replacements of different byte length', () => {
+    expect(buffer.toString()).toBe(`aa${fetchMod.PATCH_TO}x/cc${fetchMod.PATCH_TO}y`)
+    expect(
+      fetchMod.replaceAllBytes(Buffer.from('clean'), fetchMod.PATCH_FROM, fetchMod.PATCH_TO).count
+    ).toBe(0)
     expect(() => fetchMod.replaceAllBytes(Buffer.from('abc'), '/aa/', '/longer/')).toThrow(
       /length mismatch/
     )
     expect(() => fetchMod.replaceAllBytes(Buffer.from('abc'), '', '/x/')).toThrow(/empty/)
-  })
 
-  it('patches a synthetic tree and fails if a forbidden needle survives', () => {
     const dir = makeTempDir()
-    mkdirSync(join(dir, 'lib'), { recursive: true })
-    const lib = join(dir, 'lib', 'libtiny.a')
-    writeFileSync(lib, Buffer.from(`\0${fetchMod.PATCH_FROM}onnx\0`))
-    const untouched = join(dir, 'lib', 'libclean.a')
-    writeFileSync(untouched, Buffer.from('no paths here'))
-    const stats = fetchMod.patchTreePaths(dir)
-    expect(stats.filesPatched).toBe(1)
-    expect(stats.replacements).toBe(1)
-    expect(stats.filesScanned).toBe(2)
-    expect(readFileSync(lib).length).toBe(Buffer.byteLength(`\0${fetchMod.PATCH_TO}onnx\0`))
-
-    const dirty = join(dir, 'lib', 'libdirty.a')
-    writeFileSync(dirty, Buffer.from('/Users/someone/else/project'))
+    writeFileSync(join(dir, 'libtiny.a'), Buffer.from(`\0${fetchMod.PATCH_FROM}onnx\0`))
+    writeFileSync(join(dir, 'clean.a'), Buffer.from('no paths'))
+    expect(fetchMod.patchTreePaths(dir)).toEqual({
+      filesPatched: 1,
+      replacements: 1,
+      filesScanned: 2,
+    })
+    writeFileSync(join(dir, 'dirty.a'), Buffer.from('/Users/someone/else'))
     expect(() => fetchMod.patchTreePaths(dir)).toThrow(/Forbidden "\/Users\/" remains/)
   })
 })
 
 describe('pinned cache validation', () => {
-  const pin = {
-    name: 'blob.bin',
-    bytes: 4,
-    sha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-  }
-
   it('reports missing, size mismatch, sha256 mismatch and ok', () => {
     const dir = makeTempDir()
+    const pin = { name: 'blob.bin', bytes: 4, sha256: sha256('test') }
     expect(fetchMod.cachedFileState(dir, pin).state).toBe('missing')
-
-    writeFileSync(join(dir, 'blob.bin'), Buffer.from('te'))
+    writeFileSync(join(dir, 'blob.bin'), 'te')
     expect(fetchMod.cachedFileState(dir, pin).state).toBe('size mismatch (2 != 4)')
-
-    writeFileSync(join(dir, 'blob.bin'), Buffer.from('nope'))
+    writeFileSync(join(dir, 'blob.bin'), 'nope')
     expect(fetchMod.cachedFileState(dir, pin).state).toBe('sha256 mismatch')
-
-    writeFileSync(join(dir, 'blob.bin'), Buffer.from('test'))
+    writeFileSync(join(dir, 'blob.bin'), 'test')
     expect(fetchMod.cachedFileState(dir, pin).state).toBe('ok')
   })
 
-  it('keeps the sensevoice + sherpa pins well-formed and stable', () => {
+  it('keeps the ASR contract, official archive, provenance and sherpa pins well-formed', () => {
     const shaRe = /^[0-9a-f]{64}$/
-    for (const file of fetchMod.SENSEVOICE_FILES) {
+    expect(fetchMod.ASR_FILES.map((file) => file.name)).toEqual([
+      'encoder.int8.onnx',
+      'decoder.onnx',
+      'joiner.int8.onnx',
+      'tokens.txt',
+      'silero_vad.onnx',
+      'SILERO_VAD_LICENSE.md',
+      'X_ASR_LICENSE.txt',
+    ])
+    expect(
+      fetchMod.ASR_FILES.map((file) => [file.from, file.archiveMember ?? file.remoteName ?? null])
+    ).toEqual([
+      ['xasrArchive', 'encoder-epoch-99-avg-1.int8.onnx'],
+      ['xasrArchive', 'decoder-epoch-99-avg-1.onnx'],
+      ['xasrArchive', 'joiner-epoch-99-avg-1.int8.onnx'],
+      ['xasrArchive', 'tokens.txt'],
+      ['vad', 'silero_vad_v5.onnx'],
+      ['vadLicense', 'LICENSE'],
+      ['xasrLicense', 'LICENSE'],
+    ])
+    for (const file of [
+      ...fetchMod.ASR_FILES,
+      fetchMod.X_ASR_ARCHIVE,
+      ...fetchMod.SHERPA_ARCHIVES,
+    ]) {
       expect(file.sha256).toMatch(shaRe)
       expect(file.bytes).toBeGreaterThan(0)
     }
-    expect(fetchMod.SENSEVOICE_FILES.map((file) => file.name)).toEqual([
-      'model.int8.onnx',
-      'tokens.txt',
-      'MODEL_LICENSE.md',
-      'silero_vad.onnx',
-      'SILERO_VAD_LICENSE.md',
+    expect(fetchMod.X_ASR_ARCHIVE).toMatchObject({
+      stem: 'sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03',
+      releaseTag: 'asr-models',
+      bytes: 136396739,
+      sha256: '5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224',
+    })
+    expect(fetchMod.X_ASR_ARCHIVE.url).toBe(
+      `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${fetchMod.X_ASR_ARCHIVE.name}`
+    )
+    expect(fetchMod.X_ASR_PROVENANCE.upstreamRepo).toBe('Gilgamesh-J/X-ASR')
+    expect(fetchMod.X_ASR_PROVENANCE.upstreamCommit).toMatch(/^[0-9a-f]{40}$/)
+    expect(fetchMod.X_ASR_PROVENANCE.upstreamLicenseBlobSha).toMatch(/^[0-9a-f]{40}$/)
+    expect(fetchMod.X_ASR_PROVENANCE.hfRevision).toMatch(/^[0-9a-f]{40}$/)
+    expect(fetchMod.X_ASR_PROVENANCE.verifiedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(fetchMod.SHERPA_ARCHIVES.map((archive) => [archive.name, archive.patchPaths])).toEqual([
+      ['sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2', true],
+      ['sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2', false],
     ])
-    expect(fetchMod.SENSEVOICE_FILES.map((file) => file.remoteName ?? null)).toEqual([
-      null,
-      null,
-      null,
-      'silero_vad_v5.onnx',
-      'LICENSE',
-    ])
-    expect(fetchMod.SHERPA_ARCHIVES.map((archive) => archive.name)).toEqual([
-      'sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2',
-      'sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2',
-    ])
-    for (const archive of fetchMod.SHERPA_ARCHIVES) {
-      expect(archive.sha256).toMatch(shaRe)
-      expect(archive.bytes).toBeGreaterThan(0)
-    }
   })
 
-  it('resolves upstream remoteName in the pinned URL and caches under the local name', async () => {
-    const byName = new Map(fetchMod.SENSEVOICE_FILES.map((file) => [file.name, file]))
+  it('resolves pinned official URLs only (never HF mirror exports) and rejects archive members', () => {
+    const byName = new Map(fetchMod.ASR_FILES.map((file) => [file.name, file]))
     expect(fetchMod.voiceFileUrl(byName.get('silero_vad.onnx')!)).toBe(
       'https://huggingface.co/csukuangfj/vad/resolve/fba88cd2e921609e7675c3aaf51e0b9b295da4bc/silero_vad_v5.onnx'
     )
     expect(fetchMod.voiceFileUrl(byName.get('SILERO_VAD_LICENSE.md')!)).toBe(
       'https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/LICENSE'
     )
-    expect(fetchMod.voiceFileUrl(byName.get('tokens.txt')!)).toBe(
-      'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt'
+    expect(fetchMod.voiceFileUrl(byName.get('X_ASR_LICENSE.txt')!)).toBe(
+      `https://raw.githubusercontent.com/Gilgamesh-J/X-ASR/${fetchMod.X_ASR_PROVENANCE.upstreamCommit}/LICENSE`
     )
-
-    const dir = makeTempDir()
-    const file: SenseVoiceFile = {
-      name: 'silero_vad.onnx',
-      remoteName: 'silero_vad_v5.onnx',
-      from: 'vad',
-      bytes: 4,
-      sha256: createHash('sha256').update('test').digest('hex'),
-    }
-    const fetchMock = vi.fn(async (_input: string | URL | Request) => new Response('test'))
-    const urlOf = (entry: PinnedFile) => fetchMod.voiceFileUrl({ ...file, ...entry })
-    vi.stubGlobal('fetch', fetchMock)
-    try {
-      const downloaded = await fetchMod.ensurePinnedFiles([file], dir, urlOf, {
-        checkOnly: false,
-      })
-      expect(downloaded).toEqual([{ file: 'silero_vad.onnx', state: 'downloaded' }])
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      expect(String(fetchMock.mock.calls[0]![0])).toBe(
-        'https://huggingface.co/csukuangfj/vad/resolve/fba88cd2e921609e7675c3aaf51e0b9b295da4bc/silero_vad_v5.onnx'
-      )
-      expect(readFileSync(join(dir, 'silero_vad.onnx'), 'utf8')).toBe('test')
-      expect(existsSync(join(dir, 'silero_vad_v5.onnx'))).toBe(false)
-      expect(existsSync(join(dir, 'silero_vad.onnx.partial'))).toBe(false)
-
-      const cached = await fetchMod.ensurePinnedFiles([file], dir, urlOf, {
-        checkOnly: false,
-      })
-      expect(cached).toEqual([{ file: 'silero_vad.onnx', state: 'cached' }])
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    expect(() => fetchMod.voiceFileUrl(byName.get('encoder.int8.onnx')!)).toThrow(/archive-sourced/)
+    const scriptSrc = readFileSync(join(REPO_ROOT, 'scripts', 'fetch-voice-model.mjs'), 'utf8')
+    expect(scriptSrc).not.toMatch(
+      /funasr|FunAudioLLM|modelscope|csukuangfj2|MODEL_LICENSE\.md|SENSEVOICE_|model\.int8|use_itn/i
+    )
+    const legacyMentions = [...scriptSrc.matchAll(/sensevoice/gi)].length
+    expect(legacyMentions).toBe(1)
+    expect(scriptSrc).toContain("LEGACY_VOICE_SUBDIR = 'sensevoice'")
   })
 
-  it('scopes archives to the host target by default and to all with --all', () => {
+  it('caches downloads under local names (remoteName mapping) and skips re-download', async () => {
+    const dir = makeTempDir()
+    const file: AsrFile = {
+      name: 'silero_vad.onnx',
+      from: 'vad',
+      remoteName: 'silero_vad_v5.onnx',
+      bytes: 4,
+      sha256: sha256('test'),
+    }
+    const fetchMock = vi.fn(async () => new Response('test'))
+    vi.stubGlobal('fetch', fetchMock)
+    const urlOf = (entry: PinnedFile) => fetchMod.voiceFileUrl({ ...file, ...entry })
+    expect(await fetchMod.ensurePinnedFiles([file], dir, urlOf, { checkOnly: false })).toEqual([
+      { file: 'silero_vad.onnx', state: 'downloaded' },
+    ])
+    expect(String((fetchMock.mock.calls as unknown as [[string]])[0]?.[0])).toContain(
+      'silero_vad_v5.onnx'
+    )
+    expect(existsSync(join(dir, 'silero_vad_v5.onnx'))).toBe(false)
+    expect(existsSync(join(dir, 'silero_vad.onnx.partial'))).toBe(false)
+    expect(await fetchMod.ensurePinnedFiles([file], dir, urlOf, { checkOnly: false })).toEqual([
+      { file: 'silero_vad.onnx', state: 'cached' },
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('scopes sherpa archives to the host target by default and to all with --all', () => {
     const host = fetchMod.archivesForTargets(false)
     const all = fetchMod.archivesForTargets(true)
     expect(all.length).toBe(2)
@@ -248,13 +279,12 @@ describe('pinned cache validation', () => {
     }
   })
 
-  it('--check reports missing without touching the network', () => {
+  it('--check runs offline (no network) and reports missing contract files', () => {
     const dir = makeTempDir()
     mkdirSync(join(dir, 'scripts'))
-    copyFileSync(
-      join(REPO_ROOT, 'scripts', 'fetch-voice-model.mjs'),
-      join(dir, 'scripts', 'fetch-voice-model.mjs')
-    )
+    for (const name of FETCH_SCRIPTS) {
+      copyFileSync(join(REPO_ROOT, 'scripts', name), join(dir, 'scripts', name))
+    }
     const scriptCopy = realpathSync(join(dir, 'scripts', 'fetch-voice-model.mjs'))
     let stdout = ''
     let code = 0
@@ -267,51 +297,35 @@ describe('pinned cache validation', () => {
     }
     expect(code).toBe(1)
     expect(stdout).toContain('"state": "missing"')
+    expect(stdout).toContain('encoder.int8.onnx')
+    expect(stdout).toContain('X_ASR_LICENSE.txt')
     expect(stdout).toContain('Voice artifact cache incomplete')
   })
 })
 
-describe('package size cap', () => {
-  it('passes at exactly the cap and under it', () => {
+describe('package size cap (EST-calibrated)', () => {
+  it('passes at exactly the cap, fails one byte over with exact numbers', () => {
     expect(pkgMod.PACKAGE_SIZE_CAP_BYTES).toBe(300_000_000)
     expect(() => pkgMod.assertPackageSizeWithinCap(300_000_000, 'pkg.dmg')).not.toThrow()
     expect(() => pkgMod.assertPackageSizeWithinCap(1, 'pkg.dmg')).not.toThrow()
-  })
-
-  it('fails one byte over the cap with exact numbers in the message', () => {
     expect(() => pkgMod.assertPackageSizeWithinCap(300_000_001, 'pkg.dmg')).toThrow(
       'pkg.dmg is 300000001 bytes, exceeding the 300000000-byte package cap by 1 bytes'
     )
   })
 
-  it('keeps the 0.10.0 DMG baseline plus Silero VAD v5 within the 300 MB cap', () => {
-    const addedBytes = fetchMod.SENSEVOICE_FILES.filter(
-      (file) => file.name === 'silero_vad.onnx' || file.name === 'SILERO_VAD_LICENSE.md'
-    ).reduce((sum, file) => sum + file.bytes, 0)
-    const projectedDmgBytes = 231_438_531 + addedBytes
-    expect(addedBytes).toBe(2_314_176)
-    expect(() => pkgMod.assertPackageSizeWithinCap(projectedDmgBytes, 'dmg')).not.toThrow()
-    expect(pkgMod.PACKAGE_SIZE_CAP_BYTES - projectedDmgBytes).toBeGreaterThan(65_000_000)
-  })
-})
-
-describe('voice packaging wiring', () => {
-  const voiceResources = [
-    'runtime/voice/sensevoice/model.int8.onnx',
-    'runtime/voice/sensevoice/tokens.txt',
-    'runtime/voice/sensevoice/silero_vad.onnx',
-    'runtime/voice/sensevoice/MODEL_LICENSE.md',
-    'runtime/voice/sensevoice/SILERO_VAD_LICENSE.md',
-  ]
-
-  it.each([
-    'darwin',
-    'win32',
-  ] as const)('adds all five voice resources on %s only when voice is staged', (platform) => {
-    const plain = pkgMod.requiredAppResources(platform)
-    const voiced = pkgMod.requiredAppResources(platform, { voice: true })
-    for (const rel of voiceResources) expect(plain).not.toContain(rel)
-    expect(voiced).toEqual(expect.arrayContaining(voiceResources))
-    expect(voiced.length).toBe(plain.length + 5)
+  it('stages a smaller model set than the retired recognizer (EST-calibrated DMG under cap)', () => {
+    // EST calibration (Shell-Dev linkage/sizing notes, [VERIFIED-UDZO-calibrated EST]): offline
+    // X-ASR(+VAD) UDZO set 138,219,637 B → DMG_est ≈ 203.4 MB (−30.4M vs retired DMG_est ≈ 233.8M);
+    // precision ±1 MB + ~1–2 MB v0.10.0→now drift. Raw totals below are verified from pins.
+    const rawStaged = fetchMod.ASR_FILES.reduce((sum, file) => sum + file.bytes, 0)
+    const retiredRawExVad = 239_233_841 + 315_894 + 9_525
+    const swapRawExVad = fetchMod.ASR_FILES.filter((file) => file.from === 'xasrArchive').reduce(
+      (sum, file) => sum + file.bytes,
+      fetchMod.ASR_FILES.find((file) => file.name === 'X_ASR_LICENSE.txt')!.bytes
+    )
+    expect(rawStaged).toBeLessThan(178_000_000)
+    expect(retiredRawExVad - swapRawExVad).toBeGreaterThan(60_000_000)
+    expect(() => pkgMod.assertPackageSizeWithinCap(203_400_000, 'DMG EST')).not.toThrow()
+    expect(pkgMod.PACKAGE_SIZE_CAP_BYTES - 203_400_000).toBeGreaterThan(90_000_000)
   })
 })

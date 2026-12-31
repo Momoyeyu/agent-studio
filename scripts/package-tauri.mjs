@@ -20,6 +20,13 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildInstallerApp, planDmgLayout } from './build-mac-installer.mjs'
+import {
+  ASR_FILES,
+  ASR_RESOURCE_PATHS,
+  ASR_SUBDIR,
+  cachedFileState,
+  LEGACY_VOICE_SUBDIR,
+} from './fetch-voice-model.mjs'
 import { buildDsStore } from './mac-installer/dsstore.mjs'
 import { renderDmgBackgroundTiff } from './mac-installer/generate-assets.mjs'
 import { verifyWindowsReleaseBinaries } from './verify-windows-pe.mjs'
@@ -79,16 +86,24 @@ export const requiredAppResources = (
   ...(requireNode
     ? [`runtime/node/bin/${platform === 'win32' ? 'node.exe' : 'node'}`, 'runtime/node/LICENSE']
     : []),
-  ...(voice
-    ? [
-        'runtime/voice/sensevoice/model.int8.onnx',
-        'runtime/voice/sensevoice/tokens.txt',
-        'runtime/voice/sensevoice/silero_vad.onnx',
-        'runtime/voice/sensevoice/MODEL_LICENSE.md',
-        'runtime/voice/sensevoice/SILERO_VAD_LICENSE.md',
-      ]
-    : []),
+  ...(voice ? [...ASR_RESOURCE_PATHS] : []),
 ]
+
+const voicePlanSummary = (repoRoot = REPO_ROOT) => {
+  let status
+  try {
+    status = verifyStagedVoiceContract(repoRoot)
+  } catch (err) {
+    status = { staged: true, problems: [err instanceof Error ? err.message : String(err)] }
+  }
+  return {
+    dir: `runtime/voice/${ASR_SUBDIR}`,
+    resources: ASR_RESOURCE_PATHS.length,
+    staged: status.staged,
+    verified: status.staged && status.problems.length === 0,
+    problems: status.problems,
+  }
+}
 
 export const PACKAGE_SIZE_CAP_BYTES = 300_000_000
 
@@ -100,8 +115,47 @@ export const assertPackageSizeWithinCap = (bytes, label, cap = PACKAGE_SIZE_CAP_
   }
 }
 
-export const voiceModelStaged = (repoRoot = REPO_ROOT) =>
-  existsSync(join(repoRoot, '.tauri-staging', 'runtime', 'voice', 'sensevoice', 'model.int8.onnx'))
+// Any staged voice presence triggers loud contract verification below (never silently drops voice).
+export const voiceModelStaged = (repoRoot = REPO_ROOT, files = ASR_FILES) => {
+  const voiceDir = join(repoRoot, '.tauri-staging', 'runtime', 'voice')
+  return (
+    existsSync(join(voiceDir, ASR_SUBDIR)) ||
+    existsSync(join(voiceDir, LEGACY_VOICE_SUBDIR)) ||
+    files.some((file) => existsSync(join(voiceDir, ASR_SUBDIR, file.name)))
+  )
+}
+
+export const voiceContractProblems = (dir, files = ASR_FILES) => {
+  const problems = []
+  for (const file of files) {
+    const { state } = cachedFileState(dir, file)
+    if (state !== 'ok') problems.push(`${file.name} (${state})`)
+  }
+  return problems
+}
+
+export const verifyStagedVoiceContract = (repoRoot = REPO_ROOT, files = ASR_FILES) => {
+  const runtimeVoice = join(repoRoot, '.tauri-staging', 'runtime', 'voice')
+  if (existsSync(join(runtimeVoice, LEGACY_VOICE_SUBDIR))) {
+    throw new Error(
+      `Stale legacy staged voice directory (runtime/voice/${LEGACY_VOICE_SUBDIR}); re-run node scripts/stage-tauri-runtime.mjs`
+    )
+  }
+  const asrDir = join(runtimeVoice, ASR_SUBDIR)
+  if (!existsSync(asrDir)) return { staged: false, problems: [] }
+  const problems = voiceContractProblems(asrDir, files)
+  return { staged: true, problems }
+}
+
+const assertStagedVoiceReady = (repoRoot = REPO_ROOT) => {
+  const { staged, problems } = verifyStagedVoiceContract(repoRoot)
+  if (problems.length > 0) {
+    throw new Error(
+      `Staged voice contract failed verification: ${problems.join(', ')}. Run node scripts/fetch-voice-model.mjs and node scripts/stage-tauri-runtime.mjs.`
+    )
+  }
+  return staged
+}
 
 export const FORBIDDEN_BINARY_NEEDLES = [
   '/Users/',
@@ -365,6 +419,13 @@ const verifyAppBundle = ({ appPath, channel, version, requireNode = true, voice 
   for (const asar of listFilesMatching(appPath, (name) => name.endsWith('.asar'))) {
     violations.push(`unexpected asar archive: ${relative(appPath, asar)}`)
   }
+  if (voice) {
+    for (const problem of voiceContractProblems(
+      join(resourcesDir, 'runtime', 'voice', ASR_SUBDIR)
+    )) {
+      violations.push(`packaged voice resource invalid: ${problem}`)
+    }
+  }
   if (violations.length > 0) {
     throw new Error(`Bundle verification failed:\n  - ${violations.join('\n  - ')}`)
   }
@@ -498,6 +559,7 @@ const packageWindows = (options, version, outDir, crtPolicy) => {
     const root = item.startsWith('runtime/') ? staging : REPO_ROOT
     if (!existsSync(join(root, item))) throw new Error(`Missing Windows resource: ${item}`)
   }
+  assertStagedVoiceReady(REPO_ROOT)
   verifyWindowsReleaseBinaries({
     releaseDir: release,
     stagingRuntimeDir: join(staging, 'runtime'),
@@ -558,6 +620,7 @@ const main = () => {
       shortSha,
       outDir,
       tauriArgs,
+      voice: voicePlanSummary(REPO_ROOT),
       ...(crtPolicy.enabled ? { windowsCrt: { target: crtPolicy.target, static: true } } : {}),
       env: {
         AGENT_STUDIO_CHANNEL: env.AGENT_STUDIO_CHANNEL,
@@ -567,6 +630,7 @@ const main = () => {
     console.log(JSON.stringify(plan, null, 2))
     return
   }
+  assertStagedVoiceReady(REPO_ROOT)
   const cli = createRequire(import.meta.url).resolve('@tauri-apps/cli/tauri.js')
   const result = spawnSync(process.execPath, [cli, ...tauriArgs.slice(1)], {
     cwd: REPO_ROOT,
