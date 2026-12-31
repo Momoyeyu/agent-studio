@@ -39,6 +39,7 @@ export interface LlmSectionViewModel {
   isKeyShown: boolean
   isSaving: boolean
   isTesting: boolean
+  isAutosaveSavedVisible: boolean
   saveError: string | null
   testFeedback: LlmTestFeedback | null
   baseUrlBindings: CommitInputBindings
@@ -160,7 +161,41 @@ const useLlmSaveRunner = (loaded: boolean, onSave: LlmStateCallbacks['onSave']) 
   return { isSaving, saveError, setSaveError, runSave, mountedRef }
 }
 
-const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave, defer: boolean) => {
+export const AUTOSAVE_SAVED_CUE_MS = 2000
+
+const useAutosaveSavedCue = () => {
+  const [isVisible, setVisible] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clear = () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+    timerRef.current = null
+    setVisible(false)
+  }
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current)
+    },
+    []
+  )
+  const show = () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+    setVisible(true)
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      setVisible(false)
+    }, AUTOSAVE_SAVED_CUE_MS)
+  }
+  return { isVisible, show, clear }
+}
+
+type AutosaveSavedCue = ReturnType<typeof useAutosaveSavedCue>
+
+const useLlmFieldCommits = (
+  drafts: DraftSync,
+  runSave: RunSave,
+  defer: boolean,
+  savedCue: AutosaveSavedCue
+) => {
   const ime = useImeCompositionGuard()
 
   const commitBaseUrl = async (): Promise<void> => {
@@ -172,6 +207,7 @@ const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave, defer: boolean)
     drafts.baseBaselineRef.current = next
     const ok = await runSave({ base_url: next })
     if (!ok && drafts.baseBaselineRef.current === next) drafts.baseBaselineRef.current = prev
+    if (ok) savedCue.show()
   }
 
   const commitModel = async (): Promise<void> => {
@@ -182,6 +218,7 @@ const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave, defer: boolean)
     drafts.modelBaselineRef.current = next
     const ok = await runSave({ model: next })
     if (!ok && drafts.modelBaselineRef.current === next) drafts.modelBaselineRef.current = prev
+    if (ok) savedCue.show()
   }
 
   const commitApiKey = async (): Promise<void> => {
@@ -189,7 +226,9 @@ const useLlmFieldCommits = (drafts: DraftSync, runSave: RunSave, defer: boolean)
     const next = drafts.apiKeyDraft.trim()
     if (!next) return
     const ok = await runSave({ api_key: next })
-    if (ok) drafts.setApiKeyDraft('')
+    if (!ok) return
+    drafts.setApiKeyDraft('')
+    savedCue.show()
   }
 
   return {
@@ -238,10 +277,12 @@ export const useLlmSectionState = (
     config.has_api_key &&
     baseUrlDraft.trim() !== config.base_url &&
     !sameLlmEndpoint(baseUrlDraft, config.base_url)
+  const savedCue = useAutosaveSavedCue()
   const commits = useLlmFieldCommits(
     drafts,
     saver.runSave,
-    endpointChanged || classifyLlmEndpoint(baseUrlDraft) === 'invalid'
+    endpointChanged || classifyLlmEndpoint(baseUrlDraft) === 'invalid',
+    savedCue
   )
   const tester = useLlmTestRunner(loaded, onTest)
   const [isKeyShown, setKeyShown] = useState(false)
@@ -261,6 +302,7 @@ export const useLlmSectionState = (
   const handleSaveClick = async (): Promise<void> => {
     if (endpointChanged && !apiKeyDraft.trim()) return
     if (saver.isSaving || classifyLlmEndpoint(baseUrlDraft) === 'invalid') return
+    savedCue.clear()
     const patch = buildLlmSavePatch({
       baseUrl: baseUrlDraft,
       model: modelDraft,
@@ -296,20 +338,24 @@ export const useLlmSectionState = (
     isKeyShown,
     isSaving: saver.isSaving,
     isTesting: tester.isTesting,
+    isAutosaveSavedVisible: savedCue.isVisible,
     saveError: saver.saveError,
     testFeedback: tester.testFeedback,
     ...commits,
     handleBaseUrlChange: (value) => {
+      savedCue.clear()
       drafts.setBaseUrlDraft(value)
       tester.invalidateTest()
       saver.setSaveError(null)
     },
     handleModelChange: (value) => {
+      savedCue.clear()
       drafts.setModelDraft(value)
       tester.invalidateTest()
       saver.setSaveError(null)
     },
     handleApiKeyChange: (value) => {
+      savedCue.clear()
       const hadDraft = apiKeyDraft.trim() !== ''
       if (hadDraft !== (value.trim() !== '')) keyDraftOriginRef.current = baseUrlDraft
       drafts.setApiKeyDraft(value)
@@ -317,6 +363,7 @@ export const useLlmSectionState = (
       saver.setSaveError(null)
     },
     handleDiscardKeyDraft: () => {
+      savedCue.clear()
       discardKeyDraft()
       tester.invalidateTest()
       saver.setSaveError(null)

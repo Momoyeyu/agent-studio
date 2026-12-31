@@ -563,3 +563,64 @@ describe('LlmSection clear-key confirmation (#26.2)', () => {
     expect(onSave).not.toHaveBeenCalled()
   })
 })
+
+describe('LlmSection auto-save feedback cue (#26.3)', () => {
+  const CUE = 'data-testid="setting-llm-autosaved"'
+
+  it('shows a transient icon-led saved cue after blur/Enter auto-saves only, and clears on edit/expiry', async () => {
+    vi.useFakeTimers()
+    try {
+      const onSave = saveMock()
+      const props = makeProps({
+        config: cfg('http://127.0.0.1:11434/v1', 'old-m'),
+        onSave,
+      })
+      expect(renderLlm(props)).not.toContain(CUE)
+
+      change('setting-llm-model', 'new-m')
+      renderLlm(props)
+      blur('setting-llm-model')
+      await settle()
+      expect(onSave).toHaveBeenCalledWith({ model: 'new-m' })
+      const html = renderLlm(props)
+      expect(html).toContain(CUE)
+      expect(html).toContain('role="status"')
+      expect(html).toContain('lucide-check')
+
+      vi.advanceTimersByTime(1999)
+      expect(renderLlm(props)).toContain(CUE)
+      vi.advanceTimersByTime(1)
+      expect(renderLlm(props)).not.toContain(CUE)
+
+      change('setting-llm-model', 'next-m')
+      renderLlm(props)
+      enter('setting-llm-model')
+      await settle()
+      expect(renderLlm(props)).toContain(CUE)
+      change('setting-llm-model', 'edited-m')
+      expect(renderLlm(props)).not.toContain(CUE)
+
+      renderLlm(props)
+      click('setting-llm-save')
+      await settle()
+      expect(renderLlm(props)).not.toContain(CUE)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not show a saved cue when an auto-save fails', async () => {
+    const onSave = vi
+      .fn<(patch: LlmConfigPatch) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('保存失败：测试'))
+    const props = makeProps({ config: cfg('http://127.0.0.1:11434/v1', 'old-m'), onSave })
+    renderLlm(props)
+    change('setting-llm-model', 'bad-m')
+    renderLlm(props)
+    blur('setting-llm-model')
+    await settle()
+    const html = renderLlm(props)
+    expect(html).not.toContain('data-testid="setting-llm-autosaved"')
+    expect(html).toContain('保存失败：测试')
+  })
+})

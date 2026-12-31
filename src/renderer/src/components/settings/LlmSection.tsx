@@ -1,4 +1,4 @@
-import { Cloud, Eye, EyeOff, Laptop, TriangleAlert } from 'lucide-react'
+import { Check, Cloud, Eye, EyeOff, Laptop, TriangleAlert } from 'lucide-react'
 import type { JSX, ReactNode } from 'react'
 import { useState } from 'react'
 import { Badge, Button, ConfirmDialog, cn, IconButton, Input } from '@/ui'
@@ -236,6 +236,7 @@ const ActionRow = ({
   isSaveDisabled,
   isSaving,
   isTesting,
+  isAutosaveSavedVisible,
   saveError,
   testFeedback,
   onTest,
@@ -245,12 +246,13 @@ const ActionRow = ({
   isSaveDisabled: boolean
   isSaving: boolean
   isTesting: boolean
+  isAutosaveSavedVisible: boolean
   saveError: string | null
   testFeedback: LlmTestFeedback | null
   onTest: () => void
   onSave: () => void
 }) => {
-  const hasFeedback = Boolean(testFeedback || saveError)
+  const hasFeedback = Boolean(testFeedback || saveError || isAutosaveSavedVisible)
   return (
     <SettingRow
       title="连接与保存"
@@ -282,6 +284,17 @@ const ActionRow = ({
     >
       {hasFeedback ? (
         <div className="mt-3 space-y-1.5">
+          {isAutosaveSavedVisible && (
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="setting-llm-autosaved"
+              className="inline-flex items-center gap-1.5 text-[12.5px] text-success"
+            >
+              <Check size={14} strokeWidth={2} aria-hidden="true" />
+              已保存
+            </p>
+          )}
           {testFeedback && (
             <p
               role="status"
@@ -351,6 +364,7 @@ export const LlmSection: (props: LlmSectionProps) => JSX.Element = ({
           }
           isSaving={view.isSaving}
           isTesting={view.isTesting}
+          isAutosaveSavedVisible={view.isAutosaveSavedVisible}
           saveError={view.saveError}
           testFeedback={view.testFeedback}
           onTest={() => void view.handleTestClick()}
