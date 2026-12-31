@@ -6,7 +6,12 @@ import type {
   NativeCommandInfo,
   NativeLaunchControl,
 } from '../shared/types.ts'
-import { discoveredModels, readTrustedHelp } from './native-discovery.ts'
+import {
+  describeDiscoveryFailure,
+  discoveredModels,
+  readTrustedDiscoveryDiagnostics,
+  readTrustedHelp,
+} from './native-discovery.ts'
 import { knownEffortLevels, nativeCapabilitiesFor } from './native-launch.ts'
 import { type ObservedCommand, observeNativePalette } from './native-observe.ts'
 import { nodePresetBrand } from './preset-resolution.ts'
@@ -90,7 +95,12 @@ export const buildNativeCatalog = async (
   if (input.refresh) {
     const help = await readTrustedHelp(brand, { refresh: true })
     if (help) unavailable.push(...help.unavailable)
-    else unavailable.push({ what: 'CLI help', reason: 'The trusted CLI help could not be read.' })
+    else {
+      unavailable.push({
+        what: 'CLI help',
+        reason: describeDiscoveryFailure(readTrustedDiscoveryDiagnostics(brand)[0]),
+      })
+    }
   }
   if (input.observe) {
     const observation = await observeNativePalette(service, node, input.isAuthorized)
