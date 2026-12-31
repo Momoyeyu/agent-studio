@@ -1,3 +1,4 @@
+import { renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listUnconfirmedUserMessages } from '../../src/kernel/db-user-messages.ts'
@@ -216,5 +217,53 @@ describe('runtime confirmation of direct user prompts (#20)', () => {
     expect(selectSilentLossMessages(unconfirmed, s.root.id)).toEqual([])
     expect(submit).not.toHaveBeenCalled()
     expect(rt.writes).toEqual([])
+  })
+
+  it.each([
+    'compact',
+    'truncated',
+  ] as const)('confirms immediately after a subscribed tailer %s reset without settling, emitting events only when rows flip', async (kind) => {
+    fakePollTimers()
+    const now = Date.now()
+    const s = seedNode()
+    const rt = attachRuntime(s)
+    const landed = s.insertPrompt('tailed across rewrite', 'unconfirmed', now - 3000)
+    const lost = s.insertPrompt('still missing prompt', 'unconfirmed', now - 2500)
+    const transcript = s.transcriptFor()
+    writeLines(transcript, [
+      claudeTurn('u-old', 'earlier context', now - 60_000),
+      claudeReply('a-old', 'padding '.repeat(40), now - 59_000),
+    ])
+    const { timeline, events } = subscribeTimeline(rt.service)
+    await timeline.subscribe(s.root.id)
+    expect(s.rowOf(landed).delivery).toBe('unconfirmed')
+
+    const rewritten = [
+      claudeTurn('u-summary', 'summary of earlier turns', now - 5000),
+      claudeTurn('u-landed', 'tailed across rewrite', now - 2900),
+    ]
+    if (kind === 'compact') {
+      const staged = `${transcript}.next`
+      writeLines(staged, rewritten)
+      renameSync(staged, transcript)
+    } else {
+      writeLines(transcript, rewritten)
+    }
+    await vi.advanceTimersByTimeAsync(600)
+
+    expect(events.some((e) => e.type === 'chat_reset' && e.reason === kind)).toBe(true)
+    expect(s.rowOf(landed).delivery).toBe('delivered')
+    expect(s.rowOf(lost).delivery).toBe('unconfirmed')
+    expect(listUnconfirmedUserMessages(s.db, { nodeId: s.root.id }, now)).toEqual([])
+    expect(messagesEvents(events)).toEqual([
+      { type: 'messages', task_id: s.root.task_id, node_id: s.root.id },
+    ])
+
+    const staged = `${transcript}.again`
+    writeLines(staged, [claudeTurn('u-again', 'tailed across rewrite', now - 2000)])
+    renameSync(staged, transcript)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(messagesEvents(events)).toHaveLength(1)
+    expect(s.rowOf(lost).delivery).toBe('unconfirmed')
   })
 })

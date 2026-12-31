@@ -267,6 +267,7 @@ export class ChatTimelineService {
       state.appendParsed(active, [divider, ...items])
       this.flushPending(state)
       this.broadcastReset(state, inc.reset, active)
+      this.confirmFromSessionLog(state.nodeId)
       return
     }
     if (items.length > 0) {
