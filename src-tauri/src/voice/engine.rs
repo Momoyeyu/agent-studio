@@ -5,12 +5,12 @@ use sherpa_onnx::{
     OfflineTransducerModelConfig,
 };
 
-use super::capture::split_at_pauses;
-use super::cleanup::join_segments;
+pub use super::slice_guard::DecodeHints;
+use super::slice_guard::{self, check_hard_native_input, check_policy_chunk};
 use super::types::{VoiceError, VoiceModelConfig, DEFAULT_SAMPLE_RATE};
 use super::vad::{SileroVadDetector, SpeechDetector};
 
-/// Modified-beam-search width used when hotword boosting is active (fixed per Boss Q3a decision).
+/// Modified-beam-search width used when hotword boosting is active (Q3a frozen spec, #17).
 pub(super) const MAX_ACTIVE_PATHS: i32 = 4;
 
 /// Internal/benchmark-only decode profile knobs (fixed per engine instance; never switched at
@@ -40,6 +40,17 @@ impl Default for DecodeProfile {
 pub trait VoiceEngine: Send + Sync {
     fn transcribe(&self, config: &VoiceModelConfig, samples: &[f32]) -> Result<String, VoiceError>;
 
+    /// Decode with recording context (boundary hints from recorder detector); defaults to the
+    /// hint-agnostic entry so scripted/test engines need no changes.
+    fn transcribe_with_hints(
+        &self,
+        config: &VoiceModelConfig,
+        samples: &[f32],
+        _hints: &DecodeHints,
+    ) -> Result<String, VoiceError> {
+        self.transcribe(config, samples)
+    }
+
     fn prewarm(&self, _config: &VoiceModelConfig) {}
 
     fn create_speech_detector(
@@ -55,6 +66,16 @@ pub trait VoiceEngine: Send + Sync {
         samples: &[f32],
     ) -> Result<Option<String>, VoiceError> {
         self.transcribe(config, samples).map(Some)
+    }
+
+    /// Non-blocking decode with recording context (see [`Self::transcribe_with_hints`]).
+    fn try_transcribe_with_hints(
+        &self,
+        config: &VoiceModelConfig,
+        samples: &[f32],
+        _hints: &DecodeHints,
+    ) -> Result<Option<String>, VoiceError> {
+        self.try_transcribe(config, samples)
     }
 }
 
@@ -132,6 +153,8 @@ pub(super) type DecoderFactory = dyn Fn(&VoiceModelConfig, DecodeProfile) -> Res
 
 struct LoadedDecoder {
     decoder: Box<dyn NativeDecoder>,
+    // Optional validated per-stream hotword payload (None => plain streams; never recreated).
+    hotwords_payload: Option<String>,
 }
 
 /// Generic offline ASR engine (X-ASR zipformer transducer, static sherpa-onnx, CPU provider,
@@ -195,10 +218,19 @@ impl OfflineAsrEngine {
             }
             config.check_files()?;
             let decoder = self.make_decoder(config)?;
-            *slot = Some(LoadedDecoder { decoder });
+            *slot = Some(LoadedDecoder {
+                decoder,
+                hotwords_payload: self.load_hotwords_payload(config),
+            });
         }
         slot.as_ref()
             .ok_or_else(|| VoiceError::engine_failed("语音识别器未初始化"))
+    }
+
+    // Returns None until per-stream hotword activation (next commit); overridden there to encode
+    // built-in dev-tech terms once per persistent load (metadata-only single-line summary).
+    fn load_hotwords_payload(&self, _config: &VoiceModelConfig) -> Option<String> {
+        None
     }
 
     #[cfg(test)]
@@ -214,27 +246,35 @@ impl OfflineAsrEngine {
     }
 }
 
-fn decode_phrases(
-    decoder: &dyn NativeDecoder,
+/// Bounded decode via the engine-entry slice guard: policy (<=30 s) + hard (<=35 s, total samples
+/// incl. padding) checks run BEFORE each native call for every caller/path.
+fn decode_bounded_piece(
+    loaded: &LoadedDecoder,
     samples: &[f32],
-    hotwords_payload: Option<&str>,
+    hints: &DecodeHints,
 ) -> Result<String, VoiceError> {
-    let mut text = String::new();
-    for phrase in split_at_pauses(samples) {
-        if phrase.is_empty() {
-            continue;
-        }
-        let piece = decoder.decode_piece(phrase, hotwords_payload)?;
-        text = join_segments(&text, piece.trim());
-    }
-    Ok(text)
+    let hotwords = loaded.hotwords_payload.as_deref();
+    slice_guard::decode_bounded(samples, hints, |piece| {
+        check_policy_chunk(piece.len())?;
+        check_hard_native_input(piece.len())?;
+        loaded.decoder.decode_piece(piece, hotwords)
+    })
 }
 
 impl VoiceEngine for OfflineAsrEngine {
     fn transcribe(&self, config: &VoiceModelConfig, samples: &[f32]) -> Result<String, VoiceError> {
+        self.transcribe_with_hints(config, samples, &DecodeHints::none())
+    }
+
+    fn transcribe_with_hints(
+        &self,
+        config: &VoiceModelConfig,
+        samples: &[f32],
+        hints: &DecodeHints,
+    ) -> Result<String, VoiceError> {
         let mut guard = self.lock();
         let loaded = self.ensure_loaded(&mut guard, config)?;
-        decode_phrases(loaded.decoder.as_ref(), samples, None)
+        decode_bounded_piece(loaded, samples, hints)
     }
 
     fn prewarm(&self, config: &VoiceModelConfig) {
@@ -258,13 +298,22 @@ impl VoiceEngine for OfflineAsrEngine {
         config: &VoiceModelConfig,
         samples: &[f32],
     ) -> Result<Option<String>, VoiceError> {
+        self.try_transcribe_with_hints(config, samples, &DecodeHints::none())
+    }
+
+    fn try_transcribe_with_hints(
+        &self,
+        config: &VoiceModelConfig,
+        samples: &[f32],
+        hints: &DecodeHints,
+    ) -> Result<Option<String>, VoiceError> {
         let mut guard = match self.state.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::WouldBlock) => return Ok(None),
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         };
         let loaded = self.ensure_loaded(&mut guard, config)?;
-        decode_phrases(loaded.decoder.as_ref(), samples, None).map(Some)
+        decode_bounded_piece(loaded, samples, hints).map(Some)
     }
 }
 
@@ -275,6 +324,7 @@ fn path_string(path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voice::capture::split_at_pauses;
     use crate::voice::types::VoiceErrorCode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

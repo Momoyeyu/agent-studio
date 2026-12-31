@@ -239,7 +239,7 @@ fn raw_recognizer(config: &VoiceModelConfig) -> OfflineRecognizer {
 }
 
 // Safety guard: this offline transducer hard-aborts (uncatchable SIGABRT) past ~40.08 s of total
-// input [KD]; never feed >35 s into an unchunked reference decode.
+// input (measured in #17 abort study); never feed >35 s into an unchunked reference decode.
 fn raw_single_pass(
     recognizer: &OfflineRecognizer,
     config: &VoiceModelConfig,

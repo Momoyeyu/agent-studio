@@ -452,3 +452,145 @@ fn build_time_mapping_still_treats_device_changed_as_no_input_device() {
     let error = map_cpal_error(&cpal::Error::new(ErrorKind::DeviceChanged));
     assert_eq!(error.code, VoiceErrorCode::NoInputDevice);
 }
+
+// End-to-end hint plumbing (no recorder<->engine coupling): worker-drained detector segment ends
+// reach the engine for commit decodes, and Stop forwards recorder-relative tail coordinates.
+#[test]
+fn worker_drained_boundary_hints_reach_engine_and_stop_decode() {
+    use crate::voice::vad::SpeechDetector;
+    use crate::voice::{DecodeHints, DEFAULT_SAMPLE_RATE};
+    use std::sync::Mutex;
+
+    struct FixedBoundaryDetector {
+        fed: usize,
+        pending: Vec<usize>,
+    }
+
+    impl SpeechDetector for FixedBoundaryDetector {
+        fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
+            self.fed = self.fed.max(start + samples.len());
+            self.fed >= 8_000
+        }
+        fn finish(&mut self) -> bool {
+            self.fed >= 8_000
+        }
+        fn backend(&self) -> &'static str {
+            "fixed"
+        }
+        fn summary(&self) -> String {
+            format!("fed={}", self.fed)
+        }
+        fn take_pause_boundaries(&mut self) -> Vec<usize> {
+            let ready: Vec<usize> = self
+                .pending
+                .iter()
+                .copied()
+                .filter(|&b| b <= self.fed)
+                .collect();
+            self.pending.retain(|&b| b > self.fed);
+            ready
+        }
+    }
+
+    struct RecordedCall {
+        blocking: bool,
+        base: Option<usize>,
+        ends: Vec<usize>,
+    }
+
+    #[derive(Default)]
+    struct HintSpyState {
+        calls: Mutex<Vec<RecordedCall>>,
+    }
+
+    struct HintSpyEngine {
+        boundary: usize,
+        state: Arc<HintSpyState>,
+    }
+
+    impl HintSpyEngine {
+        fn record(&self, blocking: bool, hints: &DecodeHints) {
+            self.state
+                .calls
+                .lock()
+                .expect("spy calls")
+                .push(RecordedCall {
+                    blocking,
+                    base: hints.base_offset,
+                    ends: hints.boundary_ends.clone(),
+                });
+        }
+    }
+
+    impl VoiceEngine for HintSpyEngine {
+        fn transcribe(&self, _: &VoiceModelConfig, _: &[f32]) -> Result<String, VoiceError> {
+            Ok("停止句。".into())
+        }
+
+        fn transcribe_with_hints(
+            &self,
+            _: &VoiceModelConfig,
+            _: &[f32],
+            hints: &DecodeHints,
+        ) -> Result<String, VoiceError> {
+            self.record(true, hints);
+            Ok("停止句。".into())
+        }
+
+        fn try_transcribe_with_hints(
+            &self,
+            _: &VoiceModelConfig,
+            _: &[f32],
+            hints: &DecodeHints,
+        ) -> Result<Option<String>, VoiceError> {
+            self.record(false, hints);
+            Ok(Some("已提交句。".into()))
+        }
+
+        fn create_speech_detector(&self, _: &VoiceModelConfig) -> Option<Box<dyn SpeechDetector>> {
+            Some(Box::new(FixedBoundaryDetector {
+                fed: 0,
+                pending: vec![self.boundary],
+            }))
+        }
+    }
+
+    let rate = DEFAULT_SAMPLE_RATE as usize;
+    let boundary = 15 * rate;
+    let state = Arc::new(HintSpyState::default());
+    let engine = Arc::new(HintSpyEngine {
+        boundary,
+        state: Arc::clone(&state),
+    });
+    let capture = FakeCapture::ok();
+    let (manager, _events, _dir) =
+        harness_with(Arc::clone(&capture), engine as Arc<dyn VoiceEngine>);
+    let started = manager.start().expect("start");
+    capture.push_audio(18 * rate);
+    let reached = super::wait_until(Duration::from_secs(3), || {
+        state
+            .calls
+            .lock()
+            .expect("spy calls")
+            .iter()
+            .any(|call| !call.blocking && call.base == Some(0) && call.ends.contains(&boundary))
+    });
+    assert!(
+        reached,
+        "worker-drained boundary hint must reach engine commit decode"
+    );
+    capture.push_audio(rate);
+    let transcript = manager.stop(&started.session_id).expect("stop");
+    assert!(transcript.text.ends_with("停止句。"), "{}", transcript.text);
+    let stop_calls: Vec<_> = state
+        .calls
+        .lock()
+        .expect("spy calls")
+        .iter()
+        .filter(|call| call.blocking)
+        .map(|call| (call.base, call.ends.clone()))
+        .collect();
+    assert_eq!(stop_calls.len(), 1);
+    assert_eq!(stop_calls[0].0, Some(boundary));
+    assert!(stop_calls[0].1.contains(&boundary));
+}

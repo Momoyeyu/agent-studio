@@ -160,7 +160,7 @@ fn pause_aligned_commit_matches_unsegmented_accuracy_on_multi_sentence_speech() 
         "segmented CER {seg_cer:.4} regressed vs unsegmented {raw_cer:.4}"
     );
     // Unchunked single-pass decode has a hard ~40.08 s input ceiling on this offline transducer
-    // (SIGABRT [KD]); only inputs within that safe range are decoded unchunked here. Assert the
+    // (SIGABRT, measured in #17 abort study); only inputs within that safe range are decoded unchunked here. Assert the
     // committed pipeline keeps at least as many script digit runs as the unchunked reference and
     // preserves the script's negations (check CER/safety cap when fixtures change).
     let seg_script = compare_meaning_preservation(&script, &run.final_text);

@@ -3,6 +3,7 @@ mod cleanup;
 pub mod engine;
 mod partial;
 mod session;
+mod slice_guard;
 mod ticker;
 pub mod types;
 mod vad;
@@ -21,6 +22,7 @@ pub use capture::{AudioCapture, CaptureBuffer, CaptureStream, CpalCapture};
 pub use cleanup::postprocess_asr_text;
 pub use engine::{OfflineAsrEngine, VoiceEngine};
 pub use session::samples_to_ms;
+pub use slice_guard::DecodeHints;
 pub use types::{
     VoiceError, VoiceErrorCode, VoiceModelConfig, VoiceStartResult, VoiceStateEvent, VoiceStatus,
     VoiceTranscript, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV,
@@ -194,11 +196,15 @@ impl VoiceManager {
             error: None,
         });
         let activity = measure_speech_activity(&tail);
-        let (is_speech, vad_backend, vad_summary) = {
+        let (is_speech, vad_backend, vad_summary, flushed_ends) = {
             let mut detector = lock_detector(&recording.detector);
             detector.accept(committed.end, &tail);
-            (detector.finish(), detector.backend(), detector.summary())
+            let heard = detector.finish();
+            // Draining flushed pause-end offsets after speech scoring feeds Stop-tail slice hints.
+            let ends = detector.take_pause_boundaries();
+            (heard, detector.backend(), detector.summary(), ends)
         };
+        slice_guard::lock_hints(&recording.boundary_hints).record(&flushed_ends, total_samples);
         eprintln!(
             "[voice] stop samples={total_samples} retained_samples={} duration_ms={duration_ms} rms_dbfs={:.1} frame_p50_dbfs={:.1} frame_p95_dbfs={:.1} dynamic_db={:.1} speech={}",
             tail.len(),
@@ -239,7 +245,13 @@ impl VoiceManager {
             );
         }
         let decode_started = Instant::now();
-        let result = self.engine.transcribe(&model_config, &tail);
+        let hints = DecodeHints::at(
+            committed.end,
+            slice_guard::lock_hints(&recording.boundary_hints).snapshot_from(committed.end),
+        );
+        let result = self
+            .engine
+            .transcribe_with_hints(&model_config, &tail, &hints);
         let elapsed_ms = millis(decode_started.elapsed());
         let result = result.map(|text| {
             cleanup::join_segments(&committed.text, &cleanup::postprocess_asr_text(&text))
@@ -323,6 +335,7 @@ impl VoiceManager {
         }
         let worker_stop = Arc::new(AtomicBool::new(false));
         let committed = SharedCommitted::default();
+        let boundary_hints = slice_guard::shared_hints();
         let ticker = ticker::spawn(
             self,
             generation,
@@ -335,6 +348,7 @@ impl VoiceManager {
             Arc::clone(&buffer),
             Arc::clone(&detector),
             Arc::clone(&committed),
+            Arc::clone(&boundary_hints),
             inner.model_config.clone(),
             Arc::clone(&worker_stop),
         );
@@ -345,6 +359,7 @@ impl VoiceManager {
             stream,
             detector,
             committed,
+            boundary_hints,
             worker_stop,
             vec![ticker, partials],
         ));
