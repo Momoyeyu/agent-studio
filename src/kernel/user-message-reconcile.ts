@@ -12,7 +12,9 @@ import { readJsonlWindowBackwards } from './chat-tailer.ts'
 import type { StudioDb } from './db.ts'
 import { listSessionSegments } from './db-session-segments.ts'
 import {
+  hasUnconfirmedUserMessages,
   listUserMessagesToReconcile,
+  listUserMessagesToReconcileForNode,
   UNCONFIRMED_USER_MESSAGE_WINDOW_MS,
   type UserMessageRow,
 } from './db-user-messages.ts'
@@ -41,6 +43,7 @@ interface RowAudit {
   owners: number
   absentProofs: number
   landed: boolean
+  promoted: boolean
 }
 
 const normalize = (value: string): string => value.replaceAll('\r\n', '\n').trim()
@@ -163,8 +166,58 @@ const auditSegmentRows = (
     const [match] = candidates.splice(index, 1)
     if (!match) continue
     match.landed = true
-    if (match.row.delivery !== 'delivered') db.setMessageDelivery(match.row.id, 'delivered')
+    if (match.row.delivery !== 'delivered') {
+      db.setMessageDelivery(match.row.id, 'delivered')
+      match.promoted = true
+    }
   }
+}
+
+const sortTurns = (turns: TranscriptUserTurn[]): TranscriptUserTurn[] =>
+  turns.sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))
+
+interface ObservedTurnBatch {
+  segmentId: string
+  turns: readonly TranscriptUserTurn[]
+}
+
+const auditNodeSegments = (
+  db: StudioDb,
+  node: AgentNode,
+  segments: readonly ChatSessionSegment[],
+  rows: readonly UserMessageRow[],
+  observed?: ObservedTurnBatch
+): Map<string, RowAudit> => {
+  const audits = new Map<string, RowAudit>()
+  const bySegment = new Map<string, { segment: ChatSessionSegment; rows: UserMessageRow[] }>()
+  for (const row of rows) {
+    const owners = segmentsCovering(segments, row.attempted_at)
+    audits.set(row.id, {
+      row,
+      owners: owners.length,
+      absentProofs: 0,
+      landed: false,
+      promoted: false,
+    })
+    for (const segment of owners) {
+      const bucket = bySegment.get(segment.id)
+      if (bucket) bucket.rows.push(row)
+      else bySegment.set(segment.id, { segment, rows: [row] })
+    }
+  }
+
+  for (const { segment, rows: segRows } of bySegment.values()) {
+    if (observed) {
+      if (segment.id !== observed.segmentId || observed.turns.length === 0) continue
+      const turns = sortTurns([...observed.turns])
+      auditSegmentRows({ turns, coveredFrom: null }, segRows, audits, db)
+      continue
+    }
+    const oldestNeededAt = (segRows[0]?.attempted_at ?? 0) - CLOCK_TOLERANCE_MS
+    const scan = scanSegment(db, node, segment, oldestNeededAt)
+    if (scan) auditSegmentRows(scan, segRows, audits, db)
+  }
+  return audits
 }
 
 const reconcileNodeRows = (
@@ -174,24 +227,7 @@ const reconcileNodeRows = (
 ): FlaggedUserMessage[] => {
   const node = db.getNode(nodeId)
   if (!node) return []
-  const segments = listSessionSegments(db.db, nodeId)
-  const audits = new Map<string, RowAudit>()
-  const bySegment = new Map<string, { segment: ChatSessionSegment; rows: UserMessageRow[] }>()
-  for (const row of rows) {
-    const owners = segmentsCovering(segments, row.attempted_at)
-    audits.set(row.id, { row, owners: owners.length, absentProofs: 0, landed: false })
-    for (const segment of owners) {
-      const bucket = bySegment.get(segment.id)
-      if (bucket) bucket.rows.push(row)
-      else bySegment.set(segment.id, { segment, rows: [row] })
-    }
-  }
-
-  for (const { segment, rows: segRows } of bySegment.values()) {
-    const oldestNeededAt = (segRows[0]?.attempted_at ?? 0) - CLOCK_TOLERANCE_MS
-    const scan = scanSegment(db, node, segment, oldestNeededAt)
-    if (scan) auditSegmentRows(scan, segRows, audits, db)
-  }
+  const audits = auditNodeSegments(db, node, listSessionSegments(db.db, nodeId), rows)
 
   const flagged: FlaggedUserMessage[] = []
   for (const { row, owners, absentProofs, landed } of audits.values()) {
@@ -201,6 +237,60 @@ const reconcileNodeRows = (
     flagged.push({ task_id: row.task_id, node_id: row.to_node_id })
   }
   return flagged
+}
+
+export interface ObservedUserItem {
+  kind: string
+  text: string
+  created_at: number | null
+}
+
+// Runtime counterpart of startup reconciliation: applies the exact same matcher (promote-only),
+// never auto-flagging `failed` while a CLI may still be mid-turn, queued or steered (avoids false
+// #9 notices). Callers notify over existing `messages` events only when a row actually flipped.
+const promoteLandedUserMessages = (
+  db: StudioDb,
+  nodeId: string,
+  now: number,
+  observed?: ObservedTurnBatch
+): FlaggedUserMessage | null => {
+  try {
+    const since = now - UNCONFIRMED_USER_MESSAGE_WINDOW_MS
+    if (!observed && !hasUnconfirmedUserMessages(db, nodeId, since)) return null
+    const node = db.getNode(nodeId)
+    if (!node) return null
+    const rows = listUserMessagesToReconcileForNode(db, nodeId, since, MAX_RECONCILE_ROWS)
+    const hasCandidate = rows.some((row) =>
+      observed ? row.delivery !== 'delivered' : row.delivery === 'unconfirmed'
+    )
+    if (!hasCandidate) return null
+    const audits = auditNodeSegments(db, node, listSessionSegments(db.db, nodeId), rows, observed)
+    let promoted = false
+    for (const audit of audits.values()) promoted ||= audit.promoted
+    return promoted ? { task_id: node.task_id, node_id: nodeId } : null
+  } catch {
+    return null
+  }
+}
+
+export const confirmUserMessagesFromSessionLog = (
+  db: StudioDb,
+  nodeId: string,
+  now = Date.now()
+): FlaggedUserMessage | null => promoteLandedUserMessages(db, nodeId, now)
+
+export const confirmUserMessagesFromObservedTurns = (
+  db: StudioDb,
+  nodeId: string,
+  segmentId: string,
+  items: readonly ObservedUserItem[],
+  now = Date.now()
+): FlaggedUserMessage | null => {
+  const turns = items
+    .filter((item) => item.kind === 'user')
+    .map((item) => ({ text: normalize(item.text), created_at: item.created_at }))
+  if (turns.length === 0) return null
+  return promoteLandedUserMessages(db, nodeId, now, { segmentId, turns })
 }
 
 export const reconcileUserMessageDelivery = (
