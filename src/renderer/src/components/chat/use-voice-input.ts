@@ -12,6 +12,7 @@ import {
   type VoiceInputPhase,
   type VoiceInputSnapshot,
 } from './voice-input-controller.ts'
+import { recordVoicePolishOutcome } from './voice-polish-fallback.ts'
 
 interface VoiceSessionRegistration {
   getPhase: () => VoiceInputPhase
@@ -90,6 +91,7 @@ export const useVoiceInput = ({
           polish: (input, signal) => api.polishVoiceTranscript(input, signal),
           cancelPolish: (requestId) => api.cancelVoicePolish(requestId),
         },
+        onPolishOutcome: (outcome) => recordVoicePolishOutcome(nodeId, outcome),
         clearRevert: () => clearVoicePolishRevert(nodeId),
       }),
     [nodeId]

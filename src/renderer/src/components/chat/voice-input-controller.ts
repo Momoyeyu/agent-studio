@@ -39,6 +39,7 @@ export interface VoiceInputDeps<TRange> {
   setPartialText: (text: string, caret: TRange | null) => void
   toast: VoiceToastSink
   polish?: VoicePolishRunnerDeps
+  onPolishOutcome?: (outcome: VoicePolishOutcome) => void
   clearRevert?: () => void
 }
 
@@ -209,10 +210,17 @@ const runVoiceStop = async <TRange>(
       text: transcript.text,
       raw: transcript.text,
       polished: false,
+      reason: null,
+      elapsedMs: 0,
     }
     if (deps.polish) {
-      emitPendingPhase(store, 'polishing')
-      const handle = runVoicePolish(transcript.text, deps.polish)
+      const handle = runVoicePolish(transcript.text, deps.polish, {
+        onStart: () => {
+          if (!session.disposed && session.revision === revision) {
+            emitPendingPhase(store, 'polishing')
+          }
+        },
+      })
       session.skipPolish = handle.skip
       outcome = await handle.promise
       if (session.skipPolish === handle.skip) session.skipPolish = null
@@ -220,6 +228,7 @@ const runVoiceStop = async <TRange>(
     }
     if (outcome.polished) deps.insertTranscript(outcome.text, session.caret, outcome.raw)
     else deps.insertTranscript(outcome.text, session.caret)
+    deps.onPolishOutcome?.(outcome)
   } catch (err) {
     if (session.disposed || session.revision !== revision) return
     reportVoiceError(deps.toast, parseVoiceError(err))
@@ -346,6 +355,9 @@ export const createVoiceInputController = <TRange>(deps: VoiceInputDeps<TRange>)
     toggle: () => {
       const { phase } = store.getSnapshot()
       if (phase === 'idle') return void runVoiceStart(deps, store, session)
+      // Shortcut parity with Esc / the Skip button while polishing; transcribing/starting stay
+      // intentionally non-toggleable (recording toggle must never silently cancel post-stop work).
+      if (phase === 'polishing') return void session.skipPolish?.()
       if (phase !== 'recording') return
       requestVoiceStop(deps, store, session)
     },

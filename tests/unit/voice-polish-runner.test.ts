@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   runVoicePolish,
+  type VoicePolishOutcome,
   type VoicePolishRunnerDeps,
 } from '../../src/renderer/src/components/chat/voice-polish-runner.ts'
 import type { VoicePolishInput, VoicePolishResult } from '../../src/shared/voice-polish.ts'
@@ -8,8 +9,18 @@ import type { VoicePolishInput, VoicePolishResult } from '../../src/shared/voice
 const RAW = '呃那个我们明天开个会'
 const POLISHED = '我们明天开个会。'
 
-const polishedOutcome = (text = POLISHED, raw = RAW) => ({ text, raw, polished: true })
-const rawOutcome = (raw = RAW) => ({ text: raw, raw, polished: false })
+const polishedOutcome = (text = POLISHED, raw = RAW) => ({
+  text,
+  raw,
+  polished: true,
+  reason: null,
+  elapsedMs: 120,
+})
+const rawOutcome = (
+  raw = RAW,
+  reason: VoicePolishOutcome['reason'] = 'network_error',
+  elapsedMs = 0
+) => ({ text: raw, raw, polished: false, reason, elapsedMs })
 
 const polishedResult = (text: string, requestId = 'req-1'): VoicePolishResult => ({
   request_id: requestId,
@@ -70,7 +81,7 @@ describe('runVoicePolish', () => {
   it('makes zero polish/cancelPolish calls when polish is inactive', async () => {
     const { deps } = createDeps({ isPolishActive: vi.fn(async () => false) })
     const handle = runVoicePolish(RAW, deps)
-    await expect(handle.promise).resolves.toEqual(rawOutcome())
+    await expect(handle.promise).resolves.toEqual(rawOutcome(RAW, 'inactive'))
     expect(deps.polish).not.toHaveBeenCalled()
     expect(deps.cancelPolish).not.toHaveBeenCalled()
     handle.skip()
@@ -83,14 +94,16 @@ describe('runVoicePolish', () => {
         throw new Error('settings unavailable')
       }),
     })
-    await expect(runVoicePolish(RAW, deps).promise).resolves.toEqual(rawOutcome())
+    await expect(runVoicePolish(RAW, deps).promise).resolves.toEqual(rawOutcome(RAW, 'inactive'))
     expect(deps.polish).not.toHaveBeenCalled()
     expect(deps.cancelPolish).not.toHaveBeenCalled()
   })
 
   it.each(['', '   ', '\n\t '])('short-circuits blank input %j with zero calls', async (blank) => {
     const { deps } = createDeps()
-    await expect(runVoicePolish(blank, deps).promise).resolves.toEqual(rawOutcome(blank))
+    await expect(runVoicePolish(blank, deps).promise).resolves.toEqual(
+      rawOutcome(blank, 'empty_input')
+    )
     expect(deps.isPolishActive).not.toHaveBeenCalled()
     expect(deps.polish).not.toHaveBeenCalled()
     expect(deps.cancelPolish).not.toHaveBeenCalled()
@@ -107,16 +120,24 @@ describe('runVoicePolish', () => {
   })
 
   it.each([
-    ['null result', null],
-    ['missing text', { request_id: 'req-1', polished: false, reason: 'timeout', elapsed_ms: 5 }],
-    ['non-string text', { request_id: 'req-1', text: 42, polished: true, reason: null }],
-    ['empty text', polishedResult('')],
-    ['whitespace-only text', polishedResult('   \n ')],
-  ])('falls back to raw text on malformed/empty result: %s', async (_label, malformed) => {
+    ['null result', null, rawOutcome(RAW, 'bad_response', 0)],
+    [
+      'missing text',
+      { request_id: 'req-1', polished: false, reason: 'timeout', elapsed_ms: 5 },
+      rawOutcome(RAW, 'timeout', 5),
+    ],
+    [
+      'non-string text',
+      { request_id: 'req-1', text: 42, polished: true, reason: null },
+      rawOutcome(RAW, 'bad_response', 0),
+    ],
+    ['empty text', polishedResult(''), rawOutcome(RAW, 'bad_response', 120)],
+    ['whitespace-only text', polishedResult('   \n '), rawOutcome(RAW, 'bad_response', 120)],
+  ])('falls back to raw text on malformed/empty result (%s) preserving reason/elapsed', async (_label, malformed, expected) => {
     const { deps } = createDeps({
       polish: vi.fn(async () => malformed as unknown as VoicePolishResult),
     })
-    await expect(runVoicePolish(RAW, deps).promise).resolves.toEqual(rawOutcome())
+    await expect(runVoicePolish(RAW, deps).promise).resolves.toEqual(expected)
   })
 
   it('skip() aborts the signal, calls cancelPolish once, and resolves raw even if polish hangs', async () => {
@@ -138,11 +159,11 @@ describe('runVoicePolish', () => {
     expect(signals[0]?.aborted).toBe(true)
     expect(deps.cancelPolish).toHaveBeenCalledTimes(1)
     expect(deps.cancelPolish).toHaveBeenCalledWith('req-1')
-    await expect(handle.promise).resolves.toEqual(rawOutcome())
+    await expect(handle.promise).resolves.toEqual(rawOutcome(RAW, 'skipped'))
 
     hung.resolve(polishedResult('迟到的润色结果'))
     await flush()
-    await expect(handle.promise).resolves.toEqual(rawOutcome())
+    await expect(handle.promise).resolves.toEqual(rawOutcome(RAW, 'skipped'))
   })
 
   it('skip() is idempotent and swallows cancelPolish rejections', async () => {
@@ -160,7 +181,7 @@ describe('runVoicePolish', () => {
     handle.skip()
     handle.skip()
     expect(deps.cancelPolish).toHaveBeenCalledTimes(1)
-    await expect(handle.promise).resolves.toEqual(rawOutcome())
+    await expect(handle.promise).resolves.toEqual(rawOutcome(RAW, 'skipped'))
 
     hung.reject(new Error('aborted'))
     await flush()
@@ -171,7 +192,7 @@ describe('runVoicePolish', () => {
     const { deps } = createDeps({ isPolishActive: vi.fn(() => gate.promise) })
     const handle = runVoicePolish(RAW, deps)
     handle.skip()
-    await expect(handle.promise).resolves.toEqual(rawOutcome())
+    await expect(handle.promise).resolves.toEqual(rawOutcome(RAW, 'skipped'))
     gate.resolve(true)
     await flush()
     expect(deps.polish).not.toHaveBeenCalled()
@@ -191,10 +212,10 @@ describe('runVoicePolish', () => {
 
     expect(() => handle.skip()).not.toThrow()
     expect(deps.cancelPolish).toHaveBeenCalledTimes(1)
-    await expect(handle.promise).resolves.toEqual(rawOutcome())
+    await expect(handle.promise).resolves.toEqual(rawOutcome(RAW, 'skipped'))
   })
 
-  it('commits raw with polished=false when the provider reports a fallback', async () => {
+  it('commits raw with reason + elapsedMs when the provider reports a fallback', async () => {
     const { deps } = createDeps({
       polish: vi.fn(
         async (): Promise<VoicePolishResult> => ({
@@ -206,7 +227,34 @@ describe('runVoicePolish', () => {
         })
       ),
     })
-    await expect(runVoicePolish(RAW, deps).promise).resolves.toEqual(rawOutcome())
+    await expect(runVoicePolish(RAW, deps).promise).resolves.toEqual(
+      rawOutcome(RAW, 'server_error', 12)
+    )
+  })
+
+  it('invokes onStart only when polish actually starts (#25)', async () => {
+    const inactive = createDeps({ isPolishActive: vi.fn(async () => false) })
+    const onInactiveStart = vi.fn()
+    await runVoicePolish(RAW, inactive.deps, { onStart: onInactiveStart }).promise
+    expect(onInactiveStart).not.toHaveBeenCalled()
+
+    const gate = createDeferred<boolean>()
+    const preSkip = createDeps({ isPolishActive: vi.fn(() => gate.promise) })
+    const onSkippedStart = vi.fn()
+    const skippedHandle = runVoicePolish(RAW, preSkip.deps, { onStart: onSkippedStart })
+    skippedHandle.skip()
+    await expect(skippedHandle.promise).resolves.toEqual(rawOutcome(RAW, 'skipped'))
+    gate.resolve(true)
+    await flush()
+    expect(onSkippedStart).not.toHaveBeenCalled()
+
+    const started = createDeps({ polish: vi.fn(() => new Promise<VoicePolishResult>(() => {})) })
+    const onStart = vi.fn()
+    const handle = runVoicePolish(RAW, started.deps, { onStart })
+    await flush()
+    expect(onStart).toHaveBeenCalledTimes(1)
+    handle.skip()
+    await expect(handle.promise).resolves.toEqual(rawOutcome(RAW, 'skipped'))
   })
 
   it('skip() after settle is a no-op and keeps the polished text', async () => {

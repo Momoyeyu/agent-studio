@@ -11,6 +11,7 @@ import {
 } from '../../../src/renderer/src/components/chat/composer-action.ts'
 import type { ComposerEditorHandle } from '../../../src/renderer/src/components/chat/composer-handle.ts'
 import { isImeComposingKey } from '../../../src/renderer/src/components/ime-guard.ts'
+import { useWorkspaceShortcuts } from '../../../src/renderer/src/hooks/useWorkspaceShortcuts.ts'
 import {
   getChatDraftSnapshot,
   setChatDraftSnapshot,
@@ -19,6 +20,13 @@ import {
 import { rememberNodeDirectory } from '../../../src/renderer/src/store-node-directory.ts'
 import { isNodeLiveStatus } from '../../../src/renderer/src/store-nodes.ts'
 import type { AgentNode, InterruptOutcome } from '../../../src/shared/types.ts'
+import {
+  getVoiceSettingsStubHandler,
+  HarnessSettingsPanel,
+  polishControls,
+  VoicePhaseTracker,
+  voicePhaseControls,
+} from './voice-settings-stub.tsx'
 import './styles.css'
 
 type DeliveryMode = 'delivered' | 'queued_still_busy' | 'queued_preempted'
@@ -50,6 +58,9 @@ export interface ComposerTestHarness {
   }
   setCaretAtEnd: () => void
   viewMode: () => string | undefined
+  polish: typeof polishControls
+  phaseHistory: () => string[]
+  clearPhaseHistory: () => void
 }
 
 type HarnessWindow = Window & { __composerTest?: ComposerTestHarness }
@@ -128,30 +139,8 @@ const apiStub = new Proxy(
       if (prop === 'releaseClipboardImage') return async () => undefined
       if (prop === 'previewClipboardImage') return async () => ({ dataUrl: null })
       if (prop === 'openExternal') return async () => undefined
-      if (prop === 'getVoiceSettings') {
-        return async () => ({ polish_enabled: false, polish_active: false, llm_configured: false })
-      }
-      if (prop === 'getVoiceState') {
-        return async () => ({
-          sessionId: null,
-          status: 'idle',
-          elapsedMs: 0,
-          level: 0,
-          partialText: '',
-          error: null,
-        })
-      }
-      if (prop === 'onVoiceState') return () => () => undefined
-      if (prop === 'getLlmConfig') {
-        return async () => ({
-          base_url: '',
-          model: '',
-          has_api_key: false,
-          api_key_hint: null,
-          endpoint_kind: 'unset',
-          configured: false,
-        })
-      }
+      const stubHandler = getVoiceSettingsStubHandler(prop)
+      if (stubHandler) return stubHandler
       if (typeof prop === 'string' && prop.startsWith('on')) {
         return () => () => undefined
       }
@@ -209,6 +198,14 @@ const HarnessApp = () => {
 
   const node = useMemo(() => makeNode(nodeId, 'alpha-lead', status), [nodeId, status])
   const chat = useChatStore(nodeId)
+  const noop = () => {}
+  useWorkspaceShortcuts({
+    hasTask: true,
+    voiceNodeId: nodeId,
+    onToggleSidebar: noop,
+    onToggleReports: noop,
+    onSearchAgents: noop,
+  })
 
   const captureComposerCaret = () => {
     const captured = composerRef.current?.captureCaret() ?? null
@@ -301,6 +298,9 @@ const HarnessApp = () => {
     setCaretAtEnd: () => composerRef.current?.moveCaretToEnd(),
     viewMode: () =>
       document.querySelector<HTMLElement>('.as-composer-editor')?.dataset.composerViewMode,
+    polish: polishControls,
+    phaseHistory: voicePhaseControls.phaseHistory,
+    clearPhaseHistory: voicePhaseControls.clearPhaseHistory,
   }
 
   return (
@@ -367,6 +367,8 @@ const HarnessApp = () => {
             >
               theme
             </button>
+            <HarnessSettingsPanel />
+            <VoicePhaseTracker />
           </div>
         </div>
       </ToastProvider>

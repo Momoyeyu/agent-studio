@@ -15,7 +15,7 @@ import { formatVoiceElapsed, type VoiceInputPhase } from './voice-input-controll
 const voiceTooltip = (phase: VoiceInputPhase, shortcut: string): string => {
   if (phase === 'recording') return `停止录音（${shortcut}）`
   if (phase === 'transcribing') return '正在识别…'
-  if (phase === 'polishing') return '正在润色…'
+  if (phase === 'polishing') return `跳过润色（${shortcut}）`
   return `语音输入（${shortcut}）`
 }
 
@@ -100,7 +100,7 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
       ) : null}
       {isPending && (
         <span role="status" className="hidden text-[12px] text-muted @[345px]/composer:inline">
-          {tooltip}
+          {isPolishing ? '正在润色…' : '正在识别…'}
         </span>
       )}
       {isPolishing ? (
@@ -134,7 +134,8 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
         data-voice-state={phase}
         tooltip={tooltip}
         aria-label={tooltip}
-        disabled={disabled || phase === 'starting' || isPending}
+        aria-keyshortcuts={api.platform === 'darwin' ? 'Meta+Shift+M' : 'Control+Shift+M'}
+        disabled={disabled || phase === 'starting' || phase === 'transcribing'}
         onMouseDown={keepComposerFocus}
         onClick={toggle}
         className={cn(
