@@ -4,6 +4,8 @@ export const LLM_BASE_URL_PLACEHOLDER = 'https://api.openai.com/v1'
 export const LLM_MODEL_PLACEHOLDER = 'gpt-4o-mini'
 export const LLM_ENDPOINT_INVALID_MESSAGE =
   '地址无效：非本机地址需使用 https://，且 URL 中不能包含账号密码'
+export const LLM_REASONING_MODEL_HINT =
+  '推理模型会先用较多输出预算进行思考，在数秒超时限制的请求中更易被截断或超时，建议优先选用响应快的模型。'
 
 export interface LlmDraftFields {
   baseUrl: string
