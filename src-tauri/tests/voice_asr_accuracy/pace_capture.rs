@@ -85,11 +85,17 @@ pub(super) fn mock_resource_dir() -> std::path::PathBuf {
     static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("as-d7-preflight-{}", std::process::id()));
-        let model_dir = dir.join("runtime/voice/sensevoice");
+        let model_dir = dir.join("runtime/voice/asr");
         std::fs::create_dir_all(&model_dir).expect("create preflight dir");
-        std::fs::write(model_dir.join("model.int8.onnx"), b"mock").expect("write mock model");
-        std::fs::write(model_dir.join("tokens.txt"), b"mock\n").expect("write mock tokens");
-        std::fs::write(model_dir.join("silero_vad.onnx"), b"mock").expect("write mock vad");
+        for name in [
+            "encoder.int8.onnx",
+            "decoder.onnx",
+            "joiner.int8.onnx",
+            "tokens.txt",
+            "silero_vad.onnx",
+        ] {
+            std::fs::write(model_dir.join(name), b"mock").expect("write mock model file");
+        }
         dir
     })
     .clone()

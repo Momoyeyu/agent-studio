@@ -567,7 +567,13 @@ mod tests {
                 std::process::id()
             ));
             std::fs::create_dir_all(&dir).expect("create temp model dir");
-            for name in ["model.int8.onnx", "tokens.txt", "silero_vad.onnx"] {
+            for name in [
+                "encoder.int8.onnx",
+                "decoder.onnx",
+                "joiner.int8.onnx",
+                "tokens.txt",
+                "silero_vad.onnx",
+            ] {
                 std::fs::write(dir.join(name), b"stub").expect("write stub");
             }
             Self(dir)

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use agent_studio_lib::voice::capture::measure_speech_activity;
 use agent_studio_lib::voice::types::DEFAULT_SAMPLE_RATE;
 use agent_studio_lib::voice::{
-    samples_to_ms, AudioCapture, CaptureBuffer, CaptureStream, SenseVoiceEngine, VoiceEngine,
+    samples_to_ms, AudioCapture, CaptureBuffer, CaptureStream, OfflineAsrEngine, VoiceEngine,
     VoiceError, VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
 };
 
@@ -32,25 +32,25 @@ pub(super) struct DecodeProbe {
 }
 
 pub(super) struct ProbedEngine {
-    inner: Arc<SenseVoiceEngine>,
+    inner: Arc<OfflineAsrEngine>,
     probe: Arc<Mutex<DecodeProbe>>,
     suppress_detector: bool,
 }
 
 impl ProbedEngine {
-    pub(super) fn new(inner: Arc<SenseVoiceEngine>) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
+    pub(super) fn new(inner: Arc<OfflineAsrEngine>) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
         Self::build(inner, false)
     }
 
     // Simulates a missing/corrupt `silero_vad.onnx` so `VoiceManager` takes the energy fallback.
     pub(super) fn without_detector(
-        inner: Arc<SenseVoiceEngine>,
+        inner: Arc<OfflineAsrEngine>,
     ) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
         Self::build(inner, true)
     }
 
     fn build(
-        inner: Arc<SenseVoiceEngine>,
+        inner: Arc<OfflineAsrEngine>,
         suppress_detector: bool,
     ) -> (Arc<Self>, Arc<Mutex<DecodeProbe>>) {
         let probe = Arc::new(Mutex::new(DecodeProbe::default()));
@@ -163,7 +163,7 @@ struct LiveRun {
     final_text: String,
 }
 
-fn run_live(engine: Arc<SenseVoiceEngine>, samples: Vec<f32>, pace: Duration) -> LiveRun {
+fn run_live(engine: Arc<OfflineAsrEngine>, samples: Vec<f32>, pace: Duration) -> LiveRun {
     let total = samples.len();
     let pushed = Arc::new(AtomicUsize::new(0));
     let manager = Arc::new(VoiceManager::new(
@@ -207,11 +207,11 @@ fn run_live(engine: Arc<SenseVoiceEngine>, samples: Vec<f32>, pace: Duration) ->
 }
 
 #[test]
-fn sensevoice_streams_live_partials_before_stop() {
+fn offline_asr_streams_live_partials_before_stop() {
     let Some((_config, fixture_dir)) = resolve_harness_env() else {
         return;
     };
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
     for (name, expected) in [("zh.wav", ZH_EXPECTED), ("en.wav", EN_EXPECTED)] {
         let clip = load_fixture_16k(&fixture_dir, name);
         let clip_ms = (clip.len() * 1_000 / DEFAULT_SAMPLE_RATE as usize) as u64;
@@ -258,11 +258,11 @@ fn sensevoice_streams_live_partials_before_stop() {
 }
 
 #[test]
-fn sensevoice_streams_zero_partials_for_room_noise() {
+fn offline_asr_streams_zero_partials_for_room_noise() {
     if resolve_harness_env().is_none() {
         return;
     }
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
     let cases: Vec<(String, Vec<f32>)> = room_noise_cases()
         .into_iter()
         .filter(|(name, _)| {
@@ -297,7 +297,7 @@ fn partial_decode_latency_scales_with_buffer_length() {
     speech.extend_from_slice(&load_fixture_16k(&fixture_dir, "en.wav"));
     speech.extend_from_slice(&[0.0_f32; 4_800]);
 
-    let cold = SenseVoiceEngine::default();
+    let cold = OfflineAsrEngine::default();
     let t0 = Instant::now();
     cold.try_transcribe(&config, &speech[..rate])
         .expect("cold try_transcribe")
@@ -340,7 +340,7 @@ fn partial_decode_latency_scales_with_buffer_length() {
 
     // Live-loop per-tick cost through `VoiceManager` (#3 Stage 1): once pause-aligned commits
     // freeze the prefix, each tick decodes only the uncommitted tail instead of `[0..buffered)`.
-    let warm = Arc::new(SenseVoiceEngine::default());
+    let warm = Arc::new(OfflineAsrEngine::default());
     warm.prewarm(&config);
     for (seconds, raw_ms) in [5_usize, 15, 30, 60].into_iter().zip(raw_decode_ms) {
         let len = seconds * rate;
@@ -431,7 +431,7 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
         ..Default::default()
     });
     let active = Arc::clone(&capture.active);
-    let (engine, stats) = RecordingEngine::new(Arc::new(SenseVoiceEngine::default()));
+    let (engine, stats) = RecordingEngine::new(Arc::new(OfflineAsrEngine::default()));
     let manager = Arc::new(VoiceManager::new(capture, engine));
     type SeenEvent = (VoiceStatus, Option<VoiceError>);
     let events: Arc<Mutex<Vec<SeenEvent>>> = Arc::new(Mutex::new(Vec::new()));

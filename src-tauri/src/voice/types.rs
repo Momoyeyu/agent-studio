@@ -8,13 +8,15 @@ use crate::process_util::simplify_verbatim_path;
 
 pub const MODEL_DIR_ENV: &str = "AGENT_STUDIO_VOICE_MODEL_DIR";
 pub const DEFAULT_SAMPLE_RATE: u32 = 16_000;
-const DEFAULT_MODEL_SUBDIR: [&str; 3] = ["runtime", "voice", "sensevoice"];
-const DEFAULT_MODEL_FILE: &str = "model.int8.onnx";
+// Single neutral recognizer directory (flat X-ASR offline transducer files + Silero VAD).
+// Model-family-agnostic layout contract shared with fetch/stage/packaging; env override unchanged.
+const DEFAULT_MODEL_SUBDIR: [&str; 3] = ["runtime", "voice", "asr"];
+const DEFAULT_ENCODER_FILE: &str = "encoder.int8.onnx";
+const DEFAULT_DECODER_FILE: &str = "decoder.onnx";
+const DEFAULT_JOINER_FILE: &str = "joiner.int8.onnx";
 const DEFAULT_TOKENS_FILE: &str = "tokens.txt";
 const DEFAULT_VAD_FILE: &str = "silero_vad.onnx";
 const DEFAULT_NUM_THREADS: i32 = 4;
-const DEFAULT_LANGUAGE: &str = "auto";
-const DEFAULT_USE_ITN: bool = true;
 const DEFAULT_PROVIDER: &str = "cpu";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -134,13 +136,13 @@ impl VoiceStateEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceModelConfig {
     pub model_dir: PathBuf,
-    pub model_file: String,
+    pub encoder_file: String,
+    pub decoder_file: String,
+    pub joiner_file: String,
     pub tokens_file: String,
     pub vad_file: String,
     pub sample_rate: u32,
     pub num_threads: i32,
-    pub language: String,
-    pub use_itn: bool,
     pub provider: String,
 }
 
@@ -155,19 +157,27 @@ impl VoiceModelConfig {
     pub fn in_dir(model_dir: PathBuf) -> Self {
         Self {
             model_dir,
-            model_file: DEFAULT_MODEL_FILE.to_string(),
+            encoder_file: DEFAULT_ENCODER_FILE.to_string(),
+            decoder_file: DEFAULT_DECODER_FILE.to_string(),
+            joiner_file: DEFAULT_JOINER_FILE.to_string(),
             tokens_file: DEFAULT_TOKENS_FILE.to_string(),
             vad_file: DEFAULT_VAD_FILE.to_string(),
             sample_rate: DEFAULT_SAMPLE_RATE,
             num_threads: DEFAULT_NUM_THREADS,
-            language: DEFAULT_LANGUAGE.to_string(),
-            use_itn: DEFAULT_USE_ITN,
             provider: DEFAULT_PROVIDER.to_string(),
         }
     }
 
-    pub fn model_path(&self) -> PathBuf {
-        self.model_dir.join(&self.model_file)
+    pub fn encoder_path(&self) -> PathBuf {
+        self.model_dir.join(&self.encoder_file)
+    }
+
+    pub fn decoder_path(&self) -> PathBuf {
+        self.model_dir.join(&self.decoder_file)
+    }
+
+    pub fn joiner_path(&self) -> PathBuf {
+        self.model_dir.join(&self.joiner_file)
     }
 
     pub fn tokens_path(&self) -> PathBuf {
@@ -178,8 +188,16 @@ impl VoiceModelConfig {
         self.model_dir.join(&self.vad_file)
     }
 
+    // Checks the pinned recognizer set (transducer encoder/decoder/joiner + tokens); the Silero VAD
+    // stays optional (absence degrades to the energy gate). X-ASR has no ITN/language knobs here
+    // (no ITN pass is configured: spoken digits may appear as words).
     pub fn check_files(&self) -> Result<(), VoiceError> {
-        for path in [self.model_path(), self.tokens_path()] {
+        for path in [
+            self.encoder_path(),
+            self.decoder_path(),
+            self.joiner_path(),
+            self.tokens_path(),
+        ] {
             if !path.is_file() {
                 return Err(VoiceError::model_missing(format!(
                     "Voice model file missing: {}",

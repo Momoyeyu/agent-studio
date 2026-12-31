@@ -1,4 +1,4 @@
-// Pause-aligned segment commit accuracy gate against the bundled SenseVoiceSmall-int8 + Silero
+// Pause-aligned segment commit accuracy gate against the bundled offline ASR transducer + Silero
 // VAD models, fed through `VoiceManager` from in-memory PCM. Opens zero audio devices.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent_studio_lib::voice::types::{VoiceModelConfig, DEFAULT_SAMPLE_RATE};
-use agent_studio_lib::voice::{SenseVoiceEngine, VoiceEngine, VoiceManager};
+use agent_studio_lib::voice::{OfflineAsrEngine, VoiceEngine, VoiceManager};
 
 use super::metrics::{char_cer, compare_meaning_preservation, identifier_exact_recall};
 use super::streaming::{ChunkedCapture, DecodeProbe, ProbedEngine};
@@ -24,7 +24,7 @@ struct SegmentedRun {
 }
 
 fn run_segmented(
-    engine: Arc<SenseVoiceEngine>,
+    engine: Arc<OfflineAsrEngine>,
     config: &VoiceModelConfig,
     samples: Vec<f32>,
     use_silero: bool,
@@ -144,7 +144,7 @@ fn pause_aligned_commit_matches_unsegmented_accuracy_on_multi_sentence_speech() 
     pcm.truncate(pcm.len() - pause.len());
     let script = format!("{ZH_EXPECTED} {EN_EXPECTED} {ZH_EXPECTED} {EN_EXPECTED}");
 
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
     let run = run_segmented(engine, &config, pcm, true);
     let (seg_cer, raw_cer) = report_case("pause-27s", &script, &run, &["9", "5", "50"]);
 
@@ -159,9 +159,10 @@ fn pause_aligned_commit_matches_unsegmented_accuracy_on_multi_sentence_speech() 
         seg_cer <= raw_cer + 0.02,
         "segmented CER {seg_cer:.4} regressed vs unsegmented {raw_cer:.4}"
     );
-    // SenseVoiceSmall collapses on >=25 s single-pass decodes, so the unsegmented baseline can be
-    // far worse than the segmented transcript. Assert segmentation keeps at least as many of the
-    // script's digit runs as the unsegmented decode and preserves the script's negations.
+    // Unchunked single-pass decode has a hard ~40.08 s input ceiling on this offline transducer
+    // (SIGABRT [KD]); only inputs within that safe range are decoded unchunked here. Assert the
+    // committed pipeline keeps at least as many script digit runs as the unchunked reference and
+    // preserves the script's negations (check CER/safety cap when fixtures change).
     let seg_script = compare_meaning_preservation(&script, &run.final_text);
     let raw_script = compare_meaning_preservation(&script, &run.unsegmented_text);
     let seg_kept = kept_digit_runs(&seg_script.digit_runs_before, &seg_script.digit_runs_after);
@@ -191,7 +192,7 @@ fn long_dictation_without_inserted_pauses_bounds_commit_accuracy_loss() {
         pcm.extend_from_slice(clip);
     }
     let script = format!("{ZH_EXPECTED} {EN_EXPECTED} {ZH_EXPECTED} {EN_EXPECTED}");
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
 
     for (label, use_silero) in [
         ("silero-zero-gap-25.5s", true),

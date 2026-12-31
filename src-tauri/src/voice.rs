@@ -19,7 +19,7 @@ pub use capture::{AudioCapture, CaptureBuffer, CaptureStream, CpalCapture};
 // Harness-only funnel hook so attribution probes can score text before vs after cleanup.
 #[doc(hidden)]
 pub use cleanup::postprocess_asr_text;
-pub use engine::{SenseVoiceEngine, VoiceEngine};
+pub use engine::{OfflineAsrEngine, VoiceEngine};
 pub use session::samples_to_ms;
 pub use types::{
     VoiceError, VoiceErrorCode, VoiceModelConfig, VoiceStartResult, VoiceStateEvent, VoiceStatus,
@@ -61,7 +61,7 @@ pub struct VoiceManager {
 
 impl Default for VoiceManager {
     fn default() -> Self {
-        Self::new(Arc::new(CpalCapture), Arc::new(SenseVoiceEngine::default()))
+        Self::new(Arc::new(CpalCapture), Arc::new(OfflineAsrEngine::default()))
     }
 }
 

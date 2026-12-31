@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use agent_studio_lib::voice::{SenseVoiceEngine, VoiceEngine};
+use agent_studio_lib::voice::{OfflineAsrEngine, VoiceEngine};
 use serde::Serialize;
 
 use super::metrics::{char_cer, mixed_cer, word_wer};
@@ -57,7 +57,7 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
         eprintln!("SKIP D7 opt-in baseline: set AGENT_STUDIO_VOICE_MODEL_DIR and AGENT_STUDIO_VOICE_FIXTURE_DIR");
         return;
     };
-    let engine = Arc::new(SenseVoiceEngine::default());
+    let engine = Arc::new(OfflineAsrEngine::default());
     engine.prewarm(&config);
 
     let stress_report = run_stress_baseline(Arc::clone(&engine), &fixture_dir);

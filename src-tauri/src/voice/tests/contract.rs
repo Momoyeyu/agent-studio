@@ -13,7 +13,7 @@ use crate::voice::capture::{
 };
 use crate::voice::types::resolve_model_dir;
 use crate::voice::{
-    samples_to_ms, CaptureBuffer, SenseVoiceEngine, SpeechDetector, VoiceEngine, VoiceError,
+    samples_to_ms, CaptureBuffer, OfflineAsrEngine, SpeechDetector, VoiceEngine, VoiceError,
     VoiceErrorCode, VoiceModelConfig, VoiceStartResult, VoiceStateEvent, VoiceTranscript,
 };
 
@@ -189,28 +189,55 @@ fn speech_activity_reports_dbfs_levels_and_rejects_flat_buffers() {
 #[test]
 fn model_dir_prefers_env_override_then_resource_dir() {
     let resource = Path::new("/opt/Agent Studio/resources");
-    let from_env = resolve_model_dir(Some(OsString::from("/models/sv")), Some(resource));
-    assert_eq!(from_env, PathBuf::from("/models/sv"));
+    let from_env = resolve_model_dir(Some(OsString::from("/models/asr")), Some(resource));
+    assert_eq!(from_env, PathBuf::from("/models/asr"));
     let from_empty_env = resolve_model_dir(Some(OsString::new()), Some(resource));
     assert_eq!(
         from_empty_env,
-        resource.join("runtime").join("voice").join("sensevoice")
+        resource.join("runtime").join("voice").join("asr")
     );
     let config = VoiceModelConfig::in_dir(from_empty_env);
     assert_eq!(config.num_threads, 4);
     assert_eq!(config.sample_rate, 16_000);
-    assert_eq!(config.language, "auto");
-    assert!(config.use_itn);
     assert_eq!(config.provider, "cpu");
     assert_eq!(config.vad_file, "silero_vad.onnx");
     assert_eq!(config.vad_path(), config.model_dir.join("silero_vad.onnx"));
+    assert_eq!(config.encoder_file, "encoder.int8.onnx");
+    assert_eq!(config.decoder_file, "decoder.onnx");
+    assert_eq!(config.joiner_file, "joiner.int8.onnx");
+    assert_eq!(
+        config.encoder_path(),
+        config.model_dir.join("encoder.int8.onnx")
+    );
+    assert_eq!(config.decoder_path(), config.model_dir.join("decoder.onnx"));
+    assert_eq!(
+        config.joiner_path(),
+        config.model_dir.join("joiner.int8.onnx")
+    );
+    assert_eq!(config.tokens_path(), config.model_dir.join("tokens.txt"));
 }
 
 #[test]
-fn check_files_does_not_require_the_optional_vad_model() {
+fn check_files_requires_the_flat_transducer_set_but_not_the_optional_vad() {
     let dir = super::TempModelDir::populated();
     let config = VoiceModelConfig::in_dir(dir.path.clone());
     assert!(config.check_files().is_ok());
+    for required in [
+        config.encoder_path(),
+        config.decoder_path(),
+        config.joiner_path(),
+        config.tokens_path(),
+    ] {
+        let backup = std::fs::read(&required).expect("read stub");
+        std::fs::remove_file(&required).expect("remove stub");
+        assert_eq!(
+            config.check_files().map_err(|e| e.code),
+            Err(VoiceErrorCode::ModelMissing),
+            "missing {}",
+            required.display()
+        );
+        std::fs::write(&required, backup).expect("restore stub");
+    }
     std::fs::remove_file(config.vad_path()).expect("remove vad stub");
     assert!(
         config.check_files().is_ok(),
@@ -219,7 +246,7 @@ fn check_files_does_not_require_the_optional_vad_model() {
 }
 
 struct VadProbingEngine {
-    vad: SenseVoiceEngine,
+    vad: OfflineAsrEngine,
     decode: Arc<FakeEngine>,
 }
 
@@ -247,7 +274,7 @@ fn missing_or_corrupt_vad_model_degrades_to_energy_gate_without_failing_voice() 
         let capture = FakeCapture::ok();
         let decode = FakeEngine::ok("fallback transcript");
         let engine = Arc::new(VadProbingEngine {
-            vad: SenseVoiceEngine::default(),
+            vad: OfflineAsrEngine::default(),
             decode: Arc::clone(&decode),
         });
         let (manager, _events, dir) = harness_with(Arc::clone(&capture), engine);
@@ -258,7 +285,7 @@ fn missing_or_corrupt_vad_model_degrades_to_energy_gate_without_failing_voice() 
             _ => std::fs::write(config.vad_path(), vec![0x5a; 4_096]).expect("corrupt vad"),
         }
         assert!(
-            SenseVoiceEngine::default()
+            OfflineAsrEngine::default()
                 .create_speech_detector(&config)
                 .is_none(),
             "{case}: unusable VAD must report None so the caller falls back"
@@ -281,6 +308,53 @@ fn missing_or_corrupt_vad_model_degrades_to_energy_gate_without_failing_voice() 
         );
         assert_eq!(decode.calls.load(Ordering::SeqCst), 1, "{case}");
     }
+}
+
+struct StaticPieceDecoder;
+
+impl crate::voice::engine::NativeDecoder for StaticPieceDecoder {
+    fn decode_piece(
+        &self,
+        _samples: &[f32],
+        hotwords_payload: Option<&str>,
+    ) -> Result<String, VoiceError> {
+        assert!(hotwords_payload.is_none());
+        Ok("片段。".into())
+    }
+}
+
+// Lifecycle contract at the manager level (RSS-study pin): recognizer creation stays == 1 across
+// many real start/stop sessions (config toggles simulated between sessions; factory model-free).
+#[test]
+fn persistent_recognizer_is_created_once_across_manager_sessions() {
+    use std::sync::atomic::AtomicUsize;
+
+    let creations = Arc::new(AtomicUsize::new(0));
+    let creations_c = Arc::clone(&creations);
+    let factory: Arc<crate::voice::engine::DecoderFactory> = Arc::new(move |_config, _profile| {
+        creations_c.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(StaticPieceDecoder) as Box<dyn crate::voice::engine::NativeDecoder>)
+    });
+    let engine = Arc::new(OfflineAsrEngine::with_factory_for_test(
+        crate::voice::engine::DecodeProfile::default(),
+        factory,
+    ));
+    let capture = FakeCapture::ok();
+    let (manager, _events, dir) =
+        harness_with(Arc::clone(&capture), engine.clone() as Arc<dyn VoiceEngine>);
+    assert_eq!(creations.load(Ordering::SeqCst), 0, "lazy at construction");
+    for _session in 0..4 {
+        let started = manager.start().expect("start");
+        capture.push_audio(16_000);
+        let transcript = manager.stop(&started.session_id).expect("stop");
+        assert_eq!(transcript.text, "片段。");
+        engine.prewarm(&VoiceModelConfig::in_dir(dir.path.clone()));
+    }
+    assert_eq!(
+        creations.load(Ordering::SeqCst),
+        1,
+        "one persistent recognizer across all sessions (no per-session recreate/idle-unload)"
+    );
 }
 
 fn feed_runtime_errors(kinds: &[ErrorKind], offsets_ms: &[u64]) -> CaptureBuffer {

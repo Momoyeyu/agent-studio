@@ -1,4 +1,4 @@
-// Code-mixed zh+en dictation probe (#10): isolates raw SenseVoiceSmall-int8 decode from pause
+// Code-mixed zh+en dictation probe (#10): isolates direct recognizer decode from pause
 // splitting, live segment commits, and Stop-tail handling. Opens zero audio devices; fixtures are
 // synthesized out-of-tree and never committed. Opt-in via `AGENT_STUDIO_VOICE_CODEMIX_DIR`.
 
@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 
 use agent_studio_lib::voice::types::{VoiceError, VoiceModelConfig, MODEL_DIR_ENV};
 use agent_studio_lib::voice::{
-    postprocess_asr_text, SenseVoiceEngine, SpeechDetector, VoiceEngine, VoiceManager,
+    postprocess_asr_text, OfflineAsrEngine, SpeechDetector, VoiceEngine, VoiceManager,
     DEFAULT_SAMPLE_RATE,
 };
 use sherpa_onnx::{
-    OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig,
+    OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig,
 };
 
 use super::metrics::{mixed_cer, word_units};
@@ -23,12 +23,10 @@ use super::wav::load_fixture_16k;
 const CODEMIX_DIR_ENV: &str = "AGENT_STUDIO_VOICE_CODEMIX_DIR";
 const POST_WAIT_ENV: &str = "AGENT_STUDIO_VOICE_CODEMIX_POST_WAIT_MS";
 const PACE_REALTIME: Duration = Duration::from_millis(100);
-// sherpa-onnx hotwords require `modified_beam_search`, which its SenseVoice backend rejects
-// (`Only greedy_search is supported at present`) by exiting the process, so no hotword path exists.
-const PATH_COUNT: usize = 6;
+const RAW_OFFLINE_MAX_SAMPLES: usize = 35 * DEFAULT_SAMPLE_RATE as usize;
+const PATH_COUNT: usize = 5;
 const PATH_LABELS: [&str; PATH_COUNT] = [
     "raw_single_pass",
-    "raw_lang_zh",
     "engine_split",
     "engine_clean",
     "pipeline_silero",
@@ -143,7 +141,7 @@ struct TextProbe {
 }
 
 struct TextProbedEngine {
-    inner: Arc<SenseVoiceEngine>,
+    inner: Arc<OfflineAsrEngine>,
     probe: Arc<Mutex<TextProbe>>,
     suppress_detector: bool,
 }
@@ -220,29 +218,38 @@ fn resolve_codemix_env() -> Option<(VoiceModelConfig, PathBuf, Duration)> {
     Some((config, dir, Duration::from_millis(post_wait_ms)))
 }
 
-fn raw_recognizer(config: &VoiceModelConfig, language: &str) -> OfflineRecognizer {
+// Unchunked reference decode on the pinned offline transducer (greedy, plain stream).
+fn raw_recognizer(config: &VoiceModelConfig) -> OfflineRecognizer {
     OfflineRecognizer::create(&OfflineRecognizerConfig {
         model_config: OfflineModelConfig {
-            sense_voice: OfflineSenseVoiceModelConfig {
-                model: Some(config.model_path().to_string_lossy().into_owned()),
-                language: Some(language.to_string()),
-                use_itn: config.use_itn,
+            transducer: OfflineTransducerModelConfig {
+                encoder: Some(config.encoder_path().to_string_lossy().into_owned()),
+                decoder: Some(config.decoder_path().to_string_lossy().into_owned()),
+                joiner: Some(config.joiner_path().to_string_lossy().into_owned()),
             },
             tokens: Some(config.tokens_path().to_string_lossy().into_owned()),
             num_threads: config.num_threads,
             provider: Some(config.provider.clone()),
             ..OfflineModelConfig::default()
         },
+        decoding_method: Some("greedy_search".to_string()),
         ..OfflineRecognizerConfig::default()
     })
     .expect("create raw recognizer")
 }
 
+// Safety guard: this offline transducer hard-aborts (uncatchable SIGABRT) past ~40.08 s of total
+// input [KD]; never feed >35 s into an unchunked reference decode.
 fn raw_single_pass(
     recognizer: &OfflineRecognizer,
     config: &VoiceModelConfig,
     pcm: &[f32],
 ) -> String {
+    assert!(
+        pcm.len() <= RAW_OFFLINE_MAX_SAMPLES,
+        "raw single-pass reference decode only runs <=35 s inputs ({} samples)",
+        pcm.len()
+    );
     let stream = recognizer.create_stream();
     stream.accept_waveform(config.sample_rate as i32, pcm);
     recognizer.decode(&stream);
@@ -261,7 +268,7 @@ struct PipelineRun {
 }
 
 fn run_pipeline(
-    engine: Arc<SenseVoiceEngine>,
+    engine: Arc<OfflineAsrEngine>,
     samples: Vec<f32>,
     suppress_detector: bool,
     post_wait: Duration,
@@ -381,9 +388,8 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     let Some((config, dir, post_wait)) = resolve_codemix_env() else {
         return;
     };
-    let engine = Arc::new(SenseVoiceEngine::default());
-    let raw = raw_recognizer(&config, &config.language);
-    let raw_zh = raw_recognizer(&config, "zh");
+    let engine = Arc::new(OfflineAsrEngine::default());
+    let raw = raw_recognizer(&config);
     let rate = DEFAULT_SAMPLE_RATE as f64;
 
     let mut groups: Vec<(&str, [Tally; PATH_COUNT])> = Vec::new();
@@ -406,7 +412,6 @@ fn code_mixed_english_token_recall_across_decode_paths() {
         let engine_clean = postprocess_asr_text(&engine_text);
         let texts = [
             raw_single_pass(&raw, &config, &pcm),
-            raw_single_pass(&raw_zh, &config, &pcm),
             engine_text,
             engine_clean,
         ];
@@ -416,7 +421,6 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             texts[0].as_str(),
             texts[1].as_str(),
             texts[2].as_str(),
-            texts[3].as_str(),
             silero.text.as_str(),
             energy.text.as_str(),
         ];
@@ -443,7 +447,7 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             case.script,
             case.english
         );
-        for (index, text) in all.iter().take(4).enumerate() {
+        for (index, text) in all.iter().take(3).enumerate() {
             println!(
                 "  {:<16}: {}",
                 PATH_LABELS[index],
@@ -451,7 +455,7 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             );
         }
         let (recovered, broken) =
-            engine_delta.record(case.stem.to_string(), &texts[2], case.english);
+            engine_delta.record(case.stem.to_string(), &texts[1], case.english);
         if !recovered.is_empty() || !broken.is_empty() {
             println!("  cleanup(engine)  : recovered={recovered:?} broken={broken:?}");
         }
