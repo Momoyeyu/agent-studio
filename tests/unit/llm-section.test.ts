@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { type ComponentType, createElement } from 'react'
+import { type ComponentType, createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -93,6 +93,9 @@ interface LlmProps {
 const { LlmSection } = await vi.importActual<{ LlmSection: ComponentType<LlmProps> }>(
   '../../src/renderer/src/components/settings/LlmSection.tsx'
 )
+const { TooltipProvider } = await vi.importActual<{
+  TooltipProvider: ComponentType<{ children?: ReactNode }>
+}>('../../src/ui/Tooltip.tsx')
 
 const cfg = (base_url: string, model: string, api_key = '') =>
   toLlmConfigView({ base_url, model, api_key })
@@ -112,7 +115,9 @@ const renderLlm = (props: LlmProps): string => {
   for (let pass = 0; pass < 10; pass += 1) {
     const before = harness.version()
     harness.begin()
-    html = renderToStaticMarkup(createElement(LlmSection, props))
+    html = renderToStaticMarkup(
+      createElement(TooltipProvider, null, createElement(LlmSection, props))
+    )
     harness.flush()
     if (harness.version() === before) break
   }
@@ -671,5 +676,19 @@ describe('LlmSection clearing Base URL with a saved key (#26.4)', () => {
     const html = renderLlm(props)
     expect(html).not.toContain('data-testid="setting-llm-clear-endpoint-hint"')
     expect(harness.byTestId.has(CLEAR_BOTH)).toBe(false)
+  })
+})
+
+describe('LlmSection model input reasoning-model hint (#26.5)', () => {
+  it('renders an icon-led tooltip hint next to the model field without inline clutter', () => {
+    const html = renderLlm(makeProps())
+    const hint = propsOf('setting-llm-model-hint')
+    const tip = String(hint.tooltip ?? '')
+    expect(tip).toContain('推理模型')
+    expect(tip).toMatch(/截断|超时/)
+    expect(tip).not.toMatch(/语音|音频|听写|润色|识别|\bvoice\b|\basr\b|\bpolish\b/i)
+    expect(html).toContain('lucide-info')
+    expect(hint['aria-label']).toBe('模型选择说明')
+    expect(html).not.toContain(`>${tip}<`)
   })
 })

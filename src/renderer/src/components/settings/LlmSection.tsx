@@ -1,4 +1,4 @@
-import { Check, Cloud, Eye, EyeOff, Laptop, TriangleAlert } from 'lucide-react'
+import { Check, Cloud, Eye, EyeOff, Info, Laptop, TriangleAlert } from 'lucide-react'
 import type { JSX, ReactNode } from 'react'
 import { useState } from 'react'
 import { Badge, Button, ConfirmDialog, cn, IconButton, Input } from '@/ui'
@@ -18,6 +18,7 @@ import {
   LLM_BASE_URL_PLACEHOLDER,
   LLM_ENDPOINT_INVALID_MESSAGE,
   LLM_MODEL_PLACEHOLDER,
+  LLM_REASONING_MODEL_HINT,
   resolveApiKeyPlaceholder,
 } from './llm-section-utils.ts'
 import { SettingGroup } from './SettingGroup.tsx'
@@ -132,7 +133,24 @@ const ModelRow = ({
   bindings: CommitInputBindings
   onChange: (value: string) => void
 }) => (
-  <SettingRow controlId="setting-llm-model" title="模型">
+  <SettingRow
+    controlId="setting-llm-model"
+    title="模型"
+    badge={
+      <IconButton
+        size="xs"
+        variant="ghost"
+        aria-label="模型选择说明"
+        tooltip={LLM_REASONING_MODEL_HINT}
+        tooltipSide="bottom"
+        data-testid="setting-llm-model-hint"
+        disabled={!loaded}
+        className="-my-0.5 h-5 w-5"
+      >
+        <Info aria-hidden="true" />
+      </IconButton>
+    }
+  >
     <div className="mt-2.5">
       <Input
         id="setting-llm-model"
