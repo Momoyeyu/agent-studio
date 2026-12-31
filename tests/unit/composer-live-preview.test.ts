@@ -13,10 +13,12 @@ import {
 import {
   buildComposerDecorations,
   type ComposerViewMode,
+} from '../../src/renderer/src/components/chat/composer-md-decorations.ts'
+import {
   HiddenMarkerWidget,
   TaskCheckboxWidget,
   toggleTaskEdit,
-} from '../../src/renderer/src/components/chat/composer-md-decorations.ts'
+} from '../../src/renderer/src/components/chat/composer-md-widgets.ts'
 
 interface Collected {
   marks: Array<{ from: number; to: number; cls: string; md: string | null }>
