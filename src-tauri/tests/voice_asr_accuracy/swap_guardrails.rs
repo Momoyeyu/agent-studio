@@ -535,3 +535,89 @@ fn target_matching_tiers_and_pause_stripping_stay_explicit() {
     pcm.extend_from_slice(&vec![0.2_f32; FRAME]);
     assert_eq!(strip_pause_frames(&pcm).len(), FRAME * 3);
 }
+
+// DISCLOSED DIAGNOSTIC / NON-GATING (#17, lead-authorized): runs ONLY the two items aborted after
+// clip 6's inline strict-gate assert in `offline_asr_transcribes_reference_and_attenuated_clips_
+// accurately` (en.wav -25dB, and the main.rs quiet-zh padded check with ORIGINAL assert semantics
+// recorded as booleans) plus its live streaming view. Records verbatim output + script/disputed
+// metrics via read-only scorers; asserts NO script correctness here (the strict gate in main.rs
+// stays completely unchanged and keeps asserting loudly).
+#[test]
+fn diagnostic_aborted_reference_items_non_gating() {
+    use agent_studio_lib::voice::capture::measure_speech_activity;
+
+    use super::script_scoring::{match_script_with_disputed, score_against_script};
+    use super::synth::{attenuate, pink_noise};
+    use super::{normalize_for_compare, EN_SCRIPT};
+
+    let Some((config, fixture_dir)) = resolve_harness_env() else {
+        return;
+    };
+    let report = |label: &str, script: &str, hyp: &str| {
+        let s = score_against_script(script, hyp);
+        let m = match_script_with_disputed(script, hyp);
+        let raw_exact = normalize_for_compare(script) == normalize_for_compare(hyp);
+        println!(
+            "DIAG-NONGATING [{label}] text={hyp:?} | raw_cer/wer/mixed={:.4}/{:.4}/{:.4} norm_cer/wer/tok={:.4}/{:.4}/{:.4} norm_exact_no_disputed={} raw_norm_exact={raw_exact} disputed={} {:?} mismatches={} first={:?} would_accept_strict(cap=1)={}",
+            s.raw_char_cer,
+            s.raw_word_wer,
+            s.raw_mixed_cer,
+            s.norm_char_cer,
+            s.norm_word_wer,
+            s.norm_token_cer,
+            m.exact_without_disputed(),
+            m.disputed_substitutions,
+            m.disputed_pairs,
+            m.mismatch_count,
+            m.mismatches.iter().take(3).collect::<Vec<_>>(),
+            m.accepted(1)
+        );
+    };
+    let engine = Arc::new(OfflineAsrEngine::new());
+    let t_warm = Instant::now();
+    engine.prewarm(&config);
+    println!("DIAG-NONGATING prewarm_ms={}", t_warm.elapsed().as_millis());
+    let en = load_fixture_16k(&fixture_dir, "en.wav");
+    let en_quiet = attenuate(&en, 25.0);
+    let t = Instant::now();
+    let en_text = engine
+        .transcribe(&config, &en_quiet)
+        .expect("en -25dB decode");
+    println!(
+        "DIAG-NONGATING [en.wav -25dB] decode_ms={}",
+        t.elapsed().as_millis()
+    );
+    report("en.wav -25dB", EN_SCRIPT, &en_text);
+
+    // Mirror main.rs's trailing padded check (zh -25dB inside 2 s pink -45dBFS each side).
+    let zh = load_fixture_16k(&fixture_dir, "zh.wav");
+    let mut padded = pink_noise(32_000, -45.0);
+    padded.extend_from_slice(&attenuate(&zh, 25.0));
+    padded.extend_from_slice(&pink_noise(32_000, -45.0));
+    let stats = measure_speech_activity(&padded);
+    let padded_text = engine.transcribe(&config, &padded).expect("padded decode");
+    println!(
+        "DIAG-NONGATING [main.rs padded zh -25dB pink -45dBFS] original_assert_speech_gate_would_pass={} original_assert_nonempty_would_pass={} rms_dbfs={:.1} p50={:.1}",
+        stats.is_speech,
+        !normalize_for_compare(&padded_text).is_empty(),
+        stats.rms_dbfs,
+        stats.frame_p50_dbfs
+    );
+    report("main.rs padded zh -25dB", ZH_SCRIPT, &padded_text);
+    // Live streaming view (fast-paced, identical pace to streaming.rs's quiet check; NON-GATING).
+    let (probed, probe) = ProbedEngine::new(Arc::clone(&engine));
+    let (live_text, commits, stop_ms) = run_paced(probed, padded, Duration::from_millis(25));
+    let (partials, first_partial_ms) = {
+        let p = probe.lock().expect("probe");
+        (
+            p.partials.len(),
+            p.partials
+                .first()
+                .map(|(n, _)| (*n as u64) * 1_000 / u64::from(DEFAULT_SAMPLE_RATE)),
+        )
+    };
+    println!(
+        "DIAG-NONGATING [padded live (25ms/chunk pace)] engine_partial_calls={partials} first_partial_at_clip_ms={first_partial_ms:?} commits={commits} stop_ms={stop_ms}"
+    );
+    report("padded live (fast-paced)", ZH_SCRIPT, &live_text);
+}

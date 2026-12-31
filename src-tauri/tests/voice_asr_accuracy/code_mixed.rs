@@ -397,6 +397,13 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     let mut engine_delta = CleanupDelta::default();
     let mut stop_delta = CleanupDelta::default();
     let mut non_empty = 0;
+    // Additive reporting-only counters (explicit tiers + empty-clip counts); existing Tally,
+    // labels, scoring & assertions above/below remain completely unchanged.
+    let mut exact_hits = [0usize; PATH_COUNT];
+    let mut letters_hits = [0usize; PATH_COUNT];
+    let mut target_total = 0usize;
+    let mut empty_clips = [0usize; PATH_COUNT];
+    let mut clips_loaded = 0usize;
 
     println!(
         "=== code_mixed per-phrase results (post_wait={}ms) ===",
@@ -434,6 +441,17 @@ fn code_mixed_english_token_recall_across_decode_paths() {
         for (index, text) in all.iter().enumerate() {
             slot[index].record(case, text);
             overall[index].record(case, text);
+        }
+        // Additive reporting-only tiers (exact / permissive letters-only) + empty-output tracking.
+        clips_loaded += 1;
+        target_total += case.english.len();
+        for (index, text) in all.iter().enumerate() {
+            empty_clips[index] += usize::from(text.trim().is_empty());
+            for token in case.english {
+                let hits = super::swap_guardrails::score_target(text, token);
+                exact_hits[index] += usize::from(hits.exact_token);
+                letters_hits[index] += usize::from(hits.letters_only);
+            }
         }
         if !silero.text.is_empty() {
             non_empty += 1;
@@ -479,6 +497,12 @@ fn code_mixed_english_token_recall_across_decode_paths() {
             energy.stop_samples,
             energy.total_samples
         );
+        println!(
+            "      energy_live: engine_partial_calls={} engine_final_calls={} empty_final={}",
+            energy.probe.partials.len(),
+            energy.probe.finals.len(),
+            energy.text.trim().is_empty()
+        );
         // Probe finals capture pre-cleanup Stop-tail decodes (committed chunks are cleaned per commit).
         for (label, run) in [("silero", &silero), ("energy", &energy)] {
             for (n, final_text) in &run.probe.finals {
@@ -507,6 +531,28 @@ fn code_mixed_english_token_recall_across_decode_paths() {
     println!("\n=== cleanup stage delta (pre-cleanup decode -> postprocess_asr_text) ===");
     println!("  {}", engine_delta.summary_line("engine_split"));
     println!("  {}", stop_delta.summary_line("stop_tail"));
+    // Additive reporting-only tier summary (existing Tally & assertions unchanged). Recognizer
+    // shape in this test: ONE persistent shipped Q3a engine (shared by clips/pipelines) PLUS one
+    // harness-only raw single-pass reference recognizer (co-resident probe shape).
+    println!(
+        "\n=== additive explicit tiers (clips={clips_loaded}, targets={target_total}, post_wait={}ms) ===",
+        post_wait.as_millis()
+    );
+    for (index, label) in PATH_LABELS.iter().enumerate() {
+        println!(
+            "  {label:<16} exact={}/{} substring={}/{} letters_only={}/{} empty_clips={}/{clips_loaded}",
+            exact_hits[index],
+            target_total,
+            overall[index].matched,
+            target_total,
+            letters_hits[index],
+            target_total,
+            empty_clips[index],
+        );
+    }
+    println!(
+        "  note: energy-fallback path disables Silero (TTS dynamic-range caveat applies; empty/gated clips shown above)."
+    );
     assert!(
         engine_delta.broken.is_empty() && stop_delta.broken.is_empty(),
         "cleanup lost previously recognized English tokens"
