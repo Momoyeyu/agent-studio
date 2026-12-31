@@ -4,8 +4,7 @@ import { api } from '../../api.ts'
 import { ensureLlmSettingsLoaded, getLlmSettingsSnapshot } from '../../llm-settings-store.ts'
 import { clearVoicePolishRevert } from '../../voice-polish-revert.ts'
 import { hasOpenChatOverlay } from './composer-action.ts'
-import type { ComposerEditorHandle } from './composer-handle.ts'
-import { captureComposerCaret } from './composer-insert-text.ts'
+import type { ComposerCaret, ComposerEditorHandle } from './composer-handle.ts'
 import {
   createVoiceInputController,
   shouldCancelRecordingOnEscape,
@@ -71,11 +70,10 @@ export const useVoiceInput = ({
 
   const controller = useMemo(
     () =>
-      createVoiceInputController<Range>({
+      createVoiceInputController<ComposerCaret>({
         bridge: api,
         isDisabled: () => latest.current.disabled,
-        captureCaret: () =>
-          captureComposerCaret(latest.current.composerRef?.current?.getElement() ?? null),
+        captureCaret: () => latest.current.composerRef?.current?.captureCaret() ?? null,
         insertTranscript: (text, caret, raw) =>
           latest.current.composerRef?.current?.commitVoicePartial(text, caret, raw),
         setPartialText: (text, caret) =>

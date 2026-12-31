@@ -1,0 +1,42 @@
+@import "../../../src/renderer/src/index.css";
+@source "../../../src/renderer/src";
+@source "../../../src/ui";
+
+html,
+body {
+  overflow: auto;
+  height: auto;
+}
+
+.harness-shell {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 16px;
+  user-select: none;
+}
+
+.harness-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--as-label-secondary);
+}
+
+.harness-controls button {
+  padding: 2px 8px;
+  border: 1px solid var(--as-border);
+  border-radius: var(--as-radius-xs);
+  color: var(--as-label-primary);
+}
+
+.harness-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.harness-timeline:empty {
+  display: none;
+}

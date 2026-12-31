@@ -11,10 +11,6 @@ import {
 } from '../../src/renderer/src/components/chat/composer-action.ts'
 import { submitChatDraft } from '../../src/renderer/src/components/chat/composer-send.ts'
 import {
-  buildRichComposerHandlers,
-  type RichComposerHandlerDeps,
-} from '../../src/renderer/src/components/chat/rich-composer-handlers.ts'
-import {
   DELIVERY_REQUEST_FAILED,
   describeDeliveryFailure,
   describeSendNowOutcome,
@@ -24,6 +20,7 @@ import {
 import { getChatDraft, getNodeChatState, setChatDraft } from '../../src/renderer/src/store-chat.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 import type { CommandPreset, MessageDeliveryResult } from '../../src/shared/types.ts'
+import { createHeadlessComposer } from './helpers/cm-headless-editor.ts'
 
 interface MockButtonProps {
   children?: ReactNode
@@ -75,14 +72,18 @@ const { ComposerToolbar } = await vi.importActual<{
 
 beforeEach(() => harness.clicks.clear())
 
-type KeyDownEvent = Parameters<ReturnType<typeof buildRichComposerHandlers>['onKeyDown']>[0]
-type Modifiers = Partial<{ metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }>
+type Modifiers = Partial<{
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  key: string
+}>
 
-const keyPress = (key: string, mods: Modifiers = {}, native: Record<string, unknown> = {}) => {
+const keyPress = (key: string, mods: Modifiers = {}) => {
   const preventDefault = vi.fn()
-  const init = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods }
-  const event = { key, ...init, nativeEvent: { key, ...native }, preventDefault }
-  return { event: event as unknown as KeyDownEvent, preventDefault }
+  const init = { key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods }
+  return { event: init, preventDefault }
 }
 
 describe('send-now shortcut detection', () => {
@@ -106,64 +107,45 @@ describe('send-now shortcut detection', () => {
   })
 })
 
-const makeDeps = (overrides: Partial<RichComposerHandlerDeps> = {}): RichComposerHandlerDeps =>
-  ({
-    canSend: true,
-    canSendNow: true,
-    hasVoicePartial: () => false,
-    composingRef: { current: false },
-    composingEnterSeenRef: { current: false },
-    confirmEnterPendingRef: { current: false },
-    lastCompositionEndAtRef: { current: null },
-    resetComposition: vi.fn(),
-    pickerOpen: false,
-    items: [{ kind: 'file', target: { kind: 'file', path: 'a.ts' }, path: 'a.ts', indices: [] }],
-    selectMention: vi.fn(),
-    onSend: vi.fn(),
-    onSendNow: vi.fn(),
-    ...overrides,
-  }) as unknown as RichComposerHandlerDeps
-
-describe('rich composer send-now keyboard routing', () => {
-  it('routes Cmd/Ctrl+Enter to onSendNow when available and plain onSend otherwise', () => {
-    for (const mods of [{ metaKey: true }, { ctrlKey: true }]) {
-      const deps = makeDeps({ canSendNow: true })
-      const press = keyPress('Enter', mods)
-      buildRichComposerHandlers(deps).onKeyDown(press.event)
-      expect(press.preventDefault).toHaveBeenCalledOnce()
-      expect(deps.onSendNow).toHaveBeenCalledOnce()
-      expect(deps.onSend).not.toHaveBeenCalled()
+describe('composer send-now keyboard routing (CM6 editor)', () => {
+  it('routes Cmd/Ctrl+Enter to send-now when available and plain send otherwise', () => {
+    for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
+      const busy = createHeadlessComposer({ doc: 'go', canSendNow: true })
+      const result = busy.pressEnter(modifier)
+      expect(result.event.preventDefault).toHaveBeenCalledOnce()
+      expect(busy.onSendNow).toHaveBeenCalledOnce()
+      expect(busy.onSend).not.toHaveBeenCalled()
     }
-    const idle = makeDeps({ canSendNow: false, canSend: true })
-    const press = keyPress('Enter', { metaKey: true })
-    buildRichComposerHandlers(idle).onKeyDown(press.event)
-    expect(press.preventDefault).toHaveBeenCalledOnce()
+    const idle = createHeadlessComposer({ doc: 'go', canSendNow: false, canSend: true })
+    const result = idle.pressEnter({ metaKey: true })
+    expect(result.event.preventDefault).toHaveBeenCalledOnce()
     expect(idle.onSend).toHaveBeenCalledOnce()
     expect(idle.onSendNow).not.toHaveBeenCalled()
   })
   it('ignores Cmd+Enter during IME composition, native isComposing, and keyCode 229', () => {
-    const cases: Array<[Partial<RichComposerHandlerDeps>, Record<string, unknown>]> = [
-      [{ composingRef: { current: true } }, {}],
-      [{}, { isComposing: true }],
-      [{}, { keyCode: 229 }],
-    ]
-    for (const [overrides, native] of cases) {
-      const deps = makeDeps(overrides)
-      const press = keyPress('Enter', { metaKey: true }, native)
-      buildRichComposerHandlers(deps).onKeyDown(press.event)
-      expect(press.preventDefault).not.toHaveBeenCalled()
-      expect(deps.onSendNow).not.toHaveBeenCalled()
-      expect(deps.onSend).not.toHaveBeenCalled()
+    for (const native of [{}, { isComposing: true }, { keyCode: 229 }]) {
+      const editor = createHeadlessComposer({ doc: 'go', canSendNow: true })
+      if (Object.keys(native).length === 0) editor.startComposition()
+      const result = editor.pressEnter({ metaKey: true, ...native })
+      expect(result.event.preventDefault).not.toHaveBeenCalled()
+      expect(editor.onSendNow).not.toHaveBeenCalled()
+      expect(editor.onSend).not.toHaveBeenCalled()
     }
   })
   it('selects the active mention on Cmd+Enter while the picker is open', () => {
-    const deps = makeDeps({ pickerOpen: true, activeIndex: 0, canSendNow: true })
-    const press = keyPress('Enter', { metaKey: true })
-    buildRichComposerHandlers(deps).onKeyDown(press.event)
-    expect(press.preventDefault).toHaveBeenCalledOnce()
-    expect(deps.selectMention).toHaveBeenCalledWith(deps.items[0])
-    expect(deps.onSendNow).not.toHaveBeenCalled()
-    expect(deps.onSend).not.toHaveBeenCalled()
+    const selected = vi.fn(() => true)
+    const editor = createHeadlessComposer({
+      doc: '@fi',
+      canSendNow: true,
+      hasMentionTrigger: () => true,
+      selectMentionOnEnter: selected,
+    })
+    editor.setCaret(3)
+    const result = editor.pressEnter({ metaKey: true })
+    expect(result.event.preventDefault).toHaveBeenCalledOnce()
+    expect(selected).toHaveBeenCalledOnce()
+    expect(editor.onSendNow).not.toHaveBeenCalled()
+    expect(editor.onSend).not.toHaveBeenCalled()
   })
 })
 

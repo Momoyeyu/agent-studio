@@ -10,9 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VoiceBridge } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
 import { createHostOrderedVoiceBridge } from './helpers/voice-bridge-fake.ts'
 
-const TEXT_NODE = 3
-const ELEMENT_NODE = 1
-
 const hookRuntime = vi.hoisted(() => {
   interface Slot {
     kind: string
@@ -149,189 +146,88 @@ const { ComposerVoiceAction } = await vi.importActual<{
 }>('../../src/renderer/src/components/chat/ComposerVoiceAction.tsx')
 
 import { resolveComposerAction } from '../../src/renderer/src/components/chat/composer-action.ts'
-import { getHostSelectionRange } from '../../src/renderer/src/components/chat/composer-dom.ts'
-import type { ComposerEditorHandle } from '../../src/renderer/src/components/chat/composer-handle.ts'
-import { insertTextAtSavedCaret } from '../../src/renderer/src/components/chat/composer-insert-text.ts'
+import { parseComposerWire } from '../../src/renderer/src/components/chat/composer-doc.ts'
+import { buildExternalDraftDispatch } from '../../src/renderer/src/components/chat/composer-editor-bindings.ts'
+import type {
+  ComposerCaret,
+  ComposerEditorHandle,
+} from '../../src/renderer/src/components/chat/composer-handle.ts'
 import { resetLlmSettingsStoreForTest } from '../../src/renderer/src/llm-settings-store.ts'
+import {
+  formatReferenceToken,
+  type ReferenceTarget,
+} from '../../src/renderer/src/reference-tokens.ts'
 import { setChatDraft } from '../../src/renderer/src/store-chat.ts'
 import {
   clearVoicePolishRevert,
   getVoicePolishRevert,
   retainVoicePolishRevert,
 } from '../../src/renderer/src/voice-polish-revert.ts'
+import { createHeadlessComposer } from './helpers/cm-headless-editor.ts'
 
-interface FakeNode {
-  nodeType: number
-  parentNode: FakeNode | null
-  childNodes: FakeNode[]
-  data: string
-  attrs: Set<string>
-  readonly textContent: string
-  hasAttribute: (name: string) => boolean
-}
+const ROUTER_TARGET: ReferenceTarget = { kind: 'node', nodeId: 'n-router', fallbackName: 'Router' }
 
-const makeText = (value: string): FakeNode => {
-  const node: FakeNode = {
-    nodeType: TEXT_NODE,
-    parentNode: null,
-    childNodes: [],
-    data: value,
-    attrs: new Set(),
-    get textContent() {
-      return node.data
-    },
-    hasAttribute: () => false,
-  }
-  return node
-}
-
-const makeElement = (attrs: string[], children: FakeNode[]): FakeNode => {
-  const node: FakeNode = {
-    nodeType: ELEMENT_NODE,
-    parentNode: null,
-    childNodes: children,
-    data: '',
-    attrs: new Set(attrs),
-    get textContent() {
-      return children.map((child) => child.textContent).join('')
-    },
-    hasAttribute: (name) => node.attrs.has(name),
-  }
-  for (const child of children) child.parentNode = node
-  return node
-}
-
-const containsNode = (root: FakeNode, target: FakeNode): boolean => {
-  let current: FakeNode | null = target
-  while (current) {
-    if (current === root) return true
-    current = current.parentNode
-  }
-  return false
-}
-
-const createRange = (container: FakeNode, offset: number) => {
-  const range = {
-    startContainer: container,
-    startOffset: offset,
-    endContainer: container,
-    endOffset: offset,
-    get commonAncestorContainer() {
-      return range.startContainer
-    },
-    selectNodeContents(node: FakeNode) {
-      range.startContainer = node
-      range.endContainer = node
-      range.startOffset = 0
-      range.endOffset = node.childNodes.length
-    },
-    collapse(toStart: boolean) {
-      if (toStart) {
-        range.endContainer = range.startContainer
-        range.endOffset = range.startOffset
-        return
-      }
-      range.startContainer = range.endContainer
-      range.startOffset = range.endOffset
-    },
-    cloneRange: () => createRange(range.startContainer, range.startOffset),
-  }
-  return range
-}
-
+// Backs voice UX tests with a real headless CM6 composer (real EditorState/transactions/session);
+// handle methods delegate to the real implementation with spies where tests assert call routing.
 const createComposerHost = () => {
-  const before = makeText('hello ')
-  const chip = makeElement(['data-as-ref'], [makeText('@Router')])
-  const after = makeText(' world')
-  const ranges: Array<ReturnType<typeof createRange>> = []
-  const selection = {
-    get rangeCount() {
-      return ranges.length
-    },
-    getRangeAt: (index: number) => ranges[index],
-    removeAllRanges: () => {
-      ranges.length = 0
-    },
-    addRange: (range: ReturnType<typeof createRange>) => {
-      ranges.length = 0
-      ranges.push(range)
-    },
-    get anchorNode() {
-      return ranges[0]?.startContainer ?? null
-    },
-    get anchorOffset() {
-      return ranges[0]?.startOffset ?? 0
-    },
-    get focusNode() {
-      return ranges[0]?.endContainer ?? null
-    },
-    get focusOffset() {
-      return ranges[0]?.endOffset ?? 0
-    },
-    get isCollapsed() {
-      const range = ranges[0]
-      return (
-        !range ||
-        (range.startContainer === range.endContainer && range.startOffset === range.endOffset)
-      )
-    },
-  }
-  const doc = {
-    getSelection: () => selection,
-    createRange: () => createRange(before, 0),
-  }
-  const host = makeElement([], [before, chip, after]) as FakeNode & {
-    ownerDocument: typeof doc
-    contains: (other: FakeNode) => boolean
-    focus: ReturnType<typeof vi.fn<() => void>>
-  }
-  host.ownerDocument = doc
-  host.contains = (other) => containsNode(host, other)
-  host.focus = vi.fn<() => void>()
-
-  const insertSegments = (target: FakeNode, segments: Array<{ type: string; text?: string }>) => {
-    const range = getHostSelectionRange(target as unknown as HTMLElement) as unknown as ReturnType<
-      typeof createRange
-    > | null
-    const text = segments.map((s) => (s.type === 'text' ? (s.text ?? '') : '')).join('')
-    if (!range || !text) return
-    if (range.startContainer === host) {
-      const last = host.childNodes.at(-1)
-      if (last && last.nodeType === TEXT_NODE) last.data += text
-      return
-    }
-    const node = range.startContainer
-    node.data = node.data.slice(0, range.startOffset) + text + node.data.slice(range.endOffset)
-  }
-
+  const token = formatReferenceToken(ROUTER_TARGET)
+  const prefix = 'hello '
+  const initialDoc = `${prefix}${token} world`
+  const afterStart = prefix.length + token.length
+  const headless = createHeadlessComposer({ nodeId: 'n-1', doc: initialDoc })
+  const base = headless.handle
+  const setVoicePartial = vi.fn<ComposerEditorHandle['setVoicePartial']>((text, caret) =>
+    base.setVoicePartial(text, caret)
+  )
+  const revertVoicePolish = vi.fn<ComposerEditorHandle['revertVoicePolish']>((polished, raw) =>
+    base.revertVoicePolish(polished, raw)
+  )
   const handle: ComposerEditorHandle = {
-    getElement: () => host as unknown as HTMLElement,
-    focus: () => host.focus(),
-    moveCaretToEnd: vi.fn(),
-    insertReference: vi.fn(),
-    insertText: (text, targetRange) => {
-      insertTextAtSavedCaret(
-        host as unknown as HTMLElement,
-        text,
-        targetRange,
-        insertSegments as never
-      )
-    },
-    setVoicePartial: vi.fn(),
-    commitVoicePartial: (text, targetRange, raw) => {
-      insertTextAtSavedCaret(
-        host as unknown as HTMLElement,
-        text,
-        targetRange,
-        insertSegments as never
-      )
-      if (raw) retainVoicePolishRevert('n-1', raw, text)
-    },
-    clearVoicePartial: vi.fn(),
-    hasVoicePartial: vi.fn(() => false),
-    revertVoicePolish: vi.fn(),
+    ...base,
+    setVoicePartial,
+    revertVoicePolish,
   }
-  return { host, before, chip, after, selection, handle }
+  const placeCaretInAfter = (offset: number) => {
+    headless.setCaret(afterStart + offset)
+    headless.rawView.hasFocus = true
+  }
+  const placeCaretAt = (offset: number) => {
+    headless.setCaret(offset)
+    headless.rawView.hasFocus = true
+  }
+  const clearSelection = () => {
+    headless.rawView.hasFocus = false
+  }
+  const replaceDraftExternally = (text: string) => {
+    const doc = headless.text()
+    const spec = buildExternalDraftDispatch({ doc, length: doc.length, hasFocus: false }, text)
+    if (spec) headless.rawView.dispatch(spec)
+  }
+  return {
+    headless,
+    handle,
+    initialDoc,
+    token,
+    afterStart,
+    placeCaretInAfter,
+    placeCaretAt,
+    clearSelection,
+    replaceDraftExternally,
+    text: () => headless.text(),
+    afterText: () => headless.text().slice(afterStart),
+    beforeText: () => headless.text().slice(0, prefix.length),
+    refsInDraft: () => parseComposerWire(headless.text()).filter((s) => s.type === 'ref'),
+    focusSpy: () => headless.rawView.focus,
+    hasPreview: () => headless.hasPreview(),
+    commitDictatedPolished: (atPos: number, polished: string, raw: string) => {
+      const caret: ComposerCaret = {
+        nodeId: 'n-1',
+        pos: atPos,
+        generation: headless.voice.syncGeneration(),
+      }
+      headless.voice.commitPreview(polished, caret, raw)
+    },
+  }
 }
 
 const flush = async () => {
@@ -396,8 +292,8 @@ describe('composer voice input UX', () => {
     })
     composer = createComposerHost()
     composerRef = { current: composer.handle }
-    class StubDomNode {}
-    Object.assign(StubDomNode, { TEXT_NODE, ELEMENT_NODE })
+    function StubDomNode() {}
+    Object.assign(StubDomNode, { TEXT_NODE: 3, ELEMENT_NODE: 1 })
     vi.stubGlobal('Node', StubDomNode)
     vi.stubGlobal('window', {
       addEventListener: (type: string, fn: (event: Record<string, unknown>) => void) => {
@@ -458,7 +354,7 @@ describe('composer voice input UX', () => {
   })
 
   it('records, shows m:ss timer, and inserts the transcript at the saved caret without clobbering text or @ chips', async () => {
-    composer.selection.addRange(createRange(composer.after, 2))
+    composer.placeCaretInAfter(2)
     expect(render()).toContain('data-voice-state="idle"')
 
     harness.clicks.get('composer-voice-action')?.()
@@ -495,36 +391,32 @@ describe('composer voice input UX', () => {
     })
     expect(render()).toContain('3:05')
 
-    composer.selection.removeAllRanges()
+    composer.clearSelection()
     harness.clicks.get('composer-voice-action')?.()
     expect(render()).toContain('data-voice-state="transcribing"')
     expect(render()).toContain('正在识别…')
     await flush()
 
     expect(harness.api.voiceStop).toHaveBeenCalledWith('vs-1')
-    expect(composer.before.data).toBe('hello ')
-    expect(composer.after.data).toBe(' w语音内容orld')
-    expect(composer.host.childNodes).toEqual([composer.before, composer.chip, composer.after])
-    expect(composer.chip.hasAttribute('data-as-ref')).toBe(true)
-    expect(composer.host.focus).toHaveBeenCalled()
+    expect(composer.beforeText()).toBe('hello ')
+    expect(composer.afterText()).toBe(' w语音内容orld')
+    expect(composer.refsInDraft()).toHaveLength(1)
+    expect(composer.headless.wire()).toContain(composer.token)
+    expect(composer.focusSpy()).toHaveBeenCalled()
     expect(harness.api.sendMessage).not.toHaveBeenCalled()
     expect(render()).toContain('data-voice-state="idle"')
   })
 
-  it('falls back to end-of-draft when the saved caret was detached mid-recording', async () => {
-    composer.selection.addRange(createRange(composer.after, 1))
+  it('falls back to end-of-draft when the draft was externally rebuilt mid-recording (detached caret)', async () => {
+    composer.placeCaretInAfter(1)
     render()
     harness.clicks.get('composer-voice-action')?.()
     await flush()
-    for (const child of composer.host.childNodes) child.parentNode = null
-    const rebuilt = makeText('rebuilt')
-    rebuilt.parentNode = composer.host
-    composer.host.childNodes = [rebuilt]
-    composer.selection.removeAllRanges()
+    composer.replaceDraftExternally('rebuilt')
+    composer.clearSelection()
     harness.clicks.get('composer-voice-action')?.()
     await flush()
-    expect(rebuilt.data).toBe('rebuilt语音内容')
-    expect(composer.after.data).toBe(' world')
+    expect(composer.text()).toBe('rebuilt语音内容')
   })
 
   it('Escape cancels recording with no overlay, but yields to an open @ mention popup', async () => {
@@ -543,7 +435,7 @@ describe('composer voice input UX', () => {
     expect(handled.defaultPrevented).toBe(true)
     expect(handled.propagationStopped).toBe(true)
     expect(harness.api.voiceCancel).toHaveBeenCalledWith('vs-1')
-    expect(composer.after.data).toBe(' world')
+    expect(composer.text()).toBe(composer.initialDoc)
     expect(render()).toContain('data-voice-state="idle"')
   })
 
@@ -554,14 +446,14 @@ describe('composer voice input UX', () => {
     render()
     harness.clicks.get('composer-voice-cancel')?.()
     expect(harness.api.voiceCancel).toHaveBeenCalledWith('vs-1')
-    expect(composer.before.data).toBe('hello ')
-    expect(composer.after.data).toBe(' world')
+    expect(composer.text()).toBe(composer.initialDoc)
+    expect(composer.hasPreview()).toBe(false)
     expect(harness.api.voiceStop).not.toHaveBeenCalled()
     expect(render()).toContain('data-voice-state="idle"')
   })
 
-  it('routes live partialText to the provisional span and holds it through transcribing', async () => {
-    composer.selection.addRange(createRange(composer.after, 2))
+  it('routes live partialText to the provisional preview and holds it through transcribing', async () => {
+    composer.placeCaretInAfter(2)
     render()
     harness.clicks.get('composer-voice-action')?.()
     await flush()
@@ -594,7 +486,8 @@ describe('composer voice input UX', () => {
     expect(setPartial).toHaveBeenCalledTimes(1)
     await flush()
     expect(setPartial).toHaveBeenLastCalledWith('', null)
-    expect(composer.after.data).toBe(' w语音内容orld')
+    expect(composer.afterText()).toBe(' w语音内容orld')
+    expect(composer.hasPreview()).toBe(false)
     expect(harness.api.sendMessage).not.toHaveBeenCalled()
   })
 
@@ -685,9 +578,12 @@ describe('composer voice input UX', () => {
       expect(harness.clicks.has('composer-voice-revert')).toBe(false)
     })
 
-    it('renders an icon-only focus-safe button and swaps polished text back to raw once', () => {
-      setChatDraft('n-1', `请查收：${POLISHED}`)
-      retainVoicePolishRevert('n-1', RAW, POLISHED)
+    it('renders an icon-only focus-safe button and swaps polished text back to raw through the editor', () => {
+      const editorPrefix = '请查收：'
+      composer.replaceDraftExternally(editorPrefix)
+      composer.commitDictatedPolished(editorPrefix.length, POLISHED, RAW)
+      setChatDraft('n-1', `${editorPrefix}${POLISHED}`)
+      expect(getVoicePolishRevert('n-1')).toEqual({ raw: RAW, polished: POLISHED })
 
       const html = render()
       expect(html).toContain('data-testid="composer-voice-revert"')
@@ -702,15 +598,22 @@ describe('composer voice input UX', () => {
       harness.clicks.get('composer-voice-revert')?.()
       expect(composer.handle.revertVoicePolish).toHaveBeenCalledTimes(1)
       expect(composer.handle.revertVoicePolish).toHaveBeenCalledWith(POLISHED, RAW)
+      expect(composer.text()).toBe(`${editorPrefix}${RAW}`)
       expect(getVoicePolishRevert('n-1')).toBeNull()
       expect(render()).not.toContain('composer-voice-revert')
     })
 
-    it('hides immediately when the editor invalidates the insertion, even if the same text remains', () => {
-      setChatDraft('n-1', POLISHED)
-      retainVoicePolishRevert('n-1', RAW, POLISHED)
+    it('hides immediately when the editor invalidates the insertion, even if identical text remains', () => {
+      const doc = POLISHED.repeat(2)
+      composer.replaceDraftExternally(doc)
+      composer.commitDictatedPolished(POLISHED.length, POLISHED, RAW)
+      setChatDraft('n-1', POLISHED.repeat(3))
       expect(render()).toContain('composer-voice-revert')
-      clearVoicePolishRevert('n-1')
+      // User deletes the inserted (second) copy; an identical original remains at the start.
+      composer.headless.rawView.dispatch({
+        changes: { from: POLISHED.length, to: POLISHED.length * 2 },
+      })
+      expect(getVoicePolishRevert('n-1')).toBeNull()
       expect(render()).not.toContain('composer-voice-revert')
     })
 
