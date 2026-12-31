@@ -16,7 +16,67 @@ import {
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { cachedFileState, SENSEVOICE_FILES } from './fetch-voice-model.mjs'
+import {
+  ASR_FILES,
+  ASR_SUBDIR,
+  cachedFileState,
+  LEGACY_VOICE_SUBDIR,
+} from './fetch-voice-model.mjs'
+
+// Engine-neutral layout: .voice-model/asr -> runtime/voice/asr (matches Rust resource subdir).
+export const VOICE_CACHE_SUBPATH = join('.voice-model', ASR_SUBDIR)
+export const VOICE_RUNTIME_SUBPATH = join('voice', ASR_SUBDIR)
+export const LEGACY_VOICE_RUNTIME_SUBPATH = join('voice', LEGACY_VOICE_SUBDIR)
+
+export const assertNoLegacyVoiceDir = (runtimeDir) => {
+  const legacy = join(runtimeDir, LEGACY_VOICE_RUNTIME_SUBPATH)
+  if (existsSync(legacy)) {
+    throw new Error(
+      `Stale legacy voice staging directory present (${LEGACY_VOICE_RUNTIME_SUBPATH}); re-run node scripts/stage-tauri-runtime.mjs to rebuild staging cleanly`
+    )
+  }
+}
+
+const listVoiceContractProblems = (dir, files) => {
+  const problems = []
+  for (const file of files) {
+    const { state } = cachedFileState(dir, file)
+    if (state !== 'ok') problems.push(`${file.name} (${state})`)
+  }
+  return problems
+}
+
+const verifyVoiceModel = (dir, env, label, files) => {
+  if (!existsSync(dir)) {
+    if (env.AGENT_STUDIO_REQUIRE_VOICE?.trim() === '1') {
+      throw new Error(
+        `${label} missing at ${dir}. Run node scripts/fetch-voice-model.mjs and re-stage.`
+      )
+    }
+    return false
+  }
+  for (const file of files) {
+    const { state } = cachedFileState(dir, file)
+    if (state !== 'ok') {
+      throw new Error(
+        `${label} corrupt: ${file.name} (${state}). Run node scripts/fetch-voice-model.mjs and re-stage.`
+      )
+    }
+  }
+  return true
+}
+
+const copyStagedVoiceModel = (repoRoot, runtimeDir, files) => {
+  const cache = join(repoRoot, VOICE_CACHE_SUBPATH)
+  const stagedDir = join(runtimeDir, VOICE_RUNTIME_SUBPATH)
+  for (const { name } of files) {
+    copyFilePreservingMode(join(cache, name), join(stagedDir, name))
+  }
+  const problems = listVoiceContractProblems(stagedDir, files)
+  if (problems.length > 0) {
+    throw new Error(`Staged voice model failed post-copy verification: ${problems.join(', ')}`)
+  }
+}
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MIN_NODE_MAJOR = 24
@@ -296,26 +356,6 @@ const stageStaticAssets = (repoRoot, runtimeDir, channel) => {
   )
 }
 
-const verifyVoiceModel = (dir, env, label) => {
-  if (!existsSync(dir)) {
-    if (env.AGENT_STUDIO_REQUIRE_VOICE?.trim() === '1') {
-      throw new Error(
-        `${label} missing at ${dir}. Run node scripts/fetch-voice-model.mjs and re-stage.`
-      )
-    }
-    return false
-  }
-  for (const file of SENSEVOICE_FILES) {
-    const { state } = cachedFileState(dir, file)
-    if (state !== 'ok') {
-      throw new Error(
-        `${label} corrupt: ${file.name} (${state}). Run node scripts/fetch-voice-model.mjs and re-stage.`
-      )
-    }
-  }
-  return true
-}
-
 const stageBundledNode = (runtimeDir, target, env) => {
   const configured = env.AGENT_STUDIO_BUNDLE_NODE_BIN?.trim()
   const sourceBin = realpathSync(configured || process.execPath)
@@ -469,32 +509,39 @@ export const stageRuntime = ({
   bundleNode = true,
   checkOnly = false,
   env = process.env,
+  voiceFiles = ASR_FILES,
 } = {}) => {
   let runtimeDir = join(repoRoot, '.tauri-staging', 'runtime')
   let nodeVersion = null
   let voiceStaged = false
   if (!checkOnly) {
     const buildInputs = assertBuildInputs(repoRoot)
+    // Verify the voice cache BEFORE wiping staging so a broken cache never destroys a good stage.
+    const shouldStageVoice = verifyVoiceModel(
+      join(repoRoot, VOICE_CACHE_SUBPATH),
+      env,
+      'Voice model cache',
+      voiceFiles
+    )
     runtimeDir = cleanRuntimeDir(repoRoot)
     stageBuildOutput(repoRoot, runtimeDir, buildInputs)
     stageNodeModules(repoRoot, runtimeDir, target)
     stageStaticAssets(repoRoot, runtimeDir, channel)
     if (bundleNode) nodeVersion = stageBundledNode(runtimeDir, target, env)
-    const cache = join(repoRoot, '.voice-model', 'sensevoice')
-    voiceStaged = verifyVoiceModel(cache, env, 'Voice model cache')
-    if (voiceStaged) {
-      for (const { name } of SENSEVOICE_FILES) {
-        copyFilePreservingMode(join(cache, name), join(runtimeDir, 'voice', 'sensevoice', name))
-      }
+    if (shouldStageVoice) {
+      copyStagedVoiceModel(repoRoot, runtimeDir, voiceFiles)
+      voiceStaged = true
     }
   }
   const { files, bytes } = verifyRuntime({ runtimeDir, channel, target, bundleNode })
+  assertNoLegacyVoiceDir(runtimeDir)
   if (checkOnly) {
     if (bundleNode) nodeVersion = readStagedNodeVersion(runtimeDir, target)
     voiceStaged = verifyVoiceModel(
-      join(runtimeDir, 'voice', 'sensevoice'),
+      join(runtimeDir, VOICE_RUNTIME_SUBPATH),
       env,
-      'Staged voice model'
+      'Staged voice model',
+      voiceFiles
     )
   }
   return {

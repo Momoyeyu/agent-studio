@@ -85,7 +85,7 @@ export const VoiceSection: (props: VoiceSectionProps) => JSX.Element = ({
             </span>
           }
           badge={<Badge tone="neutral">本机运行</Badge>}
-          description="使用本机 SenseVoice 模型离线识别，音频始终留在本机。"
+          description="使用本机离线模型识别语音，音频始终留在本机。"
         />
       </SettingGroup>
 

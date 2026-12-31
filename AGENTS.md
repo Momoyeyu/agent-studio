@@ -56,9 +56,9 @@ pnpm audit:boundaries
 
 - `pnpm test:ci` runs all of `tests/unit/` plus the SQLite service/recovery suites (`tests/integration/service.test.ts`, `tests/integration/recovery-manager.test.ts`) on macOS and Windows in `.github/workflows/ci.yml`. Prefer deterministic fake-timer unit tests over wall-clock sleeps, and put new long-lived behavior contracts in `tests/unit/` so they run automatically. Keep volatile full-screen TUI heuristics and real-PTY E2E suites out of `test:ci`; run them via `pnpm test`.
 - `pnpm audit:boundaries` verifies `out/main/kernel/index.js`, `out/main/cli/studio.js`, and `out/main/chunks/*.js` contain zero `electron` imports, and that `out/main/index.js` and `out/preload/` do not exist.
-- Offline ASR accuracy is verified headlessly by `src-tauri/tests/voice_asr_accuracy/`, which injects WAV PCM straight into `SenseVoiceEngine` and `VoiceManager` (no audio input or output device is opened). It skips cleanly unless `AGENT_STUDIO_VOICE_MODEL_DIR` and `AGENT_STUDIO_VOICE_FIXTURE_DIR` (git-ignored `.voice-fixtures/`, never committed) are set:
+- Offline ASR accuracy is verified headlessly by `src-tauri/tests/voice_asr_accuracy/`, which injects WAV PCM straight into the shipped offline ASR engine (via the `VoiceEngine` interface) and `VoiceManager` (no audio input or output device is opened). It skips cleanly unless `AGENT_STUDIO_VOICE_MODEL_DIR` (flat offline ASR asset directory, matching `.voice-model/asr/` fetched by `node scripts/fetch-voice-model.mjs` and bundled under `runtime/voice/asr/`) and `AGENT_STUDIO_VOICE_FIXTURE_DIR` (git-ignored `.voice-fixtures/`, never committed) are set:
   ```bash
-  AGENT_STUDIO_VOICE_MODEL_DIR="$PWD/.voice-model/sensevoice" \
+  AGENT_STUDIO_VOICE_MODEL_DIR="$PWD/.voice-model/asr" \
   AGENT_STUDIO_VOICE_FIXTURE_DIR="$PWD/.voice-fixtures" \
   cargo test --manifest-path src-tauri/Cargo.toml --test voice_asr_accuracy -- --nocapture
   ```
