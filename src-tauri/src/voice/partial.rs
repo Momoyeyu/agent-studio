@@ -239,11 +239,20 @@ fn run_once(
     if handles.stop.load(Ordering::Acquire) {
         return Step::Stop;
     }
+    // Stored cuts at or behind `committed.end` (unreachable today: cuts are chosen strictly ahead
+    // and cleared on commit) are dropped so selection re-evaluates below instead of previewing an
+    // over-long tail and leaving due-commit preemption blocked.
+    if audio
+        .pending_cut
+        .is_some_and(|cut| cut <= audio.committed.end)
+    {
+        audio.pending_cut = None;
+    }
     if audio.pending_cut.is_none() {
         audio.pending_cut =
             choose_commit_cut(audio.committed.end, end, &boundaries, &audio.samples);
     }
-    if let Some(cut) = audio.pending_cut.filter(|&cut| cut > audio.committed.end) {
+    if let Some(cut) = audio.pending_cut {
         return commit_segment(manager, generation, handles, audio, cut.min(end), end);
     }
     let started = Instant::now();
@@ -525,5 +534,396 @@ mod tests {
         let guard = lock_buffer(&buffer);
         assert_eq!(guard.sample_count(), total);
         assert_eq!(guard.retained_samples(), PRE_SPEECH_KEEP_SAMPLES);
+    }
+
+    // #30 (audit finding): a stored `pending_cut <= committed.end` is unreachable via public flows
+    // today (cuts are chosen strictly ahead and cleared on commit). These module-level tests build
+    // that state explicitly to pin the invariant before a model swap / hard length cap: stale cuts
+    // are discarded, selection re-evaluates immediately (so previews stay bounded to non-committing
+    // tails), due-commit preemption is restored, and frozen prefixes are never lost/re-committed.
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicUsize;
+
+    use crate::voice::capture::{AudioCapture, CaptureStream};
+    use crate::voice::types::VoiceError;
+
+    type ScriptedReply = Result<Option<String>, VoiceError>;
+
+    const RATE: usize = DEFAULT_SAMPLE_RATE as usize;
+
+    fn reply_text(text: &str) -> ScriptedReply {
+        Ok(Some(text.to_string()))
+    }
+
+    struct TempModelDir(PathBuf);
+
+    impl TempModelDir {
+        fn populated() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let unique = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let dir = std::env::temp_dir().join(format!(
+                "agent-studio-voice-partial-test-{}-{unique}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).expect("create temp model dir");
+            for name in ["model.int8.onnx", "tokens.txt", "silero_vad.onnx"] {
+                std::fs::write(dir.join(name), b"stub").expect("write stub");
+            }
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempModelDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // Gives `VoiceManager::start()` an idle capture that never pushes samples (its own worker
+    // stays silent), so every engine decode below comes from direct `run_once` calls.
+    struct EmptyStream;
+
+    impl CaptureStream for EmptyStream {}
+
+    struct EmptyCapture;
+
+    impl AudioCapture for EmptyCapture {
+        fn start(
+            &self,
+            _buffer: Arc<Mutex<CaptureBuffer>>,
+        ) -> Result<Box<dyn CaptureStream>, VoiceError> {
+            Ok(Box::new(EmptyStream))
+        }
+    }
+
+    struct ScriptedDetector {
+        fed: usize,
+        ready_after: usize,
+        boundaries: Vec<usize>,
+    }
+
+    impl ScriptedDetector {
+        fn hearing(boundaries: Vec<usize>) -> Self {
+            Self {
+                fed: 0,
+                ready_after: 0,
+                boundaries,
+            }
+        }
+    }
+
+    impl SpeechDetector for ScriptedDetector {
+        fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
+            self.fed = self.fed.max(start + samples.len());
+            self.fed >= self.ready_after
+        }
+
+        fn finish(&mut self) -> bool {
+            self.fed >= self.ready_after
+        }
+
+        fn backend(&self) -> &'static str {
+            "scripted"
+        }
+
+        fn summary(&self) -> String {
+            format!("fed={}", self.fed)
+        }
+
+        fn take_pause_boundaries(&mut self) -> Vec<usize> {
+            let ready: Vec<usize> = self
+                .boundaries
+                .iter()
+                .copied()
+                .filter(|&b| b <= self.fed)
+                .collect();
+            self.boundaries.retain(|&b| b > self.fed);
+            ready
+        }
+    }
+
+    #[derive(Default)]
+    struct DecodeProbeEngine {
+        replies: Mutex<VecDeque<ScriptedReply>>,
+        fallback: String,
+        decode_lens: Mutex<Vec<usize>>,
+    }
+
+    impl DecodeProbeEngine {
+        fn new(replies: Vec<ScriptedReply>, fallback: &str) -> Arc<Self> {
+            Arc::new(Self {
+                replies: Mutex::new(replies.into()),
+                fallback: fallback.to_string(),
+                decode_lens: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn decode_lens(&self) -> Vec<usize> {
+            self.decode_lens.lock().expect("decode lens").clone()
+        }
+
+        fn next(&self, samples: &[f32]) -> ScriptedReply {
+            self.decode_lens
+                .lock()
+                .expect("decode lens")
+                .push(samples.len());
+            let next = self.replies.lock().expect("replies").pop_front();
+            next.unwrap_or_else(|| Ok(Some(self.fallback.clone())))
+        }
+    }
+
+    impl VoiceEngine for DecodeProbeEngine {
+        fn transcribe(&self, _: &VoiceModelConfig, samples: &[f32]) -> Result<String, VoiceError> {
+            self.next(samples)
+                .and_then(|opt| opt.ok_or_else(|| VoiceError::busy("probe recognizer busy")))
+        }
+
+        fn try_transcribe(&self, _: &VoiceModelConfig, samples: &[f32]) -> ScriptedReply {
+            self.next(samples)
+        }
+    }
+
+    struct ConstructedRig {
+        _model_dir: TempModelDir,
+        manager: Arc<VoiceManager>,
+        session_id: String,
+        engine: Arc<DecodeProbeEngine>,
+        handles: SessionHandles,
+    }
+
+    impl ConstructedRig {
+        fn start(
+            replies: Vec<ScriptedReply>,
+            boundaries: Vec<usize>,
+            prior_committed: CommittedSegments,
+            total_samples: usize,
+        ) -> (Self, PartialAudio) {
+            let model_dir = TempModelDir::populated();
+            let config = VoiceModelConfig::in_dir(model_dir.0.clone());
+            let engine = DecodeProbeEngine::new(replies, "预览句。");
+            let manager = Arc::new(VoiceManager::new(
+                Arc::new(EmptyCapture),
+                engine.clone() as Arc<dyn VoiceEngine>,
+            ));
+            manager.set_model_config(config.clone());
+            let started = manager.start().expect("start recording");
+            let buffer = Arc::new(Mutex::new(CaptureBuffer::default()));
+            lock_buffer(&buffer).push_samples(&vec![0.2_f32; total_samples]);
+            let committed: SharedCommitted = Arc::new(Mutex::new(prior_committed.clone()));
+            let handles = SessionHandles {
+                buffer,
+                detector: Arc::new(Mutex::new(
+                    Box::new(ScriptedDetector::hearing(boundaries)) as Box<dyn SpeechDetector>
+                )),
+                committed,
+                config,
+                stop: Arc::new(AtomicBool::new(false)),
+            };
+            let audio = PartialAudio {
+                committed: prior_committed,
+                ..PartialAudio::default()
+            };
+            (
+                Self {
+                    _model_dir: model_dir,
+                    manager,
+                    session_id: started.session_id,
+                    engine,
+                    handles,
+                },
+                audio,
+            )
+        }
+
+        fn captured(&self) -> usize {
+            lock_buffer(&self.handles.buffer).sample_count()
+        }
+
+        fn push_loud(&self, samples: usize) {
+            lock_buffer(&self.handles.buffer).push_samples(&vec![0.2_f32; samples]);
+        }
+
+        fn committed_text(&self) -> String {
+            lock_committed(&self.handles.committed).text.clone()
+        }
+    }
+
+    impl Drop for ConstructedRig {
+        fn drop(&mut self) {
+            self.manager
+                .cancel(&self.session_id)
+                .expect("cleanup cancel");
+        }
+    }
+
+    fn assert_contains_once(text: &str, needle: &str) {
+        assert_eq!(
+            text.matches(needle).count(),
+            1,
+            "expected {needle:?} exactly once in {text:?}"
+        );
+    }
+
+    #[test]
+    fn stale_pending_cut_is_cleared_and_re_evaluates_fresh_commit_immediately() {
+        let prev_end = 20 * RATE;
+        let boundary = prev_end + 17 * RATE;
+        for stale in [prev_end, prev_end - 3 * RATE] {
+            let prior = CommittedSegments {
+                text: "第一句。".into(),
+                end: prev_end,
+                count: 1,
+            };
+            // 45 s tail; committing 17 s leaves 28 s (>= FORCE_CUT) uncommitted.
+            let (rig, mut audio) = ConstructedRig::start(
+                vec![reply_text("第二句。"), reply_text("预览句。")],
+                vec![boundary],
+                prior,
+                prev_end + 45 * RATE,
+            );
+            audio.pending_cut = Some(stale);
+
+            run_once(&rig.manager, 1, &rig.handles, &mut audio);
+
+            assert_eq!(audio.committed.count, 2, "stale cut {stale}");
+            assert_eq!(audio.committed.end, boundary, "stale cut {stale}");
+            assert!(audio.pending_cut.is_none(), "stale cut {stale}");
+            assert!(
+                audio.commit_due(rig.captured()),
+                "due-commit preemption must be unblocked (stale cut {stale})"
+            );
+            assert_eq!(
+                rig.engine.decode_lens(),
+                [17 * RATE, 28 * RATE],
+                "commit must decode only the fresh segment (stale cut {stale})"
+            );
+            assert_eq!(rig.committed_text(), "第一句。第二句。");
+            assert_contains_once(&rig.committed_text(), "第一句。");
+            assert_contains_once(&rig.committed_text(), "第二句。");
+            assert_eq!(rig.manager.state().partial_text, "第一句。第二句。预览句。");
+            assert_eq!(
+                lock_buffer(&rig.handles.buffer).retained_samples(),
+                28 * RATE
+            );
+            assert_eq!(rig.captured(), prev_end + 45 * RATE);
+
+            // No new audio: backoff with zero extra decodes; +1 s commits the next due segment.
+            let before = rig.engine.decode_lens().len();
+            assert!(matches!(
+                run_once(&rig.manager, 1, &rig.handles, &mut audio),
+                Step::Backoff
+            ));
+            assert_eq!(rig.engine.decode_lens().len(), before);
+            rig.push_loud(RATE);
+            run_once(&rig.manager, 1, &rig.handles, &mut audio);
+            assert_eq!(audio.committed.count, 3);
+            assert_eq!(audio.committed.end, boundary + COMMIT_MIN_TAIL_SAMPLES);
+            assert_contains_once(&rig.committed_text(), "第一句。");
+            assert_contains_once(&rig.committed_text(), "第二句。");
+            assert_eq!(
+                rig.engine.decode_lens()[2],
+                COMMIT_MIN_TAIL_SAMPLES,
+                "post-clear backlog commits must advance by a bounded segment"
+            );
+        }
+    }
+
+    #[test]
+    fn stale_pending_cut_at_start_is_cleared_and_commits_at_force_cut() {
+        let (rig, mut audio) = ConstructedRig::start(
+            vec![reply_text("第一句。")],
+            Vec::new(),
+            CommittedSegments::default(),
+            24 * RATE,
+        );
+        audio.pending_cut = Some(0);
+
+        run_once(&rig.manager, 1, &rig.handles, &mut audio);
+
+        assert_eq!(audio.committed.count, 1);
+        assert_eq!(audio.committed.end, COMMIT_MIN_TAIL_SAMPLES);
+        assert!(audio.pending_cut.is_none());
+        assert_eq!(
+            rig.engine.decode_lens(),
+            [COMMIT_MIN_TAIL_SAMPLES, 9 * RATE],
+            "stale zero cut must not block a uniform-energy force cut"
+        );
+        assert_eq!(rig.manager.state().partial_text, "第一句。预览句。");
+        // Remainder is 9 s (< FORCE_CUT): not due yet, and unblocked for the next crossing.
+        assert!(!audio.commit_due(rig.captured()));
+    }
+
+    #[test]
+    fn valid_pending_cut_retries_the_pinned_slice_on_busy_or_error_then_commits_once() {
+        let prev_end = 20 * RATE;
+        let pinned = prev_end + 16 * RATE;
+        for retry in [
+            Ok(None),
+            Err(VoiceError::engine_failed("transient decode error")),
+        ] {
+            let label = format!("{retry:?}");
+            let (rig, mut audio) = ConstructedRig::start(
+                vec![retry, reply_text("第二句。"), reply_text("预览句。")],
+                Vec::new(),
+                CommittedSegments {
+                    text: "第一句。".into(),
+                    end: prev_end,
+                    count: 1,
+                },
+                prev_end + 25 * RATE,
+            );
+            audio.pending_cut = Some(pinned);
+
+            run_once(&rig.manager, 1, &rig.handles, &mut audio);
+
+            assert_eq!(audio.committed.count, 1, "retry {label}");
+            assert_eq!(audio.pending_cut, Some(pinned), "retry {label}");
+            assert_eq!(rig.engine.decode_lens(), [16 * RATE]);
+
+            // New audio arrives during the retry gap; the pinned slice must stay identical.
+            rig.push_loud(RATE);
+            run_once(&rig.manager, 1, &rig.handles, &mut audio);
+
+            assert_eq!(audio.committed.count, 2);
+            assert_eq!(audio.committed.end, pinned);
+            assert!(audio.pending_cut.is_none());
+            assert_eq!(rig.engine.decode_lens(), [16 * RATE, 16 * RATE, 10 * RATE]);
+            assert_eq!(rig.committed_text(), "第一句。第二句。");
+            assert_contains_once(&rig.committed_text(), "第一句。");
+            assert_contains_once(&rig.committed_text(), "第二句。");
+            assert_eq!(rig.manager.state().partial_text, "第一句。第二句。预览句。");
+        }
+    }
+
+    #[test]
+    fn normal_preview_and_stop_paths_stay_identical_without_commits() {
+        let prev_end = 20 * RATE;
+        let (rig, mut audio) = ConstructedRig::start(
+            vec![reply_text("预览句。")],
+            vec![prev_end + 5 * RATE],
+            CommittedSegments {
+                text: "第一句。".into(),
+                end: prev_end,
+                count: 1,
+            },
+            prev_end + 10 * RATE,
+        );
+        assert!(matches!(
+            run_once(&rig.manager, 1, &rig.handles, &mut audio),
+            Step::Decoded(_)
+        ));
+        assert_eq!(audio.committed.count, 1);
+        assert!(audio.pending_cut.is_none());
+        assert_eq!(rig.engine.decode_lens(), [10 * RATE]);
+        assert_eq!(rig.manager.state().partial_text, "第一句。预览句。");
+
+        rig.handles.stop.store(true, Ordering::SeqCst);
+        rig.push_loud(RATE);
+        assert!(matches!(
+            run_once(&rig.manager, 1, &rig.handles, &mut audio),
+            Step::Stop
+        ));
+        assert_eq!(rig.engine.decode_lens().len(), 1, "stop avoids decoding");
     }
 }

@@ -54,6 +54,7 @@ interface PackageTauriModule {
     bundles?: string
     version: string
     platform?: NodeJS.Platform
+    crtPolicy?: { enabled: boolean; target: string | null } | null
   }) => string[]
   buildChildEnv: (input: {
     channel: string
@@ -61,6 +62,10 @@ interface PackageTauriModule {
     noNode?: boolean
     baseEnv?: NodeJS.ProcessEnv
     remapFlags?: string[] | null
+    platform?: NodeJS.Platform
+    targetTriple?: string
+    rustcHost?: string
+    crtPolicy?: { enabled: boolean; target: string | null } | null
   }) => Record<string, string | undefined>
   buildRemapRustflags: (input?: {
     repoRoot?: string
@@ -231,6 +236,13 @@ describe('tauri packaging script contract', () => {
       env: Record<string, string>
     }
 
+  // On Windows hosts (MSVC toolchain, per CI/Release-Eng setup) packaging appends the CRT-disabled
+  // metabuild overlay; macOS/Linux plans remain byte-identical (no overlay, no windowsCrt field).
+  const windowsCrtArgs = () =>
+    process.platform === 'win32'
+      ? ['--config', JSON.stringify({ build: { windows: { staticVCRuntime: false } } })]
+      : []
+
   it('builds stable args with only the packaging overlay and keeps package.json version', () => {
     const pkg = readJson('package.json') as { version: string; scripts: Record<string, string> }
     const plan = runDry()
@@ -246,8 +258,11 @@ describe('tauri packaging script contract', () => {
       ({ darwin: 'app', win32: 'nsis' } as Record<string, string>)[process.platform] ?? 'dmg',
       '--config',
       'src-tauri/tauri.bundle.conf.json',
+      ...windowsCrtArgs(),
     ])
     expect(plan.tauriArgs).not.toContain('src-tauri/tauri.beta.conf.json')
+    if (process.platform === 'win32') expect(plan).toHaveProperty('windowsCrt.static', true)
+    else expect(plan).not.toHaveProperty('windowsCrt')
     expect(
       pkgMod.buildTauriArgs({
         channel: 'stable',
@@ -297,6 +312,7 @@ describe('tauri packaging script contract', () => {
       'src-tauri/tauri.beta.conf.json',
       '--config',
       JSON.stringify({ version: expectedVersion }),
+      ...windowsCrtArgs(),
     ])
     expect(plan.env).toEqual({ AGENT_STUDIO_CHANNEL: 'beta', AGENT_STUDIO_BUILD_SHA: 'abc1234' })
     expect(pkgMod.resolveVersion('beta', '0.8.0', '58250c5c332f')).toBe('0.8.0-beta.58250c5')
@@ -329,6 +345,7 @@ describe('tauri packaging script contract', () => {
       noNode: true,
       baseEnv,
       remapFlags: ['--remap-path-prefix=/repo=/agent-studio'],
+      platform: 'darwin',
     })
     expect(env).toEqual({
       PATH: '/usr/bin',
@@ -377,6 +394,7 @@ describe('tauri packaging script contract', () => {
         CARGO_ENCODED_RUSTFLAGS: '--cfg\x1fexisting',
       },
       remapFlags: flags,
+      platform: 'darwin',
     })
     expect(env.RUSTFLAGS).toBeUndefined()
     const encoded = env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ?? []
