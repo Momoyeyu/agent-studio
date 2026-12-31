@@ -1,0 +1,180 @@
+# Manual / opt-in-label ONLY (never routine push/PR-sync) Windows release-verification job (#27):
+# builds via the packaging script (MSVC default + +crt-static alignment), records PE-import JSON,
+# asserts <=300 MB artifacts and scans link diagnostics. Uploads ONLY logs/PE-JSON/size summary
+# (7-day retention); NEVER installers/EXE/DMG/bundles, no releases/tags/Pages, no secrets.
+name: Windows Packaging Verify (manual/opt-in)
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel to build & verify (no publish)
+        type: choice
+        options: [stable, beta]
+        default: stable
+        required: false
+  pull_request:
+    # Fires only when a maintainer applies the opt-in label (no opened/synchronize/reopened).
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-package-verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: windows-package-verify
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'windows-package-verify'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      CI: '1'
+      AGENT_STUDIO_REQUIRE_VOICE: '1'
+      VERIFY_CHANNEL: ${{ inputs.channel || 'stable' }}
+      ART_DIR: .ci-artifacts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain (MSVC default)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies (lockfile pinned)
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache pinned public voice assets
+        uses: actions/cache@v4
+        with:
+          path: .voice-model
+          key: voice-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-voice-model.mjs') }}
+
+      - name: Fetch SHA-pinned public voice model + archives
+        shell: bash
+        run: |
+          node scripts/fetch-voice-model.mjs
+          node scripts/fetch-voice-model.mjs --print-env >> "$GITHUB_ENV"
+
+      - name: Assert MSVC toolchain & dry-run plan (static CRT)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ART_DIR"
+          rustc -vV > "$RUNNER_TEMP/rustc-vv.txt"
+          cat "$RUNNER_TEMP/rustc-vv.txt" | tee -a "$ART_DIR/packaging.log"
+          grep -q 'host: .*windows-msvc' "$RUNNER_TEMP/rustc-vv.txt"
+          node scripts/package-tauri.mjs --channel "$VERIFY_CHANNEL" --dry-run > "$RUNNER_TEMP/win-plan.json"
+          cat "$RUNNER_TEMP/win-plan.json" >> "$ART_DIR/packaging.log"
+          node -e 'const p=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));if(p.windowsCrt?.static!==true||!String(p.windowsCrt.target||"").endsWith("windows-msvc")){console.error("dry-run CRT plan mismatch");process.exit(1)}' "$RUNNER_TEMP/win-plan.json"
+
+      - name: Build & package (no publish; logs only captured)
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/package-tauri.mjs --channel "$VERIFY_CHANNEL" 2>&1 | tee -a "$ART_DIR/packaging.log"
+
+      - name: Scan link diagnostics (fail on LNK2038 / FAILIFMISMATCH)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ART_DIR"
+          touch "$ART_DIR/packaging.log"
+          grep -nE 'LNK[0-9]{4}|FAILIFMISMATCH|RuntimeLibrary|error\[E[0-9]+\]|warning.*(CRT|defaultlib|vcruntime|LIBCMT)' "$ART_DIR/packaging.log" > "$ART_DIR/link-diagnostics.log" || true
+          if grep -qE 'LNK2038|LNK2005|FAILIFMISMATCH' "$ART_DIR/link-diagnostics.log"; then
+            echo 'Link mismatch diagnostics detected' >&2
+            exit 1
+          fi
+
+      - name: PE import verification dump (JSON)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ART_DIR"
+          if [ -f src-tauri/target/release/agent-studio.exe ]; then
+            node scripts/verify-windows-pe.mjs \
+              --release-dir src-tauri/target/release \
+              --staging-runtime .tauri-staging/runtime \
+              --json > "$ART_DIR/pe-imports.json"
+          else
+            printf '{"ok":false,"error":"agent-studio.exe missing (build failed before link)"}\n' > "$ART_DIR/pe-imports.json"
+          fi
+
+      - name: Size summary & <=300 MB assertion (no binaries uploaded)
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readdirSync, statSync, writeFileSync } from 'node:fs'
+          import { join } from 'node:path'
+          const channel = process.env.VERIFY_CHANNEL === 'beta' ? 'beta' : 'stable'
+          const root = channel === 'beta' ? 'release-tauri-beta' : 'release-tauri'
+          const cap = 300_000_000
+          const files = readdirSync(root, { recursive: true, withFileTypes: true })
+            .filter((e) => e.isFile() && (/-Setup-.*\.exe$/i.test(e.name) || /-portable\.zip$/.test(e.name)))
+            .map((e) => ({ file: join(e.parentPath, e.name), bytes: statSync(join(e.parentPath, e.name)).size }))
+          const setups = files.filter((f) => !f.file.endsWith('.zip'))
+          const zips = files.filter((f) => f.file.endsWith('.zip'))
+          if (setups.length !== 1 || zips.length !== 1) {
+            throw new Error(`expected 1 NSIS setup exe + 1 portable zip under ${root}, got ${setups.length}/${zips.length}`)
+          }
+          const summary = {
+            channel,
+            capBytes: cap,
+            artifacts: files.map((f) => ({
+              name: f.file.replaceAll('\\', '/').split('/').pop(),
+              bytes: f.bytes,
+              withinCap: f.bytes <= cap,
+            })),
+            ok: files.every((f) => f.bytes <= cap),
+          }
+          writeFileSync(`${process.env.ART_DIR}/size-summary.json`, `${JSON.stringify(summary, null, 2)}\n`)
+          console.log(JSON.stringify(summary))
+          if (!summary.ok) process.exit(1)
+          NODE
+
+      - name: Publish text-only job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Windows packaging verify ($VERIFY_CHANNEL)"
+            echo "- PE JSON: $(test -s "$ART_DIR/pe-imports.json" && echo captured || echo missing)"
+            if [ -s "$ART_DIR/size-summary.json" ]; then
+              cat "$ART_DIR/size-summary.json"
+            fi
+            echo "- Link diagnostic lines: $(wc -l < "$ART_DIR/link-diagnostics.log" 2>/dev/null || echo 0)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ONLY logs / PE-import JSON / size summary (7d; never bundles)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            .ci-artifacts/packaging.log
+            .ci-artifacts/link-diagnostics.log
+            .ci-artifacts/pe-imports.json
+            .ci-artifacts/size-summary.json
