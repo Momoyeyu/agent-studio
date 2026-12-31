@@ -35,6 +35,7 @@ export interface LlmSectionViewModel {
   apiKeyDraft: string
   endpointKind: LlmEndpointKind
   endpointChanged: boolean
+  keyDraftEndpointMismatch: boolean
   isKeyShown: boolean
   isSaving: boolean
   isTesting: boolean
@@ -46,6 +47,7 @@ export interface LlmSectionViewModel {
   handleBaseUrlChange: (value: string) => void
   handleModelChange: (value: string) => void
   handleApiKeyChange: (value: string) => void
+  handleDiscardKeyDraft: () => void
   handleToggleKeyShown: () => void
   handleClearKey: () => Promise<void>
   handleSaveClick: () => Promise<void>
@@ -243,6 +245,18 @@ export const useLlmSectionState = (
   )
   const tester = useLlmTestRunner(loaded, onTest)
   const [isKeyShown, setKeyShown] = useState(false)
+  const keyDraftOriginRef = useRef(baseUrlDraft)
+  // Typed drafts are never silently dropped; we warn when the draft was entered for another endpoint.
+  const originKind = classifyLlmEndpoint(keyDraftOriginRef.current)
+  const keyDraftEndpointMismatch =
+    apiKeyDraft.trim() !== '' &&
+    (originKind === 'cloud' || originKind === 'loopback') &&
+    !sameLlmEndpoint(baseUrlDraft, keyDraftOriginRef.current)
+
+  const discardKeyDraft = () => {
+    keyDraftOriginRef.current = baseUrlDraft
+    drafts.setApiKeyDraft('')
+  }
 
   const handleSaveClick = async (): Promise<void> => {
     if (endpointChanged && !apiKeyDraft.trim()) return
@@ -277,6 +291,7 @@ export const useLlmSectionState = (
     modelDraft,
     apiKeyDraft,
     endpointChanged,
+    keyDraftEndpointMismatch,
     endpointKind: classifyLlmEndpoint(baseUrlDraft),
     isKeyShown,
     isSaving: saver.isSaving,
@@ -285,7 +300,6 @@ export const useLlmSectionState = (
     testFeedback: tester.testFeedback,
     ...commits,
     handleBaseUrlChange: (value) => {
-      if (apiKeyDraft && !sameLlmEndpoint(value, baseUrlDraft)) drafts.setApiKeyDraft('')
       drafts.setBaseUrlDraft(value)
       tester.invalidateTest()
       saver.setSaveError(null)
@@ -296,7 +310,14 @@ export const useLlmSectionState = (
       saver.setSaveError(null)
     },
     handleApiKeyChange: (value) => {
+      const hadDraft = apiKeyDraft.trim() !== ''
+      if (hadDraft !== (value.trim() !== '')) keyDraftOriginRef.current = baseUrlDraft
       drafts.setApiKeyDraft(value)
+      tester.invalidateTest()
+      saver.setSaveError(null)
+    },
+    handleDiscardKeyDraft: () => {
+      discardKeyDraft()
       tester.invalidateTest()
       saver.setSaveError(null)
     },

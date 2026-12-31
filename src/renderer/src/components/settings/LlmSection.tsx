@@ -1,4 +1,4 @@
-import { Cloud, Eye, EyeOff, Laptop } from 'lucide-react'
+import { Cloud, Eye, EyeOff, Laptop, TriangleAlert } from 'lucide-react'
 import type { JSX, ReactNode } from 'react'
 import { Badge, Button, cn, IconButton, Input } from '@/ui'
 import type {
@@ -126,23 +126,27 @@ const ModelRow = ({
 const ApiKeyRow = ({
   config,
   endpointChanged,
+  keyDraftEndpointMismatch,
   draft,
   isShown,
   isSaving,
   loaded,
   bindings,
   onChange,
+  onDiscardDraft,
   onToggleShown,
   onClear,
 }: {
   config: LlmConfigView
   endpointChanged: boolean
+  keyDraftEndpointMismatch: boolean
   draft: string
   isShown: boolean
   isSaving: boolean
   loaded: boolean
   bindings: CommitInputBindings
   onChange: (value: string) => void
+  onDiscardDraft: () => void
   onToggleShown: () => void
   onClear: () => void
 }) => (
@@ -158,45 +162,69 @@ const ApiKeyRow = ({
       config.has_api_key && !endpointChanged ? <Badge tone="neutral">已保存</Badge> : undefined
     }
   >
-    <div className="mt-2.5 flex items-center gap-2">
-      <Input
-        id="setting-llm-api-key"
-        data-testid="setting-llm-api-key"
-        type={isShown ? 'text' : 'password'}
-        value={draft}
-        placeholder={endpointChanged ? '输入新服务的 API 密钥' : resolveApiKeyPlaceholder(config)}
-        autoComplete="off"
-        spellCheck={false}
-        disabled={!loaded}
-        onChange={(event) => onChange(event.target.value)}
-        {...bindings}
-        className="min-w-0 flex-1 font-mono text-[13px]"
-      />
-      <IconButton
-        size="sm"
-        variant="ghost"
-        active={isShown}
-        aria-label={isShown ? '隐藏 API 密钥' : '显示 API 密钥'}
-        data-testid="setting-llm-toggle-key"
-        disabled={!loaded}
-        onClick={onToggleShown}
-      >
-        {isShown ? (
-          <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
-        ) : (
-          <Eye size={16} strokeWidth={1.75} aria-hidden="true" />
-        )}
-      </IconButton>
-      {config.has_api_key && (
-        <Button
-          variant="ghost"
+    <div className="mt-2.5 space-y-2">
+      <div className="flex items-center gap-2">
+        <Input
+          id="setting-llm-api-key"
+          data-testid="setting-llm-api-key"
+          type={isShown ? 'text' : 'password'}
+          value={draft}
+          placeholder={endpointChanged ? '输入新服务的 API 密钥' : resolveApiKeyPlaceholder(config)}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={!loaded}
+          onChange={(event) => onChange(event.target.value)}
+          {...bindings}
+          className="min-w-0 flex-1 font-mono text-[13px]"
+        />
+        <IconButton
           size="sm"
-          data-testid="setting-llm-clear-key"
-          disabled={!loaded || isSaving}
-          onClick={onClear}
+          variant="ghost"
+          active={isShown}
+          aria-label={isShown ? '隐藏 API 密钥' : '显示 API 密钥'}
+          data-testid="setting-llm-toggle-key"
+          disabled={!loaded}
+          onClick={onToggleShown}
         >
-          清除
-        </Button>
+          {isShown ? (
+            <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Eye size={16} strokeWidth={1.75} aria-hidden="true" />
+          )}
+        </IconButton>
+        {config.has_api_key && (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="setting-llm-clear-key"
+            disabled={!loaded || isSaving}
+            onClick={onClear}
+          >
+            清除
+          </Button>
+        )}
+      </div>
+      {keyDraftEndpointMismatch && (
+        <div
+          role="alert"
+          data-testid="setting-llm-key-draft-notice"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-snug text-warning"
+        >
+          <TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+          <span>
+            服务地址已变更：已输入的密钥草稿将用于新地址。请确认它属于该服务，或清空后重新输入。
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="setting-llm-discard-key-draft"
+            disabled={!loaded || isSaving}
+            onClick={onDiscardDraft}
+            className="-ml-1.5 h-6 px-2 text-[12px] text-warning"
+          >
+            清空草稿
+          </Button>
+        </div>
       )}
     </div>
   </SettingRow>
@@ -302,12 +330,14 @@ export const LlmSection: (props: LlmSectionProps) => JSX.Element = ({
       <ApiKeyRow
         config={config}
         endpointChanged={view.endpointChanged}
+        keyDraftEndpointMismatch={view.keyDraftEndpointMismatch}
         draft={view.apiKeyDraft}
         isShown={view.isKeyShown}
         isSaving={view.isSaving}
         loaded={loaded}
         bindings={view.apiKeyBindings}
         onChange={view.handleApiKeyChange}
+        onDiscardDraft={view.handleDiscardKeyDraft}
         onToggleShown={view.handleToggleKeyShown}
         onClear={() => void view.handleClearKey()}
       />
