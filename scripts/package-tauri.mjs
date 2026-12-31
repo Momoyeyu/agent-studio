@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildInstallerApp, planDmgLayout } from './build-mac-installer.mjs'
 import { buildDsStore } from './mac-installer/dsstore.mjs'
 import { renderDmgBackgroundTiff } from './mac-installer/generate-assets.mjs'
+import { verifyWindowsReleaseBinaries } from './verify-windows-pe.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BUNDLE_CONFIG = 'src-tauri/tauri.bundle.conf.json'
@@ -94,6 +95,11 @@ export const assertPackageSizeWithinCap = (bytes, label, cap = PACKAGE_SIZE_CAP_
 
 export const voiceModelStaged = (repoRoot = REPO_ROOT) =>
   existsSync(join(repoRoot, '.tauri-staging', 'runtime', 'voice', 'sensevoice', 'model.int8.onnx'))
+
+// PE policy mode used when packaging Windows (Windows-only; ignored elsewhere). Current pre-flag
+// state reflects Tauri's default staticVCRuntime metabuild (static CRT/VCRUNTIME, dynamic in-box
+// UCRT allowed); VC++ redist and voice/provider DLLs are still forbidden.
+export const WINDOWS_PACKAGING_CRT_STATIC = false
 
 export const FORBIDDEN_BINARY_NEEDLES = [
   '/Users/',
@@ -470,6 +476,11 @@ const packageWindows = (options, version, outDir) => {
     const root = item.startsWith('runtime/') ? staging : REPO_ROOT
     if (!existsSync(join(root, item))) throw new Error(`Missing Windows resource: ${item}`)
   }
+  verifyWindowsReleaseBinaries({
+    releaseDir: release,
+    stagingRuntimeDir: join(staging, 'runtime'),
+    crtStatic: WINDOWS_PACKAGING_CRT_STATIC,
+  })
   mkdirSync(outDir, { recursive: true })
   copyFileSync(join(release, 'bundle', 'nsis', names.bundled), installer)
   assertPackageSizeWithinCap(statSync(installer).size, names.installer)
