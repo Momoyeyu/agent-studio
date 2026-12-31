@@ -196,11 +196,17 @@ describe('CodexNoDaemonProbe', () => {
     expect(calls).toBe(2)
   })
 
-  it('treats errors, timeouts, and synchronous spawn failures as unsupported without blocking', async () => {
+  it('treats exhausted timeouts (bounded retry, short cooldown — never permanently cached), errors, and sync failures as unsupported without blocking', async () => {
     let calls = 0
+    let now = 1_000
+    let healthy = false
     const probe = new CodexNoDaemonProbe({
       execFile: (_file, _args, _options, callback) => {
         calls += 1
+        if (healthy) {
+          callback(null, CODEX_0177_HELP, '')
+          return
+        }
         const err = Object.assign(new Error('Command timed out'), {
           killed: true,
           code: 'ETIMEDOUT',
@@ -209,11 +215,18 @@ describe('CodexNoDaemonProbe', () => {
       },
       resolveBinary: () => ({ execPath: '/slow/codex', mtimeMs: 100 }),
       platform: 'linux',
+      sleep: async () => undefined,
+      now: () => now,
     })
 
     expect(await probe.supportsNoDaemon('codex', {})).toBe(false)
+    expect(calls).toBe(2) // 1 initial attempt + 1 bounded retry (never unbounded)
     expect(await probe.supportsNoDaemon('codex', {})).toBe(false)
-    expect(calls).toBe(1)
+    expect(calls).toBe(2) // short cooldown: no repeated spawn storm
+    healthy = true
+    now += 30_000
+    expect(await probe.supportsNoDaemon('codex', {})).toBe(true) // self-heals without binary update
+    expect(calls).toBe(3)
 
     const throwingProbe = new CodexNoDaemonProbe({
       execFile: () => {
