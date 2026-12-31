@@ -1,6 +1,7 @@
 pub mod capture;
 mod cleanup;
 pub mod engine;
+mod hotwords;
 mod partial;
 mod session;
 mod slice_guard;
@@ -20,6 +21,8 @@ pub use capture::{AudioCapture, CaptureBuffer, CaptureStream, CpalCapture};
 // Harness-only funnel hook so attribution probes can score text before vs after cleanup.
 #[doc(hidden)]
 pub use cleanup::postprocess_asr_text;
+#[doc(hidden)]
+pub use engine::DecodeMode;
 pub use engine::{OfflineAsrEngine, VoiceEngine};
 pub use session::samples_to_ms;
 pub use slice_guard::DecodeHints;

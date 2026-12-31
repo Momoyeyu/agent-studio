@@ -5,26 +5,27 @@ use sherpa_onnx::{
     OfflineTransducerModelConfig,
 };
 
+use super::hotwords::{HotwordVocab, HOTWORD_BOOST, MAX_ACTIVE_PATHS};
 pub use super::slice_guard::DecodeHints;
 use super::slice_guard::{self, check_hard_native_input, check_policy_chunk};
 use super::types::{VoiceError, VoiceModelConfig, DEFAULT_SAMPLE_RATE};
 use super::vad::{SileroVadDetector, SpeechDetector};
 
-/// Modified-beam-search width used when hotword boosting is active (Q3a frozen spec, #17).
-pub(super) const MAX_ACTIVE_PATHS: i32 = 4;
-
-/// Internal/benchmark-only decode profile knobs (fixed per engine instance; never switched at
-/// runtime and not exposed through settings/UI/IPC).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Internal/benchmark-only decode search mode (not exposed through settings/UI/IPC).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeMode {
     ModifiedBeamSearch,
     Greedy,
 }
 
+/// Fixed-per-instance decode profile (shipped default: Q3a per-stream built-in dev-tech hotwords
+/// at boost 1.5 with MBS@4; unassisted profiles exist only for internal tests/benchmarks).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct DecodeProfile {
     pub(super) mode: DecodeMode,
-    /// Boost passed to recognizer config; applies only when per-stream hotwords are supplied.
+    pub(super) hotwords: bool,
+    /// Boost configured on the recognizer; applies only when per-stream hotwords are supplied.
     pub(super) hotword_score: f32,
 }
 
@@ -32,7 +33,31 @@ impl Default for DecodeProfile {
     fn default() -> Self {
         Self {
             mode: DecodeMode::ModifiedBeamSearch,
+            hotwords: true,
+            hotword_score: HOTWORD_BOOST,
+        }
+    }
+}
+
+impl DecodeProfile {
+    pub(super) fn unassisted(mode: DecodeMode) -> Self {
+        Self {
+            mode,
+            hotwords: false,
             hotword_score: 0.0,
+        }
+    }
+
+    /// sherpa-onnx offline hotwords require modified beam search; greedy stays plain (unassisted).
+    pub(super) fn effective_hotwords(&self) -> bool {
+        self.hotwords && self.mode == DecodeMode::ModifiedBeamSearch
+    }
+
+    pub(super) fn effective_score(&self) -> f32 {
+        if self.effective_hotwords() {
+            self.hotword_score
+        } else {
+            0.0
         }
     }
 }
@@ -113,7 +138,7 @@ impl SherpaOfflineDecoder {
             },
             decoding_method: Some(decoding_method.to_string()),
             max_active_paths: MAX_ACTIVE_PATHS,
-            hotwords_score: profile.hotword_score,
+            hotwords_score: profile.effective_score(),
             ..OfflineRecognizerConfig::default()
         };
         OfflineRecognizer::create(&cfg)
@@ -173,14 +198,12 @@ impl OfflineAsrEngine {
         Self::default()
     }
 
-    /// Internal/benchmark hook only (see [`DecodeMode`]); fixed for the engine's lifetime.
+    /// Internal/benchmark hook only (unassisted profile; see [`DecodeMode`]), fixed for the
+    /// engine's lifetime. Default engines ship Q3a per-stream hotwords (MBS@4, boost 1.5).
     #[doc(hidden)]
     pub fn with_decode_mode(mode: DecodeMode) -> Self {
         Self {
-            profile: DecodeProfile {
-                mode,
-                ..DecodeProfile::default()
-            },
+            profile: DecodeProfile::unassisted(mode),
             ..Self::default()
         }
     }
@@ -227,10 +250,23 @@ impl OfflineAsrEngine {
             .ok_or_else(|| VoiceError::engine_failed("语音识别器未初始化"))
     }
 
-    // Returns None until per-stream hotword activation (next commit); overridden there to encode
-    // built-in dev-tech terms once per persistent load (metadata-only single-line summary).
-    fn load_hotwords_payload(&self, _config: &VoiceModelConfig) -> Option<String> {
-        None
+    // Encodes built-in dev-tech hotwords ONCE per persistent load (passed per stream; the
+    // recognizer is never recreated for hotword/config toggles). Metadata-only one-line summary
+    // (counts/parameters only — never transcripts, audio, or term dumps); empty/dropped -> plain.
+    fn load_hotwords_payload(&self, config: &VoiceModelConfig) -> Option<String> {
+        if !self.profile.effective_hotwords() {
+            return None;
+        }
+        let encoded = HotwordVocab::builtin_from_dir(&config.tokens_path());
+        eprintln!(
+            "[voice] hotwords requested={} kept={} dropped={} pieces={} boost={:.1} max_paths={MAX_ACTIVE_PATHS}",
+            encoded.requested,
+            encoded.entries.len(),
+            encoded.dropped.len(),
+            encoded.piece_count(),
+            self.profile.hotword_score,
+        );
+        encoded.payload().map(str::to_string)
     }
 
     #[cfg(test)]
@@ -325,8 +361,175 @@ fn path_string(path: &std::path::Path) -> String {
 mod tests {
     use super::*;
     use crate::voice::capture::split_at_pauses;
-    use crate::voice::types::VoiceErrorCode;
+    use crate::voice::types::{VoiceErrorCode, MODEL_DIR_ENV};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn default_profile_is_q3a_hotwords_and_unassisted_hooks_disable_them() {
+        let shipped = DecodeProfile::default();
+        assert_eq!(shipped.mode, DecodeMode::ModifiedBeamSearch);
+        assert!(shipped.effective_hotwords());
+        assert_eq!(shipped.hotword_score, 1.5);
+        assert_eq!(shipped.effective_score(), 1.5);
+        assert_eq!(MAX_ACTIVE_PATHS, 4);
+        for mode in [DecodeMode::ModifiedBeamSearch, DecodeMode::Greedy] {
+            let plain = DecodeProfile::unassisted(mode);
+            assert_eq!(plain.mode, mode);
+            assert!(!plain.effective_hotwords());
+            assert_eq!(plain.effective_score(), 0.0);
+        }
+        // Hotwords are MBS-only: even a hotwords-flagged greedy profile stays plain (never fed).
+        let greedy_with_hotwords = DecodeProfile {
+            mode: DecodeMode::Greedy,
+            hotwords: true,
+            hotword_score: HOTWORD_BOOST,
+        };
+        assert!(!greedy_with_hotwords.effective_hotwords());
+        assert_eq!(greedy_with_hotwords.effective_score(), 0.0);
+        let missing = HotwordVocab::builtin_from_dir(std::path::Path::new("no/such/tokens.txt"));
+        assert_eq!(missing.requested, 49);
+        assert_eq!(missing.dropped.len(), 49);
+        assert!(missing.payload().is_none());
+    }
+
+    #[derive(Default)]
+    struct PayloadSpy {
+        creations: AtomicUsize,
+        pieces: Mutex<Vec<(usize, Option<String>)>>,
+    }
+
+    fn payload_engine(profile: DecodeProfile, spy: &Arc<PayloadSpy>) -> OfflineAsrEngine {
+        let spy_c = Arc::clone(spy);
+        let factory: Arc<DecoderFactory> = Arc::new(move |_config, _profile| {
+            spy_c.creations.fetch_add(1, Ordering::SeqCst);
+            let spy = Arc::clone(&spy_c);
+            Ok(Box::new(SpyPieceDecoder(spy)) as Box<dyn NativeDecoder>)
+        });
+        OfflineAsrEngine::with_factory_for_test(profile, factory)
+    }
+
+    struct SpyPieceDecoder(Arc<PayloadSpy>);
+
+    impl NativeDecoder for SpyPieceDecoder {
+        fn decode_piece(
+            &self,
+            samples: &[f32],
+            hotwords_payload: Option<&str>,
+        ) -> Result<String, VoiceError> {
+            self.0
+                .pieces
+                .lock()
+                .expect("spy pieces")
+                .push((samples.len(), hotwords_payload.map(str::to_string)));
+            Ok("ok。".into())
+        }
+    }
+
+    struct OwnedModelDir(std::path::PathBuf);
+
+    impl Drop for OwnedModelDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_transducer_dir(tokens_source: Option<&std::path::Path>) -> OwnedModelDir {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "asr-hotwords-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        for file in ["encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx"] {
+            std::fs::write(dir.join(file), b"stub").expect("stub");
+        }
+        match tokens_source {
+            Some(path) => {
+                std::fs::copy(path, dir.join("tokens.txt")).expect("copy tokens");
+            }
+            None => {
+                std::fs::write(dir.join("tokens.txt"), "stub\n").expect("stub tokens");
+            }
+        }
+        OwnedModelDir(dir)
+    }
+
+    #[test]
+    fn hotwords_fall_back_to_plain_streams_when_vocab_is_empty_and_never_recreate() {
+        let dir = write_transducer_dir(None);
+        let cfg = VoiceModelConfig::in_dir(dir.0.clone());
+        let spy = Arc::new(PayloadSpy::default());
+        let engine = payload_engine(DecodeProfile::default(), &spy);
+        for _ in 0..3 {
+            engine.transcribe(&cfg, &[0.0; 3_200]).expect("decode");
+            // Simulated settings/config toggles reuse the single persistent recognizer.
+            let other = VoiceModelConfig::in_dir(dir.0.clone());
+            engine.transcribe(&other, &[0.0; 3_200]).expect("decode");
+        }
+        assert_eq!(spy.creations.load(Ordering::SeqCst), 1);
+        let pieces = spy.pieces.lock().expect("spy pieces");
+        assert_eq!(pieces.len(), 6);
+        assert!(pieces.iter().all(|(_, hw)| hw.is_none()));
+    }
+
+    // File-only (tokens.txt read; factory spy — zero sherpa recognizer creation/model load).
+    #[test]
+    fn builtin_hotwords_are_encoded_once_and_forwarded_per_piece_when_enabled() {
+        let Some(dir_env) = std::env::var_os(MODEL_DIR_ENV).filter(|v| !v.is_empty()) else {
+            println!("SKIP engine hotwords forwarding: {MODEL_DIR_ENV} unset");
+            return;
+        };
+        let tokens = std::path::PathBuf::from(dir_env).join("tokens.txt");
+        if !tokens.is_file() {
+            println!("SKIP engine hotwords forwarding: tokens.txt unavailable");
+            return;
+        }
+        let dir = write_transducer_dir(Some(&tokens));
+        let cfg = VoiceModelConfig::in_dir(dir.0.clone());
+        let loud = vec![0.2_f32; 45 * DEFAULT_SAMPLE_RATE as usize];
+        let enabled = Arc::new(PayloadSpy::default());
+        let engine = payload_engine(DecodeProfile::default(), &enabled);
+        engine.transcribe(&cfg, &loud).expect("enabled decode");
+        engine.transcribe(&cfg, &[0.0; 3_200]).expect("session 2");
+        assert_eq!(enabled.creations.load(Ordering::SeqCst), 1);
+        {
+            let pieces = enabled.pieces.lock().expect("spy pieces");
+            assert!(pieces.len() >= 3);
+            let mut total = 0;
+            for (len, hw) in pieces.iter() {
+                assert!(*len <= slice_guard::MAX_DECODE_CHUNK_SAMPLES);
+                let hw = hw.as_deref().expect("hotword payload forwarded per stream");
+                assert_eq!(hw.len(), 543);
+                assert_eq!(hw.matches('/').count(), 48);
+                total += len;
+            }
+            assert!(total >= loud.len());
+        }
+        // Unassisted & hotwords-flagged greedy profiles stay plain with real tokens too.
+        for profile in [
+            DecodeProfile::unassisted(DecodeMode::ModifiedBeamSearch),
+            DecodeProfile::unassisted(DecodeMode::Greedy),
+            DecodeProfile {
+                mode: DecodeMode::Greedy,
+                hotwords: true,
+                hotword_score: HOTWORD_BOOST,
+            },
+        ] {
+            let spy = Arc::new(PayloadSpy::default());
+            let engine = payload_engine(profile, &spy);
+            engine
+                .transcribe(&cfg, &[0.0; 3_200])
+                .expect("plain decode");
+            assert_eq!(spy.creations.load(Ordering::SeqCst), 1);
+            assert!(spy
+                .pieces
+                .lock()
+                .expect("spy pieces")
+                .iter()
+                .all(|(_, hw)| hw.is_none()));
+        }
+    }
 
     struct CountingDecoder {
         calls: Mutex<Vec<(usize, Option<String>)>>,
