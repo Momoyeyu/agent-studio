@@ -225,7 +225,12 @@ pub(super) struct EnergySpeechDetector {
 
 impl SpeechDetector for EnergySpeechDetector {
     fn accept(&mut self, start: usize, samples: &[f32]) -> bool {
-        self.is_speech = self.gate.detect_from(start, samples);
+        // Latch per session like Silero and stop re-scoring: dense continuous speech (>50% loud
+        // frames) collapses the whole-session p95-p50 dynamic range, and flipping back to `false`
+        // would drop the transcript (incl. commits) at Stop and let pre-speech trim delete speech.
+        if !self.is_speech {
+            self.is_speech = self.gate.detect_from(start, samples);
+        }
         self.is_speech
     }
 
@@ -477,5 +482,36 @@ mod tests {
             "offset-chunked energy gate must agree with the whole-buffer gate"
         );
         assert!(chunked.finish());
+    }
+
+    #[test]
+    fn energy_detector_latches_speech_for_the_session() {
+        let mut detector = EnergySpeechDetector::default();
+        let mut audio = two_level(-70.0, -39.0);
+        assert!(detector.accept(0, &audio), "dynamic lead-in must pass");
+
+        // A dense loud continuation (>50% loud frames) collapses the whole-session p95-p50 range;
+        // once speech was heard, neither later polls nor Stop may flip the session decision back.
+        let offset = audio.len();
+        let loud_amp = 10_f32.powf(-20.0 / 20.0);
+        audio.extend(std::iter::repeat_n(loud_amp, 1_600 * 90));
+        assert!(
+            !measure_speech_activity(&audio).is_speech,
+            "fixture must fail the unlatched whole-session gate"
+        );
+        assert!(
+            detector.accept(offset, &audio[offset..]),
+            "session decision unlatched after dense continuation"
+        );
+        assert!(detector.accept(0, &audio));
+        assert!(detector.finish());
+
+        // Audio that never passed the gate (silence, flat loud noise) still stays gated out.
+        let mut silent = EnergySpeechDetector::default();
+        assert!(!silent.accept(0, &vec![0.0; 1_600 * 40]));
+        assert!(!silent.finish());
+        let mut flat = EnergySpeechDetector::default();
+        assert!(!flat.accept(0, &vec![loud_amp; 1_600 * 40]));
+        assert!(!flat.finish());
     }
 }
