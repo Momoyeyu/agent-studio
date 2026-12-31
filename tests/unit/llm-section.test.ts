@@ -624,3 +624,52 @@ describe('LlmSection auto-save feedback cue (#26.3)', () => {
     expect(html).toContain('保存失败：测试')
   })
 })
+
+describe('LlmSection clearing Base URL with a saved key (#26.4)', () => {
+  const CLEAR_BOTH = 'setting-llm-clear-endpoint'
+
+  it('guides explicitly with a confirmed one-step clear-endpoint-and-key action while keeping binding safety', async () => {
+    const onSave = saveMock()
+    const props = makeProps({
+      config: cfg('https://one.example/v1', 'old-m', 'test-old-value'),
+      onSave,
+    })
+    renderLlm(props)
+    change('setting-llm-base-url', '')
+    let html = renderLlm(props)
+    blur('setting-llm-base-url')
+    await settle()
+    expect(onSave).not.toHaveBeenCalled()
+    expect(propsOf('setting-llm-save').disabled).toBe(true)
+    expect(html).toContain('data-testid="setting-llm-clear-endpoint-hint"')
+    expect(html).toContain(`data-testid="${CLEAR_BOTH}"`)
+
+    click(CLEAR_BOTH)
+    renderLlm(props)
+    expect(onSave).not.toHaveBeenCalled()
+    expect(propsOf(`${CLEAR_BOTH}-confirm`).danger).toBe(true)
+    click(`${CLEAR_BOTH}-confirm-cancel`)
+    await settle()
+    expect(onSave).not.toHaveBeenCalled()
+
+    click(CLEAR_BOTH)
+    renderLlm(props)
+    click(`${CLEAR_BOTH}-confirm-confirm`)
+    await settle()
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ base_url: '', api_key: null })
+
+    const cleared = { ...props, config: cfg('', '') }
+    html = renderLlm(cleared)
+    expect(html).not.toContain('data-testid="setting-llm-clear-endpoint-hint"')
+    expect(propsOf('setting-llm-save').disabled).toBe(false)
+  })
+
+  it('does not show the clear-both affordance when no key is saved', () => {
+    const props = makeProps({ config: cfg('https://one.example/v1', 'old-m') })
+    renderLlm(props)
+    change('setting-llm-base-url', '')
+    const html = renderLlm(props)
+    expect(html).not.toContain('data-testid="setting-llm-clear-endpoint-hint"')
+    expect(harness.byTestId.has(CLEAR_BOTH)).toBe(false)
+  })
+})

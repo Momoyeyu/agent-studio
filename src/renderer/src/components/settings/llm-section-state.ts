@@ -35,6 +35,7 @@ export interface LlmSectionViewModel {
   apiKeyDraft: string
   endpointKind: LlmEndpointKind
   endpointChanged: boolean
+  isClearingEndpointWithSavedKey: boolean
   keyDraftEndpointMismatch: boolean
   isKeyShown: boolean
   isSaving: boolean
@@ -51,6 +52,7 @@ export interface LlmSectionViewModel {
   handleDiscardKeyDraft: () => void
   handleToggleKeyShown: () => void
   handleClearKey: () => Promise<void>
+  handleClearEndpointAndKey: () => Promise<void>
   handleSaveClick: () => Promise<void>
   handleTestClick: () => Promise<void>
 }
@@ -265,6 +267,59 @@ const useLlmTestRunner = (loaded: boolean, onTest: LlmStateCallbacks['onTest']) 
   return { isTesting, testFeedback, invalidateTest, handleTestClick }
 }
 
+// Typed drafts are never silently dropped; we warn when the draft was entered for another endpoint.
+const useKeyDraftOrigin = (baseUrlDraft: string, apiKeyDraft: string, clearDraft: () => void) => {
+  const originRef = useRef(baseUrlDraft)
+  const originKind = classifyLlmEndpoint(originRef.current)
+  const isMismatch =
+    apiKeyDraft.trim() !== '' &&
+    (originKind === 'cloud' || originKind === 'loopback') &&
+    !sameLlmEndpoint(baseUrlDraft, originRef.current)
+  return {
+    isMismatch,
+    noteChange: (nextDraft: string) => {
+      if ((apiKeyDraft.trim() !== '') !== (nextDraft.trim() !== ''))
+        originRef.current = baseUrlDraft
+    },
+    clearDraft: () => {
+      originRef.current = baseUrlDraft
+      clearDraft()
+    },
+  }
+}
+
+interface DraftEditDeps {
+  drafts: DraftSync
+  noteKeyDraftChange: (nextDraft: string) => void
+  clearKeyDraft: () => void
+  onDraftEdited: () => void
+}
+
+const createDraftEditHandlers = ({
+  drafts,
+  noteKeyDraftChange,
+  clearKeyDraft,
+  onDraftEdited,
+}: DraftEditDeps) => ({
+  handleBaseUrlChange: (value: string) => {
+    onDraftEdited()
+    drafts.setBaseUrlDraft(value)
+  },
+  handleModelChange: (value: string) => {
+    onDraftEdited()
+    drafts.setModelDraft(value)
+  },
+  handleApiKeyChange: (value: string) => {
+    onDraftEdited()
+    noteKeyDraftChange(value)
+    drafts.setApiKeyDraft(value)
+  },
+  handleDiscardKeyDraft: () => {
+    onDraftEdited()
+    clearKeyDraft()
+  },
+})
+
 export const useLlmSectionState = (
   config: LlmConfigView,
   loaded: boolean,
@@ -286,17 +341,12 @@ export const useLlmSectionState = (
   )
   const tester = useLlmTestRunner(loaded, onTest)
   const [isKeyShown, setKeyShown] = useState(false)
-  const keyDraftOriginRef = useRef(baseUrlDraft)
-  // Typed drafts are never silently dropped; we warn when the draft was entered for another endpoint.
-  const originKind = classifyLlmEndpoint(keyDraftOriginRef.current)
-  const keyDraftEndpointMismatch =
-    apiKeyDraft.trim() !== '' &&
-    (originKind === 'cloud' || originKind === 'loopback') &&
-    !sameLlmEndpoint(baseUrlDraft, keyDraftOriginRef.current)
+  const keyOrigin = useKeyDraftOrigin(baseUrlDraft, apiKeyDraft, () => drafts.setApiKeyDraft(''))
 
-  const discardKeyDraft = () => {
-    keyDraftOriginRef.current = baseUrlDraft
-    drafts.setApiKeyDraft('')
+  const resetDraftsAfterEdit = () => {
+    savedCue.clear()
+    tester.invalidateTest()
+    saver.setSaveError(null)
   }
 
   const handleSaveClick = async (): Promise<void> => {
@@ -323,6 +373,16 @@ export const useLlmSectionState = (
     if (ok && saver.mountedRef.current) drafts.setApiKeyDraft('')
   }
 
+  // One-step atomic patch (empty URL + api_key: null) — never re-points a stored key to a new host.
+  const handleClearEndpointAndKey = async (): Promise<void> => {
+    resetDraftsAfterEdit()
+    const ok = await saver.runSave({ base_url: '', api_key: null })
+    if (!ok || !saver.mountedRef.current) return
+    drafts.baseBaselineRef.current = ''
+    drafts.setBaseUrlDraft('')
+    keyOrigin.clearDraft()
+  }
+
   const handleTestClick = () =>
     tester.handleTestClick(
       buildLlmTestInput({ baseUrl: baseUrlDraft, model: modelDraft, apiKey: apiKeyDraft })
@@ -333,7 +393,8 @@ export const useLlmSectionState = (
     modelDraft,
     apiKeyDraft,
     endpointChanged,
-    keyDraftEndpointMismatch,
+    isClearingEndpointWithSavedKey: endpointChanged && baseUrlDraft.trim() === '',
+    keyDraftEndpointMismatch: keyOrigin.isMismatch,
     endpointKind: classifyLlmEndpoint(baseUrlDraft),
     isKeyShown,
     isSaving: saver.isSaving,
@@ -342,34 +403,15 @@ export const useLlmSectionState = (
     saveError: saver.saveError,
     testFeedback: tester.testFeedback,
     ...commits,
-    handleBaseUrlChange: (value) => {
-      savedCue.clear()
-      drafts.setBaseUrlDraft(value)
-      tester.invalidateTest()
-      saver.setSaveError(null)
-    },
-    handleModelChange: (value) => {
-      savedCue.clear()
-      drafts.setModelDraft(value)
-      tester.invalidateTest()
-      saver.setSaveError(null)
-    },
-    handleApiKeyChange: (value) => {
-      savedCue.clear()
-      const hadDraft = apiKeyDraft.trim() !== ''
-      if (hadDraft !== (value.trim() !== '')) keyDraftOriginRef.current = baseUrlDraft
-      drafts.setApiKeyDraft(value)
-      tester.invalidateTest()
-      saver.setSaveError(null)
-    },
-    handleDiscardKeyDraft: () => {
-      savedCue.clear()
-      discardKeyDraft()
-      tester.invalidateTest()
-      saver.setSaveError(null)
-    },
+    ...createDraftEditHandlers({
+      drafts,
+      noteKeyDraftChange: keyOrigin.noteChange,
+      clearKeyDraft: keyOrigin.clearDraft,
+      onDraftEdited: resetDraftsAfterEdit,
+    }),
     handleToggleKeyShown: () => setKeyShown((prev) => !prev),
     handleClearKey,
+    handleClearEndpointAndKey,
     handleSaveClick,
     handleTestClick,
   }

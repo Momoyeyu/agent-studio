@@ -53,15 +53,21 @@ const EndpointBadge = ({ kind }: { kind: LlmEndpointKind }): ReactNode => {
 const BaseUrlRow = ({
   draft,
   endpointKind,
+  isClearingWithSavedKey,
   loaded,
+  isSaving,
   bindings,
   onChange,
+  onRequestClearEndpointAndKey,
 }: {
   draft: string
   endpointKind: LlmEndpointKind
+  isClearingWithSavedKey: boolean
   loaded: boolean
+  isSaving: boolean
   bindings: CommitInputBindings
   onChange: (value: string) => void
+  onRequestClearEndpointAndKey: () => void
 }) => (
   <SettingRow
     controlId="setting-llm-base-url"
@@ -90,6 +96,26 @@ const BaseUrlRow = ({
         >
           {LLM_ENDPOINT_INVALID_MESSAGE}
         </p>
+      )}
+      {isClearingWithSavedKey && (
+        <div
+          role="status"
+          data-testid="setting-llm-clear-endpoint-hint"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-snug text-warning"
+        >
+          <TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+          <span>原密钥仅绑定原地址；清空地址需同时清除已保存的密钥。</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="setting-llm-clear-endpoint"
+            disabled={!loaded || isSaving}
+            onClick={onRequestClearEndpointAndKey}
+            className="-ml-1.5 h-6 px-2 text-[12px] text-warning"
+          >
+            清空地址并清除密钥
+          </Button>
+        </div>
       )}
     </div>
   </SettingRow>
@@ -327,15 +353,19 @@ export const LlmSection: (props: LlmSectionProps) => JSX.Element = ({
 }) => {
   const view = useLlmSectionState(config, loaded, { onSave, onTest })
   const [isConfirmingClearKey, setConfirmingClearKey] = useState(false)
+  const [isConfirmingClearEndpoint, setConfirmingClearEndpoint] = useState(false)
   return (
     <>
       <SettingGroup caption="服务配置">
         <BaseUrlRow
           draft={view.baseUrlDraft}
           endpointKind={view.endpointKind}
+          isClearingWithSavedKey={view.isClearingEndpointWithSavedKey}
           loaded={loaded}
+          isSaving={view.isSaving}
           bindings={view.baseUrlBindings}
           onChange={view.handleBaseUrlChange}
+          onRequestClearEndpointAndKey={() => setConfirmingClearEndpoint(true)}
         />
         <ModelRow
           draft={view.modelDraft}
@@ -381,6 +411,18 @@ export const LlmSection: (props: LlmSectionProps) => JSX.Element = ({
           danger
           onClose={() => setConfirmingClearKey(false)}
           onConfirm={view.handleClearKey}
+        />
+      )}
+      {isConfirmingClearEndpoint && (
+        <ConfirmDialog
+          data-testid="setting-llm-clear-endpoint-confirm"
+          title="清空服务地址和已保存的密钥？"
+          description="将一次性保存空的 Base URL 并清除已保存的 API 密钥，原密钥不会用于任何新地址；需要时可重新配置。"
+          confirmLabel="清空并清除"
+          cancelLabel="取消"
+          danger
+          onClose={() => setConfirmingClearEndpoint(false)}
+          onConfirm={view.handleClearEndpointAndKey}
         />
       )}
     </>
