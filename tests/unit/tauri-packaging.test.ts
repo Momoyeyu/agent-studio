@@ -239,8 +239,8 @@ describe('tauri packaging script contract', () => {
       env: Record<string, string>
     }
 
-  // On Windows hosts (MSVC toolchain, per CI/Release-Eng setup) packaging appends the CRT-disabled
-  // metabuild overlay; macOS/Linux plans remain byte-identical (no overlay, no windowsCrt field).
+  // On Windows MSVC hosts packaging appends the CRT-disabled metabuild overlay; macOS/Linux
+  // plans remain byte-identical (no overlay, no windowsCrt field).
   const windowsCrtArgs = () =>
     process.platform === 'win32'
       ? ['--config', JSON.stringify({ build: { windows: { staticVCRuntime: false } } })]

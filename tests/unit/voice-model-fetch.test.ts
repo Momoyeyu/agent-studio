@@ -314,9 +314,9 @@ describe('package size cap (EST-calibrated)', () => {
   })
 
   it('stages a smaller model set than the retired recognizer (EST-calibrated DMG under cap)', () => {
-    // EST calibration (Shell-Dev linkage/sizing notes, [VERIFIED-UDZO-calibrated EST]): offline
-    // X-ASR(+VAD) UDZO set 138,219,637 B → DMG_est ≈ 203.4 MB (−30.4M vs retired DMG_est ≈ 233.8M);
-    // precision ±1 MB + ~1–2 MB v0.10.0→now drift. Raw totals below are verified from pins.
+    // [VERIFIED-UDZO-calibrated EST] (#17 compression/size estimates; not measured on new builds):
+    // offline X-ASR(+VAD) UDZO set 138,219,637 B -> DMG_est ≈ 203.4 MB (−30.4M vs retired DMG_est
+    // ≈ 233.8M); precision ±1 MB + ~1–2 MB drift since v0.10.0. Raw totals below are verified from pins.
     const rawStaged = fetchMod.ASR_FILES.reduce((sum, file) => sum + file.bytes, 0)
     const retiredRawExVad = 239_233_841 + 315_894 + 9_525
     const swapRawExVad = fetchMod.ASR_FILES.filter((file) => file.from === 'xasrArchive').reduce(
