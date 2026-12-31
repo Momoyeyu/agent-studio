@@ -507,4 +507,88 @@ describe('VoicePolishService', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     db.close()
   })
+
+  it.each([
+    'length',
+    'LENGTH',
+    'max_tokens',
+    'MAX_TOKENS',
+  ])('reports truncated for token-limit finish reason %s even when output passes the guard', async (finishReason) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+    const service = new VoicePolishService({
+      db,
+      chat: vi.fn(async () => ({
+        ok: true as const,
+        text: '<output>今天下午三点我们开个会讨论一下发布计划。</output>',
+        finish_reason: finishReason,
+        latency_ms: 5,
+      })) as never,
+    })
+    expect(await service.run({ request_id: 'r-trunc', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'truncated',
+    })
+    db.close()
+  })
+
+  it('accepts stop finish reasons (and logs bounded request metadata on fallback)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+    const apiKey = 'test-secret-key-9f8e7d6c'
+    updateLlmProviderConfig(db, { api_key: apiKey })
+
+    const stopped = new VoicePolishService({
+      db,
+      chat: vi.fn(async () => ({
+        ok: true as const,
+        text: '<output>今天下午三点我们开个会讨论一下发布计划。</output>',
+        finish_reason: 'stop',
+        latency_ms: 5,
+      })) as never,
+    })
+    expect(await stopped.run({ request_id: 'r-stop', text: RAW })).toMatchObject({
+      polished: true,
+      reason: null,
+    })
+    expect(warn).not.toHaveBeenCalled()
+
+    let clock = 500
+    const failing = new VoicePolishService({
+      db,
+      now: () => {
+        const value = clock
+        clock += 7
+        return value
+      },
+      chat: vi.fn(async () => ({
+        ok: false as const,
+        error_code: 'timeout' as const,
+        latency_ms: 5000,
+      })) as never,
+    })
+    const longRequestId = `vp-${'x'.repeat(200)}`
+    const result = await failing.run({ request_id: longRequestId, text: RAW })
+    expect(result).toEqual({
+      request_id: longRequestId,
+      text: RAW,
+      polished: false,
+      reason: 'timeout',
+      elapsed_ms: 7,
+    })
+    expect(warn).toHaveBeenCalledTimes(1)
+    const [label, meta] = warn.mock.calls[0] ?? []
+    expect(label).toBe('[voice-polish] fallback')
+    expect(meta).toEqual({
+      request_id: longRequestId.slice(0, 64),
+      reason: 'timeout',
+      input_chars: RAW.length,
+      elapsed_ms: 7,
+    })
+    const serialized = JSON.stringify(warn.mock.calls)
+    expect(serialized).not.toContain(apiKey)
+    expect(serialized).not.toContain(RAW)
+    db.close()
+  })
 })
