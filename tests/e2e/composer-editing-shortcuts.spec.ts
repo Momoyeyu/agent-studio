@@ -131,7 +131,13 @@ test('copy uses current labels for plain text and keeps chip identity and blank 
   await page.keyboard.press('ControlOrMeta+a')
   const data = await dispatchClipboard(page, 'copy')
   expect(data['text/plain']).toBe(plain)
-  for (const formats of [data, { 'text/html': data['text/html']!, 'text/plain': plain }]) {
+  const html = data['text/html']!
+  const wrapped = `<body><!--StartFragment-->${html.replaceAll('</div><div>', '</div>\r\n<div>')}<!--EndFragment--></body>`
+  for (const formats of [
+    data,
+    { 'text/html': html, 'text/plain': plain },
+    { 'text/html': wrapped },
+  ]) {
     await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.press('Backspace')
     await pasteData(page, formats)

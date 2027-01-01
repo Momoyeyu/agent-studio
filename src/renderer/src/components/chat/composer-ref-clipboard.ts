@@ -73,17 +73,20 @@ export const writeSegmentsToDataTransfer = (
   dataTransfer.setData('text/html', segmentsToClipboardHtml(segments, resolve))
 }
 
-const isLineBlock = (node: Node): boolean =>
-  node.nodeType === Node.ELEMENT_NODE && /^(DIV|P|LI|TR|H[1-6])$/.test((node as Element).tagName)
+const isLineBlock = (node: Node | null): boolean =>
+  Boolean(node && /^(DIV|P|LI|TR|H[1-6])$/.test(node.nodeName))
 
 export const readFragmentSegments = (root: Node): ComposerSegment[] => {
   const segments: ComposerSegment[] = []
   const walk = (node: Node) => {
+    const start = segments.length
     for (let i = 0; i < node.childNodes.length; i += 1) {
       const child = node.childNodes[i]
       if (!child) continue
       if (child.nodeType === Node.TEXT_NODE) {
         const text = (child as Text).data.replace(/\r\n?/g, '\n')
+        if (!text.trim() && (isLineBlock(child.previousSibling) || isLineBlock(child.nextSibling)))
+          continue
         if (text) segments.push({ type: 'text', text })
         continue
       }
@@ -99,7 +102,9 @@ export const readFragmentSegments = (root: Node): ComposerSegment[] => {
         continue
       }
       if (isLineBlock(el)) {
-        if (i > 0) segments.push({ type: 'text', text: '\n' })
+        if (segments.length > start || isLineBlock(el.previousElementSibling)) {
+          segments.push({ type: 'text', text: '\n' })
+        }
         if (el.childNodes.length === 1 && el.firstChild?.nodeName === 'BR') continue
       }
       walk(el)
