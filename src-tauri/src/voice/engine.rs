@@ -128,6 +128,7 @@ impl SherpaOfflineDecoder {
         };
         let cfg = OfflineRecognizerConfig {
             model_config: OfflineModelConfig {
+                model_type: Some("transducer".to_string()),
                 transducer: OfflineTransducerModelConfig {
                     encoder: Some(path_string(&config.encoder_path())),
                     decoder: Some(path_string(&config.decoder_path())),
