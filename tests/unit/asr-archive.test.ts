@@ -116,6 +116,8 @@ describe('archive path & listing validation', () => {
       '/',
       'root/\0nul',
       'root/bad\nname',
+      'root/bad\rname',
+      'root/bad\r',
       'root/del\u007f',
     ]) {
       expect(() => archiveMod.normalizeArchivePath(bad)).toThrow()

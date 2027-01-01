@@ -19,7 +19,6 @@ const hasControlChar = (text) => {
   return false
 }
 
-// Pure member-path validation (rejects traversal, absolute/drive/UNC/backslash/control-char names).
 export const normalizeArchivePath = (rawName) => {
   if (typeof rawName !== 'string' || rawName.length === 0) {
     throw new Error('archive member has an empty name')
@@ -129,6 +128,7 @@ const defaultListTar = (archivePath) => {
   const run = (flags) => {
     const result = spawnSync('tar', [...flags, archivePath], {
       encoding: 'utf8',
+      windowsHide: true,
       timeout: LIST_TIMEOUT_MS,
       maxBuffer: MAX_LISTING_BYTES,
     })
@@ -141,7 +141,7 @@ const defaultListTar = (archivePath) => {
         `${TAR_REQUIREMENT_MESSAGE}: tar ${flags.join(' ')} exited ${result.status}: ${(result.stderr || '').trim()}`
       )
     }
-    return result.stdout.split('\n')
+    return result.stdout.split(process.platform === 'win32' ? /\r?\n/ : '\n')
   }
   return { names: run(['-tjf']), verbose: run(['-tvjf']) }
 }
@@ -152,6 +152,7 @@ const defaultStreamMember = (archivePath, member, destPath) =>
     let bytes = 0
     const child = spawn('tar', ['-xOjf', archivePath, '--', member], {
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     })
     const out = createWriteStream(destPath, { flags: 'wx', mode: 0o600 })
     let stderr = ''
