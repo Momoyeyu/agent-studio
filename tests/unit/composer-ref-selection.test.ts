@@ -12,6 +12,7 @@ import {
 } from '../../src/renderer/src/components/chat/composer-ref-clipboard.ts'
 import {
   composerRefTrailingSpace,
+  overlappingRef,
   snapComposerSelection,
 } from '../../src/renderer/src/components/chat/composer-ref-selection.ts'
 import { formatReferenceToken } from '../../src/renderer/src/reference-tokens.ts'
@@ -22,6 +23,22 @@ const DOC = `ab ${TOKEN} cd`
 const REFS: ComposerRefRange[] = [{ from: 3, to: 3 + TOKEN.length, target: REF }]
 
 describe('composer chip selection snapping & expansion', () => {
+  it('treats adjacent chip edges as valid caret positions and selects the first overlap', () => {
+    const spans: [number, number][] = [
+      [0, 3],
+      [3, 6],
+      [9, 12],
+      [14, 19],
+    ]
+    const refs = spans.map(([from, to]) => ({ from, to, target: REF }))
+    for (let from = 0; from <= 20; from += 1) {
+      for (let to = from; to <= 20; to += 1) {
+        const expected = refs.find((ref) => ref.from < to && ref.to > from)
+        expect(overlappingRef(refs, from, to)).toBe(expected)
+      }
+    }
+  })
+
   it('snaps collapsed carets out of chip interiors to the nearest boundary', () => {
     expect(snapComposerSelection(EditorSelection.single(5), REFS, DOC.length)?.main.head).toBe(3)
     const nearEnd = 3 + TOKEN.length - 2

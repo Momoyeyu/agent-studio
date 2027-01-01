@@ -12,17 +12,8 @@ import {
   typeSource,
 } from './helpers.ts'
 
-// Real-IME coverage uses Chromium CDP Input.imeSetComposition/insertText. Playwright WebKit has
-// NO IME API, so real WKWebView CJK composition remains an explicit Beta QA item.
-// Known CDP artifact (documented, NOT enabled/patched): pressing Enter while a CDP composition is
-// active can dispatch a stray insertLineBreak + composing input; it never sends. The Phase-1 gated
-// prevention probe ("imefix") stays OFF (not shipped, not behind any flag) until validated with a
-// real OS IME; unit tests pin the Enter/Esc grace contracts separately.
 const chromiumImeOnly = (projectName: string) => {
-  test.skip(
-    projectName !== 'chromium',
-    'Chromium-only CDP IME input; Playwright WebKit has no IME API (real WKWebView IME is QA-verified)'
-  )
+  test.skip(projectName !== 'chromium', 'Composition injection requires Chromium CDP')
 }
 
 const commitComposition = async (
@@ -107,7 +98,11 @@ test('CDP IME composition beside reference chips keeps chips atomic/intact and d
   await expectDraft(page, '@[node:n-beta "beta-worker"] 在旁边')
   await expect(page.getByTestId('composer-chip')).toHaveCount(1)
 
-  // Switching chats mid-composition (open CDP composition) does not corrupt or leak drafts.
+  await page.keyboard.press('Home')
+  await commitComposition(page, 'qian', '前面')
+  await expectDraft(page, '前面@[node:n-beta "beta-worker"] 在旁边')
+  await expect(page.getByTestId('composer-chip')).toHaveCount(1)
+
   await callHarness(page, (api) => api.seedDraft(''))
   await focusComposer(page)
   await typeSource(page, 'main draft a_b\\_c ')

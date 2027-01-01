@@ -38,19 +38,12 @@ export const setChipHoverListener = (view: EditorView, listener: ChipHoverListen
   else hoverByView.delete(view)
 }
 
-const applyChipDisplay = (chip: HTMLElement, display: ReferenceDisplay): void => {
-  const label = chip.querySelector(`[${REF_LABEL_ATTR}]`)
-  if (label) label.textContent = display.label
-  chip.className = display.missing ? REFERENCE_CHIP_INVALID_CLASS : REFERENCE_CHIP_CLASS
-  chip.setAttribute('data-ref-missing', String(display.missing))
-}
-
 export class ComposerChipWidget extends WidgetType {
   constructor(
     readonly target: ReferenceTarget,
     readonly raw: string,
     private readonly display: ReferenceDisplay,
-    private readonly icon: Element | null
+    private readonly getIconSvg: ChipDisplayProvider['getIconSvg']
   ) {
     super()
   }
@@ -72,15 +65,17 @@ export class ComposerChipWidget extends WidgetType {
       chip.setAttribute(name, value)
     }
     chip.title = this.raw
-    if (this.icon) {
-      const icon = this.icon.cloneNode(true) as Element
+    const template = this.getIconSvg(this.target.kind)
+    if (template) {
+      const icon = template.cloneNode(true) as Element
       icon.classList.add('mr-[3px]', 'inline-block', 'align-[-0.15em]')
       chip.appendChild(icon)
     }
     const label = document.createElement('span')
     label.setAttribute(REF_LABEL_ATTR, '')
+    label.textContent = this.display.label
     chip.appendChild(label)
-    applyChipDisplay(chip, this.display)
+    chip.setAttribute('data-ref-missing', String(this.display.missing))
     const chipClasses = this.display.missing ? REFERENCE_CHIP_INVALID_CLASS : REFERENCE_CHIP_CLASS
     chip.className = [
       'inline-flex items-baseline rounded-[3px] px-[3px] cursor-default select-none',
@@ -120,7 +115,7 @@ export const buildChipDecorations = (
         ref.target,
         doc.slice(ref.from, ref.to),
         provider.resolve(ref.target),
-        provider.getIconSvg(ref.target.kind)
+        provider.getIconSvg
       ),
     }).range(ref.from, ref.to)
   )

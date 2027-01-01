@@ -57,7 +57,11 @@ const createChipDisplayProvider = (
   getIconSvg: (kind: ReferenceKind) => Element | null
 ): ChipDisplayProvider => ({
   resolve: (target: ReferenceTarget) =>
-    resolveComposerChipDisplay(target, getNodeDirectorySnapshot(), getAttachmentPaths()),
+    resolveComposerChipDisplay(
+      target,
+      getNodeDirectorySnapshot(),
+      target.kind === 'image' ? getAttachmentPaths() : []
+    ),
   getIconSvg,
 })
 

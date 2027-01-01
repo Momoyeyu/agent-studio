@@ -87,6 +87,15 @@ describe('structured reference wire grammar', () => {
     ])
   })
 
+  it('skips non-references and embedded brackets without losing adjacent tokens', () => {
+    const file = { kind: 'file', path: 'src/[图片 2]/component.ts' } as const
+    const tokens = [formatReferenceToken(file), formatReferenceToken(NODE_REF), '[图片 3]']
+    const wire = `[图片 1](url) ![图片 2] [@bad ${tokens.join('')}`
+    expect(parseReferenceTokens(wire).map((token) => wire.slice(token.start, token.end))).toEqual(
+      tokens
+    )
+  })
+
   it('matches sentinels embedded in CJK prose without surrounding spaces', () => {
     const wire = `请看${formatReferenceToken(NODE_REF)}和${formatReferenceToken(FILE_REF)}。`
     expect(parseReferenceTokens(wire).map((t) => t.target)).toEqual([NODE_REF, FILE_REF])
@@ -157,7 +166,7 @@ describe('plain-text negative contract across composer, sent bubble and report',
       if (tag) tags.push(tag)
     })
     expect(tags).toEqual([])
-    expect(built.hiddenMarkers).toEqual([])
+    expect(built.decorationSet.size).toBe(0)
   })
 
   it('produces zero reference nodes in rendered Markdown (shared by sent bubbles and reports)', () => {

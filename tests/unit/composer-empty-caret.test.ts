@@ -22,7 +22,7 @@ describe('empty composer invariants (#14, CM6 editor)', () => {
       viewMode: 'rendered',
       chipDecorations: () => [],
     })
-    expect(built.hiddenMarkers).toEqual([])
+    expect(built.decorationSet.size).toBe(0)
     expect(built.refs).toEqual([])
     expect(parseComposerWire(state.doc.toString())).toEqual([])
     expect(serializeComposerSegments(parseComposerWire(state.doc.toString()))).toBe('')

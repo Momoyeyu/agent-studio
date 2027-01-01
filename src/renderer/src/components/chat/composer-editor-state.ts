@@ -7,7 +7,11 @@ import {
   StateField,
 } from '@codemirror/state'
 import { type DecorationSet, EditorView } from '@codemirror/view'
-import type { ComposerRefRange } from './composer-markdown-ext.ts'
+import {
+  type ComposerRefRange,
+  type ParsedComposerMarkdown,
+  parseComposerMarkdown,
+} from './composer-markdown-ext.ts'
 import {
   type BuiltComposerDecorations,
   buildComposerDecorations,
@@ -24,11 +28,11 @@ export const setComposerComposingEffect = StateEffect.define<boolean>()
 export const refreshComposerDecorationsEffect = StateEffect.define<null>()
 export const setComposerViewModeEffect = StateEffect.define<ComposerViewMode>()
 
-export interface ComposerDecorationValue {
-  decorationSet: DecorationSet
-  refs: ComposerRefRange[]
+interface ComposerDecorationValue extends BuiltComposerDecorations {
   viewMode: ComposerViewMode
-  isComposing: boolean
+  parsed: ParsedComposerMarkdown | null
+  chips: ReturnType<typeof buildChipDecorations>
+  atomic: DecorationSet
 }
 
 export interface ComposerDecorationOptions {
@@ -54,71 +58,81 @@ const mapRefs = (refs: readonly ComposerRefRange[], changes: ChangeDesc): Compos
   refs
     .map((ref) => ({
       ...ref,
-      from: changes.mapPos(ref.from),
-      to: changes.mapPos(ref.to),
+      from: changes.mapPos(ref.from, 1),
+      to: changes.mapPos(ref.to, -1),
     }))
     .filter((ref) => ref.to > ref.from)
 
-// IME compositions map decorations instead of rebuilding them mid-preedit (WebKit preedit safety).
+const unchangedReveal = (value: ComposerDecorationValue, selection: EditorState['selection']) => {
+  if (value.viewMode === 'source') return true
+  const { stableCaret } = value
+  const { main } = selection
+  return (
+    stableCaret &&
+    selection.ranges.length === 1 &&
+    main.empty &&
+    main.head >= stableCaret.from &&
+    main.head <= stableCaret.to
+  )
+}
+
 export const createComposerDecorationField = (options: ComposerDecorationOptions) => {
-  const build = (state: EditorState, viewMode: ComposerViewMode): BuiltComposerDecorations =>
-    buildComposerDecorations({
+  const build = (
+    state: EditorState,
+    viewMode: ComposerViewMode,
+    previous?: ComposerDecorationValue,
+    refresh = false
+  ): ComposerDecorationValue => {
+    const parsed = previous?.parsed ?? parseComposerMarkdown(state.doc.toString())
+    const { refs, doc } = parsed
+    const reuse = previous?.parsed && !refresh
+    const chips = reuse
+      ? previous.chips
+      : buildChipDecorations(refs, doc, options.getChipProvider())
+    const atomic = previous?.parsed ? previous.atomic : atomicChipRangeSet(refs)
+    const built = buildComposerDecorations({
       state,
       viewMode,
-      chipDecorations: (refs, doc) => buildChipDecorations(refs, doc, options.getChipProvider()),
+      parsed,
+      chipDecorations: () => chips,
     })
+    return { ...built, viewMode, parsed, chips, atomic }
+  }
 
   const field = StateField.define<ComposerDecorationValue>({
-    create: (state) => {
-      const built = build(state, options.initialViewMode)
-      return {
-        decorationSet: built.decorationSet,
-        refs: built.refs,
-        viewMode: options.initialViewMode,
-        isComposing: state.field(composerComposingField, false) ?? false,
-      }
-    },
+    create: (state) => build(state, options.initialViewMode),
     update(value, tr) {
       let viewMode = value.viewMode
-      let viewModeChanged = false
-      let shouldRefresh = false
-      let composingToggled = false
+      let refresh = false
       for (const effect of tr.effects) {
-        if (effect.is(setComposerViewModeEffect) && effect.value !== viewMode) {
-          viewMode = effect.value
-          viewModeChanged = true
-        }
-        if (effect.is(refreshComposerDecorationsEffect)) shouldRefresh = true
-        if (effect.is(setComposerComposingEffect)) composingToggled = true
+        if (effect.is(setComposerViewModeEffect)) viewMode = effect.value
+        if (effect.is(refreshComposerDecorationsEffect)) refresh = true
       }
-      const isComposing = tr.state.field(composerComposingField)
+      const composing = tr.state.field(composerComposingField)
       const wasComposing = tr.startState.field(composerComposingField)
-      if (isComposing && wasComposing && !viewModeChanged && !composingToggled) {
-        if (!tr.docChanged) return { ...value, viewMode, isComposing }
+      if (composing && wasComposing && viewMode === value.viewMode) {
+        if (!tr.docChanged) return value
+        const refs = mapRefs(value.refs, tr.changes)
         return {
-          ...value,
           viewMode,
-          isComposing,
+          refs,
           decorationSet: value.decorationSet.map(tr.changes),
-          refs: mapRefs(value.refs, tr.changes),
+          atomic: atomicChipRangeSet(refs),
+          parsed: null,
+          chips: [],
+          stableCaret: null,
         }
       }
-      if (tr.docChanged || tr.selection || viewModeChanged || shouldRefresh || composingToggled) {
-        const built = build(tr.state, viewMode)
-        return {
-          decorationSet: built.decorationSet,
-          refs: built.refs,
-          viewMode,
-          isComposing,
-        }
+      if (tr.docChanged) return build(tr.state, viewMode)
+      if (refresh || viewMode !== value.viewMode || (wasComposing && !composing)) {
+        return build(tr.state, viewMode, value, refresh || wasComposing)
       }
-      return { ...value, isComposing }
+      if (!tr.selection || unchangedReveal(value, tr.selection)) return value
+      return build(tr.state, viewMode, value)
     },
     provide: (self) => [
       EditorView.decorations.from(self, (v) => v.decorationSet),
-      EditorView.atomicRanges.of(
-        (view) => atomicChipRangeSet(view.state.field(self).refs) as RangeSet<RangeValue>
-      ),
+      EditorView.atomicRanges.of((view) => view.state.field(self).atomic as RangeSet<RangeValue>),
     ],
   })
 

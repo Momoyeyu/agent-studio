@@ -5,6 +5,7 @@ import type { ChatAttachment } from '../../store-chat.ts'
 import { useTaskNodeDirectory } from '../../store-node-directory.ts'
 import type { ComposerRefRange } from './composer-markdown-ext.ts'
 import { insertReferenceToken } from './composer-ref-chips.ts'
+import { overlappingRef } from './composer-ref-selection.ts'
 import {
   buildMentionSections,
   flattenMentionSections,
@@ -27,12 +28,11 @@ export const findComposerMentionTrigger = (
   const main = view.state.selection.main
   if (!main.empty) return null
   const line = view.state.doc.lineAt(main.head)
-  const lineText = view.state.doc.sliceString(line.from, line.to)
-  const found = findMentionTrigger(lineText, main.head - line.from)
+  const found = findMentionTrigger(line.text, main.head - line.from)
   if (!found) return null
   const start = line.from + found.start
   const end = line.from + found.end
-  if (refs.some((ref) => ref.from < end && ref.to > start)) return null
+  if (overlappingRef(refs, start, end)) return null
   return { start, end, query: found.query }
 }
 

@@ -3,18 +3,31 @@ import type { ComposerRefRange } from './composer-markdown-ext.ts'
 
 const clamp = (pos: number, docLength: number): number => Math.max(0, Math.min(pos, docLength))
 
-// Chips render atomically: a collapsed caret strictly inside snaps to the nearest edge; an
-// interior endpoint of a non-empty selection expands outward so chips are selected whole.
+export const overlappingRef = (
+  refs: readonly ComposerRefRange[],
+  from: number,
+  to = from
+): ComposerRefRange | undefined => {
+  let low = 0
+  let high = refs.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    const ref = refs[mid]
+    if (ref && ref.to <= from) low = mid + 1
+    else high = mid
+  }
+  const ref = refs[low]
+  return ref && ref.from < to ? ref : undefined
+}
+
 export const snapComposerSelection = (
   selection: EditorSelection,
   refs: readonly ComposerRefRange[],
   docLength: number
 ): EditorSelection | null => {
-  const interiorEdge = (pos: number): ComposerRefRange | undefined =>
-    refs.find((ref) => pos > ref.from && pos < ref.to)
   const ranges = selection.ranges.map((range) => {
     if (range.empty) {
-      const chip = interiorEdge(range.head)
+      const chip = overlappingRef(refs, range.head)
       if (!chip) {
         const head = clamp(range.head, docLength)
         return head === range.head
@@ -53,12 +66,11 @@ const expandOutward = (
   towardEnd: boolean,
   refs: readonly ComposerRefRange[]
 ): number => {
-  const chip = refs.find((ref) => pos > ref.from && pos < ref.to)
+  const chip = overlappingRef(refs, pos)
   if (!chip) return pos
   return towardEnd ? chip.to : chip.from
 }
 
-// Matches the previous composer's needsTrailingSpace rule (space added unless next char is whitespace).
 export const composerRefTrailingSpace = (docText: string, insertEnd: number): string => {
   const next = docText[insertEnd]
   return next !== undefined && /\s/.test(next) ? '' : ' '

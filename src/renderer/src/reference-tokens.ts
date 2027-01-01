@@ -143,15 +143,12 @@ export const matchReferenceToken = (text: string, i: number): ReferenceToken | n
 
 export const parseReferenceTokens = (text: string): ReferenceToken[] => {
   const tokens: ReferenceToken[] = []
-  let i = 0
-  while (i < text.length) {
-    const token = matchReferenceToken(text, i)
-    if (!token) {
-      i += 1
-      continue
-    }
-    tokens.push(token)
-    i = token.end
+  let bracket = text.indexOf('[')
+  while (bracket >= 0) {
+    const start = text[bracket - 1] === '@' ? bracket - 1 : bracket
+    const token = matchReferenceToken(text, start)
+    if (token) tokens.push(token)
+    bracket = text.indexOf('[', token?.end ?? bracket + 1)
   }
   return tokens
 }

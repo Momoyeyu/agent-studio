@@ -110,13 +110,22 @@ export const maskComposerRefs = (doc: string, refs: readonly ComposerRefRange[])
 }
 
 export interface ParsedComposerMarkdown {
-  tree: Tree
+  doc: string
+  readonly tree: Tree
   refs: ComposerRefRange[]
 }
 
 export const parseComposerMarkdown = (doc: string): ParsedComposerMarkdown => {
   const refs = findComposerRefRanges(doc)
-  return { tree: composerMarkdownParser.parse(maskComposerRefs(doc, refs)), refs }
+  let tree: Tree | undefined
+  return {
+    doc,
+    refs,
+    get tree() {
+      tree ??= composerMarkdownParser.parse(maskComposerRefs(doc, refs))
+      return tree
+    },
+  }
 }
 
 export const childNodesNamed = (node: SyntaxNode, name: string): SyntaxNode[] => {
