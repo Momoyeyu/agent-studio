@@ -410,12 +410,10 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
     let zh = load_fixture_16k(&fixture_dir, "zh.wav");
     let en = load_fixture_16k(&fixture_dir, "en.wav");
     let pause = vec![0.0_f32; rate * 3 / 10];
-    // Default ten zh+en pairs (~133 s) with a 1 s closing pause; opt-in knob scales (#3 ~4 min).
-    let pairs: usize = std::env::var("AGENT_STUDIO_VOICE_CONTINUOUS_PAIRS")
+    let (pairs, pairs_mode) = std::env::var("AGENT_STUDIO_VOICE_CONTINUOUS_PAIRS")
         .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(10)
-        .max(10);
+        .and_then(|value| value.parse::<usize>().ok())
+        .map_or((10, "default"), |value| (value.max(10), "custom"));
     let mut pcm = Vec::new();
     for _ in 0..pairs {
         for clip in [&zh, &en] {
@@ -612,12 +610,12 @@ fn continuous_dictation_past_two_minutes_commits_full_transcript_with_bounded_me
         "closing tail truncated after `{en_core}`: {}",
         transcript.text
     );
-    let full_script = [ZH_SCRIPT, EN_SCRIPT].repeat(10).join(" ");
+    let full_script = [ZH_SCRIPT, EN_SCRIPT].repeat(pairs).join(" ");
     let full_score = score_against_script(&full_script, &transcript.text);
     let full_match = match_script_with_disputed(&full_script, &transcript.text);
     println!(
-        "[continuous>120s] seams: closing_word code(disputed)={disputed_closes}/10 gold={}/10 closing_compact_tail={tail:?} raw_tail_len={} | full-script raw_cer/wer={:.4}/{:.4} norm_cer/wer/tok={:.4}/{:.4}/{:.4} disputed_subst={} mismatches={}",
-        10 - disputed_closes,
+        "[continuous>120s] diagnostic pairs={pairs} ({pairs_mode}) seams: closing_word code(disputed)={disputed_closes}/{pairs} gold={}/{pairs} closing_compact_tail={tail:?} raw_tail_len={} | full-script raw_cer/wer={:.4}/{:.4} norm_cer/wer/tok={:.4}/{:.4}/{:.4} disputed_subst={} mismatches={}",
+        pairs - disputed_closes,
         raw_tail.len(),
         full_score.raw_char_cer,
         full_score.raw_word_wer,
