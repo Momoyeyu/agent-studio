@@ -84,6 +84,7 @@ pub(super) fn spawn(
             }
             let delay = match run_once(&manager, generation, &handles, &mut audio) {
                 Step::Stop => return,
+                Step::CatchUp => Duration::ZERO,
                 Step::PollSoon => POLL_INTERVAL,
                 Step::Backoff => MIN_PARTIAL_INTERVAL,
                 Step::Decoded(decode) => next_interval(decode),
@@ -95,6 +96,7 @@ pub(super) fn spawn(
 
 enum Step {
     Stop,
+    CatchUp,
     PollSoon,
     Backoff,
     Decoded(Duration),
@@ -312,7 +314,11 @@ fn commit_segment(
     audio.advance_commit(cut, &segment);
     audio.pending_cut = None;
     *lock_committed(&handles.committed) = audio.committed.clone();
-    lock_buffer(&handles.buffer).discard_before(cut);
+    let captured = {
+        let mut buffer = lock_buffer(&handles.buffer);
+        buffer.discard_before(cut);
+        buffer.sample_count()
+    };
     if handles.stop.load(Ordering::Acquire) {
         return Step::Stop;
     }
@@ -324,9 +330,8 @@ fn commit_segment(
         decode.as_millis(),
     );
     let mut text = audio.committed.text.clone();
-    // Immediate tail preview only within preview bounds; oversized remainders are drained by
-    // follow-up commits (publishes frozen committed text without an oversized preview decode).
-    if (MIN_TRANSCRIBE_SAMPLES..=MAX_PREVIEW_SAMPLES).contains(&audio.samples.len()) {
+    let due = audio.commit_due(captured);
+    if !due && audio.samples.len() >= MIN_TRANSCRIBE_SAMPLES {
         let tail_started = Instant::now();
         let tail_hints = DecodeHints::at(
             audio.committed.end,
@@ -343,6 +348,9 @@ fn commit_segment(
     }
     if !publish(manager, generation, &handles.buffer, text) {
         return Step::Stop;
+    }
+    if due && captured >= end + MIN_NEW_SAMPLES {
+        return Step::CatchUp;
     }
     audio.decoded(end, decode, &handles.buffer)
 }
@@ -898,6 +906,35 @@ mod tests {
                 "tail preview hints carry the post-commit mirror base"
             );
         }
+    }
+
+    #[test]
+    fn a_full_tail_arriving_during_a_commit_supersedes_the_old_preview() {
+        let end = 19 * RATE;
+        let cut = 16 * RATE;
+        let (rig, mut audio) = ConstructedRig::start(
+            vec![reply_text("第一句。"), reply_text("第二句。")],
+            vec![],
+            CommittedSegments::default(),
+            end,
+        );
+        audio.samples.resize(end, 0.2);
+        audio.pending_cut = Some(cut);
+        rig.push_loud(18 * RATE);
+        assert!(matches!(
+            commit_segment(&rig.manager, 1, &rig.handles, &mut audio, cut, end),
+            Step::CatchUp
+        ));
+        assert_eq!(rig.engine.decode_lens(), [cut]);
+        assert_eq!(rig.manager.state().partial_text, "第一句。");
+
+        run_once(&rig.manager, 1, &rig.handles, &mut audio);
+        assert_eq!(rig.engine.decode_lens(), [cut, 15 * RATE, 6 * RATE]);
+        assert_eq!(rig.committed_text(), "第一句。第二句。");
+        assert_eq!(
+            lock_buffer(&rig.handles.buffer).retained_samples(),
+            6 * RATE
+        );
     }
 
     #[test]
