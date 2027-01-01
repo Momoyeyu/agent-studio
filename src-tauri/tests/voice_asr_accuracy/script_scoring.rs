@@ -1,6 +1,8 @@
 // Upstream-script scoring (provenance: block above `ZH_SCRIPT` in main.rs). Symmetric digit/number
 // normalization for scoring plus a narrow matcher tolerating (and counting) only gold<->code swaps.
-use super::metrics::{char_cer, fullwidth_fold, levenshtein, mixed_cer, word_wer, DistanceScore};
+use super::metrics::{
+    char_cer, fullwidth_fold, levenshtein, mixed_cer, word_wer, word_wer_with, DistanceScore,
+};
 
 pub(super) const DISPUTED_SCRIPT_WORD: &str = "gold";
 pub(super) const DISPUTED_BASELINE_WORD: &str = "code";
@@ -78,32 +80,23 @@ pub(super) fn canonical_compact(text: &str) -> String {
     canonical_word_units(text).concat()
 }
 
-fn canonical_word_units(text: &str) -> Vec<String> {
-    let mut units = Vec::new();
-    let mut run = String::new();
-    let mut all_ascii = true;
-    let flush = |run: &mut String, all_ascii: &mut bool, units: &mut Vec<String>| {
-        if run.is_empty() {
-            return;
-        }
-        if *all_ascii {
-            units.push(map_ascii_word(run));
-        } else {
-            units.push(run.chars().map(|c| zh_digit(c).unwrap_or(c)).collect());
-        }
-        run.clear();
-        *all_ascii = true;
-    };
-    for ch in fullwidth_fold(text).chars().flat_map(char::to_lowercase) {
-        if ch.is_alphanumeric() {
-            all_ascii &= ch.is_ascii();
-            run.push(ch);
-        } else {
-            flush(&mut run, &mut all_ascii, &mut units);
-        }
+fn normalize_number(word: &str) -> String {
+    if word.is_ascii() {
+        map_ascii_word(word)
+    } else {
+        word.chars().map(|ch| zh_digit(ch).unwrap_or(ch)).collect()
     }
-    flush(&mut run, &mut all_ascii, &mut units);
-    units
+}
+
+fn canonical_word_units(text: &str) -> Vec<String> {
+    fullwidth_fold(text)
+        .chars()
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(normalize_number)
+        .collect()
 }
 
 fn canonical_chars(text: &str) -> Vec<String> {
@@ -125,7 +118,6 @@ pub(super) struct ScriptScore {
 
 pub(super) fn score_against_script(script: &str, hyp: &str) -> ScriptScore {
     let ref_chars = canonical_chars(script);
-    let ref_words = canonical_word_units(script);
     let ref_tokens = canonical_tokens(script);
     let edits = |a: &[String], b: &[String]| DistanceScore::new(levenshtein(a, b), a.len()).rate;
     ScriptScore {
@@ -133,7 +125,7 @@ pub(super) fn score_against_script(script: &str, hyp: &str) -> ScriptScore {
         raw_word_wer: word_wer(script, hyp).rate,
         raw_mixed_cer: mixed_cer(script, hyp).rate,
         norm_char_cer: edits(&ref_chars, &canonical_chars(hyp)),
-        norm_word_wer: edits(&ref_words, &canonical_word_units(hyp)),
+        norm_word_wer: word_wer_with(script, hyp, normalize_number).rate,
         norm_token_cer: edits(&ref_tokens, &canonical_tokens(hyp)),
     }
 }

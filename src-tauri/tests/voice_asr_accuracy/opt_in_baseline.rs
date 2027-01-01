@@ -3,7 +3,6 @@ use std::sync::Arc;
 use agent_studio_lib::voice::{OfflineAsrEngine, VoiceEngine};
 use serde::Serialize;
 
-use super::metrics::{char_cer, mixed_cer, word_wer};
 use super::polish::{run_loopback_harness, PolishScorecardReport};
 use super::script_scoring::{match_script_with_disputed, score_against_script};
 use super::stress::{run_stress_baseline, StressBaselineReport};
@@ -105,9 +104,9 @@ fn opt_in_baseline_metrics_and_loopback_polish_scorecard() {
             name: name.clone(),
             reference: expected.to_string(),
             asr_text: text.clone(),
-            char_cer_rate: char_cer(expected, &text).rate,
-            word_wer_rate: word_wer(expected, &text).rate,
-            mixed_cer_rate: mixed_cer(expected, &text).rate,
+            char_cer_rate: score.raw_char_cer,
+            word_wer_rate: score.raw_word_wer,
+            mixed_cer_rate: score.raw_mixed_cer,
             exact_normalized_match: super::normalize_for_compare(&text)
                 == super::normalize_for_compare(expected),
             digit_norm_char_cer_rate: score.norm_char_cer,

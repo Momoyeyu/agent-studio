@@ -23,6 +23,15 @@ fn cer_wer_and_mixed_distances_match_hand_computed_values() {
 }
 
 #[test]
+fn word_wer_ignores_cjk_and_script_boundary_spacing_only() {
+    assert_eq!(word_wer("早上9点", "早 上 9 点").rate, 0.0);
+    assert_eq!(word_wer("使用src编译", "使用 src 编译").rate, 0.0);
+    assert_eq!(word_wer("It's 3.14", "It's 3.15"), DistanceScore::new(1, 2));
+    assert!(word_wer("the boy and the dog", "theboy and the dog").rate > 0.0);
+    assert!(word_wer("早上9点", "早上8点").rate > 0.0);
+}
+
+#[test]
 fn identifier_recall_is_strict_and_reports_missing_tokens() {
     let expected = vec![
         "src-tauri/src/voice.rs".to_string(),

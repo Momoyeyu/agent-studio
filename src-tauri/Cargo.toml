@@ -46,6 +46,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # permission_state()/request_permission() are hardcoded Granted stubs.
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "UNUserNotificationCenter", "UNNotificationSettings", "bitflags", "block2"] }
 
+[dev-dependencies]
+unicode-segmentation = "1"
+
 [profile.release]
 lto = "thin"
 opt-level = "s"

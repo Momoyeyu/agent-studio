@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(super) struct DistanceScore {
@@ -76,8 +77,23 @@ pub(super) fn word_units(text: &str) -> Vec<String> {
 }
 
 pub(super) fn word_wer(reference: &str, hypothesis: &str) -> DistanceScore {
-    let r = word_units(reference);
-    let h = word_units(hypothesis);
+    word_wer_with(reference, hypothesis, str::to_owned)
+}
+
+pub(super) fn word_wer_with(
+    reference: &str,
+    hypothesis: &str,
+    normalize: fn(&str) -> String,
+) -> DistanceScore {
+    let words = |text: &str| {
+        fullwidth_fold(text)
+            .to_lowercase()
+            .unicode_words()
+            .map(normalize)
+            .collect::<Vec<_>>()
+    };
+    let r = words(reference);
+    let h = words(hypothesis);
     DistanceScore::new(levenshtein(&r, &h), r.len())
 }
 

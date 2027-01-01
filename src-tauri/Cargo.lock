@@ -43,6 +43,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "time",
+ "unicode-segmentation",
  "ureq 3.6.0",
  "url",
 ]

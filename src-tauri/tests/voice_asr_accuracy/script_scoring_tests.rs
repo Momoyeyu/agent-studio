@@ -65,6 +65,23 @@ fn digit_only_variants_are_exact_without_disputed() {
 }
 
 #[test]
+fn diagnostic_wer_ignores_spacing_but_keeps_numeric_errors() {
+    for hyp in ["早 上 9 点 至 下 午 5 点", "早上 9 点至下午 5 点"] {
+        let s = score_against_script("早上9点至下午5点", hyp);
+        assert_eq!(s.raw_word_wer, 0.0, "{hyp}");
+        assert_eq!(s.norm_word_wer, 0.0, "{hyp}");
+    }
+    let mixed = score_against_script("使用src编译", "使用 src 编译");
+    assert_eq!(mixed.raw_word_wer, 0.0);
+    assert_eq!(mixed.norm_word_wer, 0.0);
+
+    let numeric = score_against_script("早上9点", "早 上 8 点");
+    assert!(numeric.raw_word_wer > 0.0 && numeric.norm_word_wer > 0.0);
+    let boundary = score_against_script("the boy and the dog", "theboy and the dog");
+    assert!(boundary.raw_word_wer > 0.0 && boundary.norm_word_wer > 0.0);
+}
+
+#[test]
 fn exact_match_passes_strictly() {
     let (_, m) = assert_script_match_except_disputed("en-exact", EN_SCRIPT, EN_SCRIPT, 0);
     assert!(m.exact_without_disputed() && m.disputed_substitutions == 0);
