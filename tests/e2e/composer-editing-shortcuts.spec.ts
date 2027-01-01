@@ -81,20 +81,18 @@ test('chips: atomic arrow stepping, delete/cut/copy round-trip (private MIME + c
   await page.mouse.move(2, 2)
   await expect(page.getByTestId('composer-chip-preview')).toHaveCount(0)
 
-  // Keyboard-select from line start over the whole line (crosses the chip atomically) then trim back
-  // " ok" (space + 2 chars) to end exactly at the chip's end; copy writes wire + private MIME.
   await page.keyboard.press('Home')
   await page.keyboard.press('Shift+End')
   for (let i = 0; i < 3; i += 1) await page.keyboard.press('Shift+ArrowLeft')
   const copied = await dispatchClipboard(page, 'copy')
-  expect(copied['text/plain']).toBe(`ping ${chipToken}`)
+  expect(copied['text/plain']).toBe('ping @beta-worker')
   expect(copied['application/x-agent-studio-refs']).toContain('n-beta')
 
-  // Real cut over a selection removes it cleanly (keeps text outside selection).
   await page.keyboard.press('Home')
   await page.keyboard.press('Shift+End')
   for (let i = 0; i < 3; i += 1) await page.keyboard.press('Shift+ArrowLeft')
-  await dispatchClipboard(page, 'cut')
+  const cut = await dispatchClipboard(page, 'cut')
+  expect(cut).toEqual(copied)
   await expectDraft(page, ' ok')
   await page.keyboard.press('ControlOrMeta+z')
   await expectDraft(page, doc)
@@ -121,6 +119,29 @@ test('chips: atomic arrow stepping, delete/cut/copy round-trip (private MIME + c
   await page.keyboard.press('End')
   await pasteData(page, { 'text/plain': 'x', 'text/html': '<b>y</b>' })
   expect((await draftOf(page)).endsWith('x')).toBe(true)
+})
+
+test('copy uses current labels for plain text and keeps chip identity and blank lines in Studio', async ({
+  page,
+}) => {
+  const wire = '\n@[node:n-beta "old"]\n\n@[file:"src/main.ts"] @[folder:"src/ui"] @[图片 2]\n'
+  const plain = '\n@beta-worker\n\n@main.ts @ui @图片 2\n'
+  await focusComposer(page)
+  await pasteData(page, { 'text/plain': wire })
+  await page.keyboard.press('ControlOrMeta+a')
+  const data = await dispatchClipboard(page, 'copy')
+  expect(data['text/plain']).toBe(plain)
+  for (const formats of [data, { 'text/html': data['text/html']!, 'text/plain': plain }]) {
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Backspace')
+    await pasteData(page, formats)
+    await expectDraft(page, wire)
+    await expect(page.getByTestId('composer-chip')).toHaveCount(4)
+  }
+  await page.keyboard.press('ControlOrMeta+a')
+  await pasteData(page, { 'text/plain': plain })
+  await expectDraft(page, plain)
+  await expect(page.getByTestId('composer-chip')).toHaveCount(0)
 })
 
 test('chip atomic Backspace/Delete from boundaries (one undo restores) and mention keyboard navigation (wrap/Tab/Shift+Tab/Esc)', async ({

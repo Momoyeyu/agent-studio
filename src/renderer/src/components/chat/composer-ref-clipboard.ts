@@ -65,7 +65,10 @@ export const writeSegmentsToDataTransfer = (
   segments: readonly ComposerSegment[],
   resolve: ChipDisplayResolver
 ): void => {
-  dataTransfer.setData('text/plain', serializeComposerSegments(segments))
+  const plain = segments
+    .map((segment) => (segment.type === 'ref' ? `@${resolve(segment.target).label}` : segment.text))
+    .join('')
+  dataTransfer.setData('text/plain', plain)
   dataTransfer.setData(REFERENCE_CLIPBOARD_MIME, encodeClipboardPayload(segments))
   dataTransfer.setData('text/html', segmentsToClipboardHtml(segments, resolve))
 }
@@ -73,8 +76,6 @@ export const writeSegmentsToDataTransfer = (
 const isLineBlock = (node: Node): boolean =>
   node.nodeType === Node.ELEMENT_NODE && /^(DIV|P|LI|TR|H[1-6])$/.test((node as Element).tagName)
 
-// Reads plain text + reference chips only (no HTML semantics/styling): line breaks from \n, BR,
-// and block boundaries; cushions/other elements contribute plain text verbatim.
 export const readFragmentSegments = (root: Node): ComposerSegment[] => {
   const segments: ComposerSegment[] = []
   const walk = (node: Node) => {
@@ -97,8 +98,9 @@ export const readFragmentSegments = (root: Node): ComposerSegment[] => {
         segments.push({ type: 'text', text: '\n' })
         continue
       }
-      if (isLineBlock(el) && segments.length > 0 && i > 0) {
-        segments.push({ type: 'text', text: '\n' })
+      if (isLineBlock(el)) {
+        if (i > 0) segments.push({ type: 'text', text: '\n' })
+        if (el.childNodes.length === 1 && el.firstChild?.nodeName === 'BR') continue
       }
       walk(el)
     }
@@ -116,7 +118,6 @@ const readChipsOnlyHtml = (html: string): string | null => {
 
 export const normalizePastedText = (text: string): string => text.replace(/\r\n?/g, '\n')
 
-// Paste stays plain text; only the private MIME (or our own chip HTML fallback) restores chips.
 export const readClipboardWire = (dataTransfer: DataTransfer): ClipboardWireRead | null => {
   const payload = dataTransfer.getData(REFERENCE_CLIPBOARD_MIME)
   const decoded = payload ? decodeClipboardPayload(payload) : null
