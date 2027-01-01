@@ -1,6 +1,7 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CliAvailability } from '../../src/kernel/cli-availability.ts'
@@ -107,7 +108,41 @@ const stubSupervisor = (pty: PtyManager, spawnImpl: () => Promise<IPty>) => {
   return supervisor
 }
 
-describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
+it('releases the database lock on parent EOF while the control server is still binding', () => {
+  const home = makeDir('studio-early-eof-')
+  const holdListen = `
+    import { Server } from 'node:http'
+    Server.prototype.listen = function () {
+      process.stdout.write('binding')
+      setInterval(() => {}, 1000)
+      return this
+    }
+  `
+  const entry = resolve(import.meta.dirname, '../../src/kernel/index.ts')
+  const preload = `data:text/javascript,${encodeURIComponent(holdListen)}`
+  const args = ['--experimental-transform-types', '--import', preload, entry]
+  const result = execFileSync(process.execPath, args, {
+    cwd: home,
+    input: '',
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 8000,
+    killSignal: 'SIGKILL',
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      ZDOTDIR: home,
+      AGENT_STUDIO_HOME: home,
+      AGENT_STUDIO_DB: join(home, 'studio.db'),
+      AGENT_STUDIO_SKILL_HOME: join(home, 'skills'),
+    },
+  })
+  expect(result).toBe('binding')
+  expect(existsSync(join(home, 'kernel.lock'))).toBe(false)
+})
+
+describe('PtyManager shutdown vs in-flight start race', () => {
   it('cancels and drains starts suspended in env resolution and spawn, keeping starting status for recovery', async () => {
     vi.stubEnv('HOME', makeDir('studio-s2-home-'))
     const cwd = makeDir('studio-s2-cwd-')

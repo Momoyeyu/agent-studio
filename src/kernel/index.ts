@@ -84,16 +84,24 @@ const createShutdown = (input: {
   recovery: RecoveryManager
   server: ControlServerHandle
   releaseLock: () => void
+  autoRestore: boolean
 }): (() => Promise<void>) => {
   let shutdownPromise: Promise<void> | null = null
   return () => {
     shutdownPromise ??= (async () => {
       input.autoSleep.stop()
       input.pty.lifecycle.beginShutdown()
-      let snapshot: ReturnType<PtyManager['captureShutdownRecoverySnapshot']> = []
       try {
-        snapshot = input.pty.captureShutdownRecoverySnapshot()
-        input.db.replaceRecoveryEntries(snapshot, { preserveUnresolvedFailed: true })
+        const { db, pty, autoRestore } = input
+        const pending =
+          autoRestore &&
+          db.hasPendingRecoveryEntries() &&
+          db.getRecoverySettings().auto_restore_on_startup
+            ? db.listRecoveryEntries().filter((entry) => entry.state === 'pending')
+            : []
+        db.replaceRecoveryEntries([...pending, ...pty.captureShutdownRecoverySnapshot()], {
+          preserveUnresolvedFailed: true,
+        })
       } catch {}
       input.recovery.stop()
       const disposingInstalls = input.service.cliInstaller?.dispose()
@@ -263,27 +271,23 @@ export const bootstrapKernel = async (
   }
   startInitialCliProbe({ userPathPromise, lifecycle: pty.lifecycle, service, events: bus.events })
 
-  if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
-    setImmediate(() => {
-      const startAutoRecovery = async () => {
-        if (db.listRecoveryEntries().length > 0) await initialViewport.wait()
-        await recovery.start({ auto: true })
-      }
-      void startAutoRecovery()
-    })
+  const autoRestore = options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1'
+  if (autoRestore) {
+    const startAutoRecovery = async () => {
+      if (pty.lifecycle.isShuttingDown) return
+      if (db.listRecoveryEntries().length) await initialViewport.wait()
+      await recovery.start({ auto: true })
+    }
+    setImmediate(() => void startAutoRecovery())
   }
 
+  const runtime = { db, pty, autoSleep, service, recovery, server }
   return {
-    db,
-    pty,
-    autoSleep,
-    service,
-    recovery,
-    server,
+    ...runtime,
     masterToken,
     binDir: shimDir,
     restoredFromBackup,
-    shutdown: createShutdown({ db, pty, autoSleep, service, recovery, server, releaseLock }),
+    shutdown: createShutdown({ ...runtime, releaseLock, autoRestore }),
   }
 }
 
@@ -319,25 +323,29 @@ if (isMain) {
   process.stdout.on('error', () => undefined)
   process.stderr.on('error', () => undefined)
   let shuttingDown = false
-  let shutdownFn: () => Promise<void> = async () => {}
+  let kernel: Awaited<ReturnType<typeof bootstrapKernel>> | undefined
   const shutdown = async () => {
     if (shuttingDown) return
     shuttingDown = true
     const forceTimer = setTimeout(() => process.exit(0), 8500)
     forceTimer.unref()
     try {
-      await shutdownFn()
+      await kernel?.shutdown()
     } finally {
       clearTimeout(forceTimer)
       process.exit(0)
     }
   }
-  let kernel: Awaited<ReturnType<typeof bootstrapKernel>> | undefined
+  const requestShutdown = () => void shutdown()
+  process.on('SIGINT', requestShutdown)
+  process.on('SIGTERM', requestShutdown)
+  if (process.stdin instanceof Socket) {
+    process.stdin.on('end', requestShutdown)
+    process.stdin.on('close', requestShutdown)
+    process.stdin.resume()
+  }
   try {
-    kernel = await bootstrapKernel({
-      masterToken,
-      onShutdownRequest: () => void shutdown(),
-    })
+    kernel = await bootstrapKernel({ masterToken, onShutdownRequest: requestShutdown })
   } catch (error) {
     if (error instanceof GuardianBootError) {
       const line = `${JSON.stringify({ type: 'studio-kernel-error', code: error.code, message: error.message })}\n`
@@ -349,7 +357,6 @@ if (isMain) {
     }
   }
   if (kernel) {
-    shutdownFn = kernel.shutdown
     process.stdout.write(
       `${JSON.stringify({
         type: 'studio-kernel-ready',
@@ -358,14 +365,6 @@ if (isMain) {
         ...(kernel.restoredFromBackup ? { restored_from_backup: kernel.restoredFromBackup } : {}),
       })}\n`
     )
-    process.on('SIGINT', () => void shutdown())
-    process.on('SIGTERM', () => void shutdown())
-    if (process.stdin instanceof Socket) {
-      const onStdinEnd = () => void shutdown()
-      process.stdin.on('end', onStdinEnd)
-      process.stdin.on('close', onStdinEnd)
-      process.stdin.resume()
-    }
   }
 }
 

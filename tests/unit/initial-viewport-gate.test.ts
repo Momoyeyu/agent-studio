@@ -198,8 +198,33 @@ describe('cold-start auto-recovery initial viewport handshake', () => {
     })
     kernels.push(kernel)
     const supervisor = stubSupervisor(kernel.pty)
-    return { kernel, supervisor, cwd }
+    return { kernel, supervisor, dbPath }
   }
+
+  it.each([
+    'immediate',
+    'waiting',
+    'cancelled',
+    'disabled',
+  ])('handles shutdown during startup (%s)', async (mode) => {
+    const { kernel, supervisor, dbPath } = await boot(10_000)
+    if (mode !== 'immediate') await flushImmediate()
+    const pending = kernel.db.listRecoveryEntries()
+    expect(pending).toHaveLength(2)
+    if (mode === 'cancelled') kernel.service.cancelRecovery()
+    if (mode === 'disabled') kernel.db.updateRecoverySettings({ auto_restore_on_startup: false })
+    await kernel.shutdown()
+    await flushImmediate()
+    const reopened = new StudioDb(dbPath, { resetActiveStatuses: true })
+    try {
+      expect(supervisor.spawn).not.toHaveBeenCalled()
+      expect(reopened.listRecoveryEntries()).toEqual(
+        mode === 'cancelled' || mode === 'disabled' ? [] : pending
+      )
+    } finally {
+      reopened.close()
+    }
+  })
 
   it('holds auto-recovery until the renderer reports Stage size, then spawns all nodes at that size', async () => {
     const { kernel, supervisor } = await boot(10_000)
