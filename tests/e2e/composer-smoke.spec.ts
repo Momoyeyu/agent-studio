@@ -5,6 +5,7 @@ import {
   draftOf,
   editorOf,
   editorRootOf,
+  elementBox,
   expectDraft,
   focusComposer,
   openHarness,
@@ -18,6 +19,23 @@ import {
 
 test.beforeEach(async ({ page }) => {
   await openHarness(page)
+})
+
+test('empty caret shares the first placeholder line and typing does not collapse the composer', async ({
+  page,
+}) => {
+  await focusComposer(page)
+  const editor = editorOf(page)
+  const placeholder = await elementBox(editor.locator('.cm-placeholder'))
+  const empty = await elementBox(editor)
+  const caret = await paintedCursorRect(page)
+  if (!caret) throw new Error('Missing empty composer caret')
+  expect(
+    Math.abs(caret.top + caret.height / 2 - (placeholder.y + placeholder.height / 2))
+  ).toBeLessThan(3)
+  await page.keyboard.insertText('你')
+  await expectDraft(page, '你')
+  expect(Math.abs((await elementBox(editor)).height - empty.height)).toBeLessThan(1)
 })
 
 test('renders markdown hierarchy with markers hidden outside caret and saves dark/light screenshots', async ({

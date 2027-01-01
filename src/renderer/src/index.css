@@ -155,8 +155,6 @@ body,
   --chat-brand-soft: rgba(109, 40, 217, 0.08);
 }
 
-/* Chat composer (CodeMirror 6 + Live-Preview Markdown decorations). The wrapper carries
-   `.as-composer-editor` and state data attributes; EditorView renders `.cm-editor` inside it. */
 .as-composer-editor > .cm-editor {
   width: 100%;
   min-width: 0;
@@ -223,7 +221,8 @@ body,
 }
 
 .as-composer-editor[data-composer-view-mode="rendered"] .cm-placeholder {
-  display: -webkit-box;
+  display: -webkit-inline-box;
+  max-width: 100%;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
