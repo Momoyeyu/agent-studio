@@ -46,6 +46,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq 3.6.0",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

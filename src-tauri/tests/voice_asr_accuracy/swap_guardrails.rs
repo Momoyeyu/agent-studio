@@ -18,6 +18,7 @@ use agent_studio_lib::voice::{
     postprocess_asr_text, DecodeMode, OfflineAsrEngine, VoiceEngine, VoiceManager,
 };
 
+use super::memory::{endpoint_medians, loadavg_text, pid_memory_mb};
 use super::script_scoring::assert_script_match_except_disputed;
 use super::streaming::{ChunkedCapture, ProbedEngine};
 use super::wav::load_fixture_16k;
@@ -424,69 +425,6 @@ fn hotword_traps_coined_probes_from_manifest_dir() {
     );
 }
 
-fn pid_memory_mb() -> (Option<f64>, Option<f64>) {
-    let pid = std::process::id().to_string();
-    let rss_mb = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .map(|kb| kb / 1_024.0);
-    let fp_mb = phys_footprint_mb(&pid);
-    (rss_mb, fp_mb)
-}
-
-#[cfg(target_os = "macos")]
-fn phys_footprint_mb(pid: &str) -> Option<f64> {
-    let out = std::process::Command::new("vmmap")
-        .args(["--summary", pid])
-        .output()
-        .ok()?;
-    let text = String::from_utf8(out.stdout).ok()?;
-    let line = text.lines().find(|l| l.contains("Physical footprint:"))?;
-    let raw = line.split(':').nth(1)?.trim();
-    let value: f64 = raw
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
-        .collect::<String>()
-        .parse()
-        .ok()?;
-    Some(match raw.chars().last() {
-        Some('K' | 'k') => value / 1_024.0,
-        Some('G' | 'g') => value * 1_024.0,
-        _ => value,
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-fn phys_footprint_mb(_pid: &str) -> Option<f64> {
-    None
-}
-
-fn loadavg_text() -> String {
-    #[cfg(target_os = "macos")]
-    let out = std::process::Command::new("sysctl")
-        .args(["-n", "vm.loadavg"])
-        .output()
-        .ok();
-    #[cfg(not(target_os = "macos"))]
-    let out = None::<std::process::Output>;
-    out.and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .or_else(|| std::fs::read_to_string("/proc/loadavg").ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "n/a".into())
-}
-
-fn median(values: &mut [f64]) -> Option<f64> {
-    if values.is_empty() {
-        return None;
-    }
-    values.sort_by(|a, b| a.total_cmp(b));
-    Some(values[values.len() / 2])
-}
-
 #[test]
 fn persistent_recognizer_rss_footprint_curve() {
     let sessions: usize = std::env::var(RSS_SESSIONS_ENV)
@@ -510,10 +448,11 @@ fn persistent_recognizer_rss_footprint_curve() {
     let engine = Arc::new(OfflineAsrEngine::new());
     let t_load = Instant::now();
     engine.prewarm(&config);
+    let load_ms = t_load.elapsed().as_millis();
     let (rss1, fp1) = pid_memory_mb();
     println!(
         "{}",
-        serde_json::json!({"event":"post_prewarm","load_ms":t_load.elapsed().as_millis(),"rss_mb":rss1,"fp_mb":fp1})
+        serde_json::json!({"event":"post_prewarm","load_ms":load_ms,"rss_mb":rss1,"fp_mb":fp1})
     );
     let mut rss_series = Vec::new();
     let mut fp_series = Vec::new();
@@ -531,26 +470,21 @@ fn persistent_recognizer_rss_footprint_curve() {
             .stop(&started.session_id)
             .expect("session decode")
             .text;
+        let decode_ms = t.elapsed().as_millis();
         let (rss, fp) = pid_memory_mb();
         rss_series.extend(rss);
         fp_series.extend(fp);
         println!(
             "{}",
-            serde_json::json!({"event":"session","i":session,"clip":clip,"decode_ms":t.elapsed().as_millis(),"rss_mb":rss,"fp_mb":fp,"chars":text.chars().count(),"load":loadavg_text()})
+            serde_json::json!({"event":"session","i":session,"clip":clip,"decode_ms":decode_ms,"rss_mb":rss,"fp_mb":fp,"chars":text.chars().count(),"load":loadavg_text()})
         );
         assert!(!text.trim().is_empty(), "session {session} decoded empty");
     }
-    let split = (sessions / 5).min(5);
-    let mut first_rss = rss_series[..split].to_vec();
-    let mut last_rss = rss_series[rss_series.len() - split..].to_vec();
-    let mut first_fp = fp_series[..split.min(fp_series.len())].to_vec();
-    let mut last_fp = fp_series[fp_series.len().saturating_sub(split)..].to_vec();
+    let width = (sessions / 5).clamp(1, 5);
+    let (first_rss, last_rss) = endpoint_medians(&rss_series, width);
+    let (first_fp, last_fp) = endpoint_medians(&fp_series, width);
     println!(
-        "[rss-curve summary] sessions={sessions} pre_rss={rss0:?} post_warm_rss={rss1:?} rss_first_med={:?} rss_last_med={:?} fp_post_warm={fp1:?} fp_first_med={:?} fp_last_med={:?}",
-        median(&mut first_rss),
-        median(&mut last_rss),
-        median(&mut first_fp),
-        median(&mut last_fp)
+        "[rss-curve summary] sessions={sessions} pre_rss={rss0:?} post_warm_rss={rss1:?} rss_first_med={first_rss:?} rss_last_med={last_rss:?} fp_post_warm={fp1:?} fp_first_med={first_fp:?} fp_last_med={last_fp:?}"
     );
 }
 

@@ -22,6 +22,7 @@ mod code_mixed;
 mod live_loop;
 #[cfg(test)]
 mod live_loop_tests;
+mod memory;
 mod metrics;
 #[cfg(test)]
 mod metrics_tests;
