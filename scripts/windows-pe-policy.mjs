@@ -1,15 +1,3 @@
-// Windows PE import policy for our shipped app binaries (Rust/Tauri exe + any shipped loader DLL).
-// Verified statically (never executed on Windows from macOS):
-//  - ORT static-MT defaultlibs (read-only archive audit): d3d12, dxgi, dbghelp, setupapi,
-//    PathCch, uuid (SDK import libs resolving to in-box Windows DLLs).
-//  - Tauri/WebView2: MSVC links WebView2LoaderStatic (never ships WebView2Loader.dll) and calls
-//    advapi32; GNU links the DLL (out of packaging scope).
-//  - CRT policy: static mode (default) aligns to official /MT archives (+crt-static), so dynamic
-//    CRT/VCRedist imports (incl. UCRT) fail; dynamic mode allows ONLY the in-box UCRT (Win10+) while
-//    still failing VC++ redist imports (we do not bundle redists).
-// Bundled Windows Node (node.exe) and node-pty ConPTY prebuilds are separate prebuilt inputs (own
-// process/addons loaded by Node, never linked into the Rust exe) and are intentionally out of scope
-// for this allowlist; see scripts/verify-windows-pe.mjs.
 import { parsePeImports } from './pe-imports.mjs'
 
 export const WINDOWS_SYSTEM_DLL_ALLOWLIST = Object.freeze({
@@ -25,6 +13,7 @@ export const WINDOWS_SYSTEM_DLL_ALLOWLIST = Object.freeze({
   'ncrypt.dll': 'Windows CNG keys (OS crypto)',
   'crypt32.dll': 'Windows certificate/crypto APIs (TLS stack)',
   'rpcrt4.dll': 'Windows RPC (uuid.lib resolves here)',
+  'combase.dll': 'Windows COM runtime (MTA, marshaling and task memory)',
   'ole32.dll': 'COM runtime (WebView2, arboard clipboard, COM init)',
   'oleaut32.dll': 'COM Automation/BSTR (Tauri/WebView2)',
   'user32.dll': 'Win32 UI/input (Tao/wry)',
@@ -48,6 +37,7 @@ export const WINDOWS_SYSTEM_DLL_ALLOWLIST = Object.freeze({
   'dxgi.dll': 'Windows in-box DXGI (ORT static-MT defaultlib)',
   'dbghelp.dll': 'Windows DbgHelp (ORT static-MT defaultlib / diagnostics)',
   'pathcch.dll': 'Windows in-box PathCch (ORT static-MT defaultlib)',
+  'mmdevapi.dll': 'Core Audio (ActivateAudioInterfaceAsync)',
   'avrt.dll': 'Multimedia scheduler (cpal WASAPI MMCSS)',
   'winmm.dll': 'Windows multimedia APIs (OS)',
   'ws2_32.dll': 'Winsock networking (OS)',

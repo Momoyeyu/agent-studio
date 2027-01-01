@@ -99,6 +99,8 @@ describe('Windows PE import policy', () => {
       'advapi32.dll',
       'ole32.dll',
       'oleaut32.dll',
+      'ComBase.dll',
+      'MMDevAPI.dll',
       'USER32.dll',
       'd3d12.dll',
       'dxgi.dll',
