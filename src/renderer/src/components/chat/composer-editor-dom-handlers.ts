@@ -59,7 +59,6 @@ export interface ComposerDomHandlerContext {
   onClearHover: () => void
 }
 
-// Returns true only when this editor handled the Enter key (send/send-now/block/swallow).
 export const routeComposerEnterKey = (
   event: KeyboardEvent,
   view: EditorView,
@@ -105,6 +104,7 @@ export const routeComposerEnterKey = (
 }
 
 const settleComposition = (ctx: ComposerDomHandlerContext) => {
+  if (!ctx.getIme().composing) return
   endImeComposition(ctx.getIme())
   queueMicrotask(() => {
     if (ctx.getIme().composing) return
@@ -115,8 +115,6 @@ const settleComposition = (ctx: ComposerDomHandlerContext) => {
 export const handleComposerBlur = (ctx: ComposerDomHandlerContext) => {
   ctx.getMention()?.closePicker()
   ctx.onClearHover()
-  // Ending IME tracking on blur matches the previous composer (no stale confirm guard on refocus,
-  // no re-arm from a late compositionend); deferred voice writes still settle.
   const wasComposing = ctx.getIme().composing
   resetImeComposition(ctx.getIme())
   if (wasComposing) {
@@ -147,6 +145,12 @@ export const createComposerDomHandlers = (ctx: ComposerDomHandlerContext) =>
     },
     compositionend: () => {
       settleComposition(ctx)
+      return false
+    },
+    input: (event) => {
+      if (event instanceof InputEvent && event.inputType === 'insertText' && !event.isComposing) {
+        settleComposition(ctx)
+      }
       return false
     },
     blur: () => handleComposerBlur(ctx),

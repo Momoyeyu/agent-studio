@@ -38,6 +38,23 @@ test.beforeEach(async ({ page }) => {
   await openHarness(page)
 })
 
+test('a native text commit without compositionend resumes preview and Enter', async ({ page }) => {
+  await page.clock.install()
+  await focusComposer(page)
+  await editorOf(page).evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  })
+  const draft = '输入 **中文** 结束'
+  await page.keyboard.insertText(draft)
+  await expectDraft(page, draft)
+  await expect(editorOf(page).locator('.as-md-strong')).toHaveText('中文')
+  expect(await callHarness(page, (api) => api.sentBodies())).toEqual([])
+  await page.clock.runFor(150)
+  await page.keyboard.type(' ok')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => callHarness(page, (api) => api.sentBodies())).toEqual([`${draft} ok`])
+})
+
 test('CDP IME composition commits cleanly in lists/headings/CJK bold with decoration recovery', async ({
   page,
 }, testInfo) => {
