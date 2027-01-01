@@ -6,8 +6,7 @@ import { parseInline, parseMarkdown } from '../../src/renderer/src/report-markdo
 
 const composerCssBlock = (): string => {
   const css = readFileSync(resolve(process.cwd(), 'src/renderer/src/index.css'), 'utf8')
-  const start = css.indexOf('/* Chat composer (CodeMirror 6')
-  return start >= 0 ? css.slice(start) : ''
+  return css.match(/^\.as-composer-editor[^{]*\{[^}]*\}/gm)?.join('\n') ?? ''
 }
 
 describe('markdown inline image_ref parsing', () => {
@@ -39,8 +38,6 @@ describe('composer sizing/tokens and lossless markdown (CSS + Lezer parser)', ()
     expect(block).toContain('min-height: 44px')
     expect(block).toContain('max-height: 260px')
     expect(block).toMatch(/overflow-y:\s*auto/)
-    // EditorView renders `.cm-editor` INSIDE our `.as-composer-editor` wrapper (not on it):
-    // pin wrapper -> child focus-outline overrides (CM6's dotted focus outline must never show).
     expect(block).toMatch(
       /\.as-composer-editor\s*>\s*\.cm-editor\.cm-focused[^{]*\{\s*outline:\s*none/
     )
