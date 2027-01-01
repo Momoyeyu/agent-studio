@@ -130,6 +130,7 @@ pub fn run() {
                 resource_dir.as_deref(),
             ));
             window::create_main(handle, &setup_identity)?;
+            setup_voice.prewarm_if_used(&setup_identity.resolve_studio_home());
             Ok(())
         })
         .build(tauri::generate_context!())

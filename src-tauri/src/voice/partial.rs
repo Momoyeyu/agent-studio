@@ -12,10 +12,7 @@ use super::session::{
 use super::slice_guard::{lock_hints, SharedBoundaryHints};
 use super::types::DEFAULT_SAMPLE_RATE;
 use super::vad::{lock_detector, SharedDetector, SILERO_WINDOW_SAMPLES};
-use super::{
-    VoiceEngine, VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus,
-    MIN_TRANSCRIBE_SAMPLES,
-};
+use super::{VoiceManager, VoiceModelConfig, VoiceStateEvent, VoiceStatus, MIN_TRANSCRIBE_SAMPLES};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const MIN_PARTIAL_INTERVAL: Duration = Duration::from_millis(700);
@@ -40,12 +37,6 @@ const PRE_SPEECH_KEEP_SAMPLES: usize = 5 * DEFAULT_SAMPLE_RATE as usize;
 
 pub(super) fn next_interval(last_decode: Duration) -> Duration {
     (last_decode * 2).clamp(MIN_PARTIAL_INTERVAL, MAX_PARTIAL_INTERVAL)
-}
-
-pub(super) fn spawn_prewarm(engine: Arc<dyn VoiceEngine>, config: VoiceModelConfig) {
-    std::thread::spawn(move || {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.prewarm(&config)));
-    });
 }
 
 struct SessionHandles {
@@ -78,6 +69,7 @@ pub(super) fn spawn(
         stop,
     };
     std::thread::spawn(move || {
+        super::worker::request_interactive_performance();
         let mut next_poll = Instant::now() + POLL_INTERVAL;
         let mut audio = PartialAudio::default();
         loop {
@@ -393,6 +385,7 @@ mod tests {
     use super::*;
     use crate::voice::capture::measure_speech_activity;
     use crate::voice::vad::{EnergySpeechDetector, SpeechDetector};
+    use crate::voice::VoiceEngine;
 
     #[test]
     fn only_a_full_uncommitted_tail_preempts_the_decode_delay() {

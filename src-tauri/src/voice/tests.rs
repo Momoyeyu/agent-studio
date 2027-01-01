@@ -352,8 +352,11 @@ fn missing_model_fails_before_opening_microphone() {
         FakeEngine::ok("x"),
     ));
     manager.set_model_config(VoiceModelConfig::in_dir(empty_dir.path.clone()));
+    manager.prewarm_if_used(&empty_dir.path);
     let error = manager.start().expect_err("missing model");
     assert_eq!(error.code, VoiceErrorCode::ModelMissing);
+    assert!(!empty_dir.path.join("voice-used").exists());
+    assert!(!manager.prewarm.is_completed());
     assert_eq!(capture.starts.load(Ordering::SeqCst), 0);
     assert_eq!(manager.state().status, VoiceStatus::Idle);
 }

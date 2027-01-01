@@ -8,13 +8,14 @@ mod slice_guard;
 mod ticker;
 pub mod types;
 mod vad;
+mod worker;
 
 #[cfg(test)]
 mod tests;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock};
 use std::time::Instant;
 
 pub use capture::{AudioCapture, CaptureBuffer, CaptureStream, CpalCapture};
@@ -46,6 +47,7 @@ pub type VoiceEventSink = Arc<dyn Fn(VoiceStateEvent) + Send + Sync>;
 struct VoiceInner {
     phase: Phase,
     model_config: VoiceModelConfig,
+    first_use_marker: Option<PathBuf>,
 }
 
 pub struct VoiceManager {
@@ -60,6 +62,7 @@ pub struct VoiceManager {
     // pause-aligned commits actually fired.
     last_commit_count: AtomicUsize,
     event_sink: OnceLock<VoiceEventSink>,
+    prewarm: Once,
     capture: Arc<dyn AudioCapture>,
     engine: Arc<dyn VoiceEngine>,
 }
@@ -76,11 +79,13 @@ impl VoiceManager {
             inner: Mutex::new(VoiceInner {
                 phase: Phase::Idle,
                 model_config: VoiceModelConfig::resolve(None),
+                first_use_marker: None,
             }),
             emit_lock: Mutex::new(()),
             next_generation: AtomicU64::new(0),
             last_commit_count: AtomicUsize::new(0),
             event_sink: OnceLock::new(),
+            prewarm: Once::new(),
             capture,
             engine,
         }
@@ -148,7 +153,6 @@ impl VoiceManager {
             inner.model_config.clone()
         };
         model_config.check_files()?;
-        partial::spawn_prewarm(Arc::clone(&self.engine), model_config.clone());
         let detector: SharedDetector = Arc::new(Mutex::new(
             self.engine
                 .create_speech_detector(&model_config)
@@ -366,7 +370,12 @@ impl VoiceManager {
             worker_stop,
             vec![ticker, partials],
         ));
+        let marker = inner.first_use_marker.take();
         drop(inner);
+        self.prewarm_once();
+        if let Some(path) = marker {
+            let _ = std::fs::File::create_new(path);
+        }
         Ok(VoiceStartResult { session_id })
     }
 

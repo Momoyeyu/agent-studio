@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{harness_with, wait_until, FakeCapture};
+use super::{harness_with, wait_until, FakeCapture, TempModelDir};
 use crate::voice::partial::{next_interval, publish};
 use crate::voice::{
     SpeechDetector, VoiceEngine, VoiceError, VoiceErrorCode, VoiceManager, VoiceModelConfig,
@@ -610,6 +610,67 @@ fn partial_text_rides_ticks_and_clears_on_stop_cancel_and_error() {
         assert_eq!(manager.state().status, VoiceStatus::Idle);
         assert_eq!(manager.state().partial_text, "", "{ending}");
     }
+}
+
+#[test]
+fn only_a_successful_recording_enables_startup_prewarm_for_this_home() {
+    let home = TempModelDir::empty();
+    let marker = home.path.join("voice-used");
+    let (denied, _, _models) = harness_with(
+        FakeCapture::failing(VoiceErrorCode::PermissionDenied),
+        ScriptedEngine::scripted(vec![], "unused"),
+    );
+    denied.prewarm_if_used(&home.path);
+    assert_eq!(
+        denied.start().unwrap_err().code,
+        VoiceErrorCode::PermissionDenied
+    );
+    assert!(!denied.prewarm.is_completed());
+    assert!(!marker.exists());
+
+    let (first, _, _models) = harness_with(
+        FakeCapture::ok(),
+        ScriptedEngine::scripted(vec![], "unused"),
+    );
+    first.prewarm_if_used(&home.path);
+    assert!(!first.prewarm.is_completed());
+    let recording = first.start().unwrap();
+    first.cancel(&recording.session_id).unwrap();
+    assert!(first.prewarm.is_completed());
+    assert_eq!(std::fs::metadata(&marker).unwrap().len(), 0);
+
+    let capture = FakeCapture::ok();
+    let (engine, entered, resume) = ScriptedEngine::blocking_prewarm();
+    let (next, events, _models) = harness_with(capture.clone(), engine.clone());
+    next.prewarm_if_used(&home.path);
+    entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(next.state().status, VoiceStatus::Idle);
+    assert!(snapshot(&events).is_empty());
+    assert_eq!(capture.starts.load(Ordering::SeqCst), 0);
+    let recording = next.start().expect("can record during prewarm");
+    resume.send(()).unwrap();
+    next.cancel(&recording.session_id).unwrap();
+    assert_eq!(engine.prewarm_calls.load(Ordering::SeqCst), 1);
+
+    let other_home = TempModelDir::empty();
+    let (other, _, _models) = harness_with(FakeCapture::ok(), engine);
+    other.prewarm_if_used(&other_home.path);
+    assert!(!other.prewarm.is_completed());
+}
+
+#[test]
+fn marker_creation_never_overwrites_a_file_or_blocks_recording_on_error() {
+    let home = TempModelDir::empty();
+    let marker = home.path.join("voice-used");
+    let (manager, _, _models) = harness_with(
+        FakeCapture::ok(),
+        ScriptedEngine::scripted(vec![], "unused"),
+    );
+    manager.prewarm_if_used(&home.path);
+    std::fs::write(&marker, b"existing").unwrap();
+    let recording = manager.start().unwrap();
+    manager.cancel(&recording.session_id).unwrap();
+    assert_eq!(std::fs::read(marker).unwrap(), b"existing");
 }
 
 #[test]

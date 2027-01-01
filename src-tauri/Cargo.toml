@@ -46,11 +46,14 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # permission_state()/request_permission() are hardcoded Granted stubs.
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "UNUserNotificationCenter", "UNNotificationSettings", "bitflags", "block2"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+
 [dev-dependencies]
 unicode-segmentation = "1"
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus"] }
 
 [profile.release]
 lto = "thin"
