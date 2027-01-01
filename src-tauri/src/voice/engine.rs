@@ -1,3 +1,5 @@
+mod input;
+
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use sherpa_onnx::{
@@ -146,8 +148,6 @@ impl SherpaOfflineDecoder {
             .ok_or_else(|| VoiceError::engine_failed("语音识别模型加载失败"))
     }
 
-    // Validated pretokenized payloads only (upstream exits/aborts on malformed hotword input);
-    // empty/missing payload falls back to a plain stream.
     fn open_stream(&self, hotwords_payload: Option<&str>) -> OfflineStream {
         match hotwords_payload.filter(|p| !p.is_empty()) {
             Some(payload) => self.recognizer.create_stream_with_hotwords(payload),
@@ -162,8 +162,11 @@ impl NativeDecoder for SherpaOfflineDecoder {
         samples: &[f32],
         hotwords_payload: Option<&str>,
     ) -> Result<String, VoiceError> {
+        let Some(audio) = input::decoder_input(samples) else {
+            return Ok(String::new());
+        };
         let stream = self.open_stream(hotwords_payload);
-        stream.accept_waveform(DEFAULT_SAMPLE_RATE as i32, samples);
+        stream.accept_waveform(DEFAULT_SAMPLE_RATE as i32, &audio);
         self.recognizer.decode(&stream);
         Ok(stream
             .get_result()
