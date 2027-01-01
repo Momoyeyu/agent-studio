@@ -121,6 +121,24 @@ test('chips: atomic arrow stepping, delete/cut/copy round-trip (private MIME + c
   expect((await draftOf(page)).endsWith('x')).toBe(true)
 })
 
+test('plain @name paste stays literal until Enter confirms a matching reference', async ({
+  page,
+}) => {
+  await focusComposer(page)
+  const plain = '请 @beta-worker'
+  await pasteData(page, { 'text/plain': plain })
+  await expectDraft(page, plain)
+  await expect(page.getByTestId('composer-chip')).toHaveCount(0)
+  await expect(page.getByTestId('chat-mention-popup')).toBeVisible()
+  await page.keyboard.press('Enter')
+  const wire = '请 @[node:n-beta "beta-worker"]'
+  await expectDraft(page, `${wire} `)
+  await expect(page.getByTestId('composer-chip')).toHaveCount(1)
+  expect(await callHarness(page, (api) => api.sentBodies())).toEqual([])
+  await sendWithEnter(page)
+  await expect.poll(() => callHarness(page, (api) => api.sentBodies())).toEqual([wire])
+})
+
 test('copy uses current labels for plain text and keeps chip identity and blank lines in Studio', async ({
   page,
 }) => {
