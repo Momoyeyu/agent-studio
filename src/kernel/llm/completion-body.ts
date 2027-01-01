@@ -11,6 +11,17 @@ interface JsonDelta {
   error: boolean
 }
 
+const readTextContent = (content: unknown): string | null => {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content) || !content.length) return null
+  let text = ''
+  for (const part of content) {
+    if (part?.type !== 'text' || typeof part.text !== 'string' || !part.text) return null
+    text += part.text
+  }
+  return text
+}
+
 const extractJsonDelta = (value: unknown): JsonDelta => {
   if (!value || typeof value !== 'object') return { content: '', error: true }
   const record = value as Record<string, unknown>
@@ -21,13 +32,9 @@ const extractJsonDelta = (value: unknown): JsonDelta => {
   if (!choice) return { content: '', error: false }
   const finishReason = typeof choice.finish_reason === 'string' ? choice.finish_reason : undefined
   const delta = choice.delta as Record<string, unknown> | undefined
-  if (typeof delta?.content === 'string')
-    return { content: delta.content, finishReason, error: false }
   const message = choice.message as Record<string, unknown> | undefined
-  if (typeof message?.content === 'string')
-    return { content: message.content, finishReason, error: false }
-  if (typeof choice.text === 'string') return { content: choice.text, finishReason, error: false }
-  return { content: '', finishReason, error: false }
+  const content = readTextContent(delta?.content ?? message?.content ?? choice.text ?? '')
+  return { content: content ?? '', finishReason, error: content === null }
 }
 
 const tryParseJson = (text: string): unknown => {

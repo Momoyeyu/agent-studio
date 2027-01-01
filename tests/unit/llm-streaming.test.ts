@@ -28,7 +28,7 @@ const baseRequest: ChatCompletionRequest = {
 
 const encoder = new TextEncoder()
 
-const deltaFrame = (content: string): string =>
+const deltaFrame = (content: unknown): string =>
   `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`
 
 const sseResponse = (stream: ReadableStream<Uint8Array>, status = 200): Response =>
@@ -58,6 +58,56 @@ describe('streamChatCompletion SSE edge cases', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('joins ordered text parts in JSON and streaming replies without adding separators', async () => {
+    const content = [
+      { type: 'text', text: '新建' },
+      { type: 'text', text: ' Agent ' },
+      { type: 'text', text: '完成。' },
+    ]
+    const json = Response.json({ choices: [{ message: { content }, finish_reason: 'length' }] })
+    const finish = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+    const sse = new Response(
+      `${deltaFrame(null)}${deltaFrame('已')}${deltaFrame(content)}${finish}`,
+      {
+        headers: { 'content-type': 'text/event-stream' },
+      }
+    )
+    for (const [response, expected, reason] of [
+      [json, '新建 Agent 完成。', 'length'],
+      [sse, '已新建 Agent 完成。', 'stop'],
+    ] as const) {
+      const result = await streamChatCompletion(
+        config,
+        { ...baseRequest, stream: response === sse },
+        {
+          deps: { fetchImpl: async () => response },
+        }
+      )
+      expect(result).toMatchObject({ ok: true, text: expected, finish_reason: reason })
+    }
+  })
+
+  it.each([
+    { content: [] },
+    { content: [{ type: 'text', text: '' }] },
+    { content: [{ type: 'text', text: 1 }] },
+    { content: [null] },
+    { content: [{ type: 'text', text: MARKER }, { type: 'image_url' }] },
+    { content: [{ type: 'reasoning', text: MARKER }] },
+  ])('rejects invalid multipart content without returning partial text ($content)', async ({
+    content,
+  }) => {
+    const json = Response.json({ choices: [{ message: { content }, text: MARKER }] })
+    const sse = new Response(`${deltaFrame(MARKER)}${deltaFrame(content)}data: [DONE]\n\n`)
+    for (const response of [json, sse]) {
+      const result = await streamChatCompletion(config, baseRequest, {
+        deps: { fetchImpl: async () => response },
+      })
+      expect(result).toMatchObject({ ok: false, error_code: 'bad_response' })
+      expect(JSON.stringify(result)).not.toContain(MARKER)
+    }
   })
 
   it('ignores trailing deltas and error frames after [DONE] in the same chunk', async () => {

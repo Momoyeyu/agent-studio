@@ -299,6 +299,25 @@ describe('VoicePolishService', () => {
     db.close()
   })
 
+  it('preserves the entire transcript when a multipart reply contains an unsupported part', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const db = setupDb()
+    const content = [
+      { type: 'text', text: '今天下午三点我们开个会讨论发布计划。' },
+      { type: 'audio' },
+    ]
+    const service = sseService(
+      db,
+      vi.fn(async () => sseResponseFrom([sseFrame({ delta: { content }, finish_reason: 'stop' })]))
+    )
+    expect(await service.run({ request_id: 'multipart', text: RAW })).toMatchObject({
+      text: RAW,
+      polished: false,
+      reason: 'bad_response',
+    })
+    db.close()
+  })
+
   it('reports truncated instead of guard_rejected when finish_reason is length', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const db = setupDb()
